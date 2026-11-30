@@ -3,6 +3,11 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 
+if grep -q 'launchctl submit' "$ROOT/scripts/ses-local.sh"; then
+  echo 'FAIL: ses-local.sh must not use deprecated launchctl submit' >&2
+  exit 1
+fi
+
 node() {
   [ "$1" = --version ] || { echo UNEXPECTED_NODE_CALL; return 91; }
   printf '%s\n' "$SES_TEST_NODE_VERSION"
