@@ -160,7 +160,7 @@ export const WatermarkFrequency = {
 
 export type WatermarkFrequency = (typeof WatermarkFrequency)[keyof typeof WatermarkFrequency];
 
-/** 正文页水印配置（目录/前言/引言/正文/附录/参考文献生效，封面与封底不渲染） */
+/** 水印从正文开始，适用于正文、附录及参考文献页。 */
 export interface WatermarkConfig {
   enabled: boolean;
   kind: WatermarkKind;

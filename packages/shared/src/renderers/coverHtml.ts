@@ -268,14 +268,14 @@ export function renderWatermarkPrintCss(watermark: WatermarkConfig): string {
     content = `<image x="${center - w / 2}" y="${center - h / 2}" width="${w}" height="${h}" opacity="${opacity}" preserveAspectRatio="none" href="${watermark.dataUrl}"/>`
   } else return ''
   const image = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${side}mm" height="${side}mm" viewBox="0 0 ${side} ${side}">${content}</svg>`)}`
-  const page = (name: string, group: string) => {
-    const selector = watermark.frequency === 'alternate' ? `${name}:nth(2n+1 of ${group})` : name
-    return `@page ${selector} { background-image: var(--ses-pdf-watermark-image); background-position: center; background-size: 297mm 297mm; background-repeat: no-repeat; }`
-  }
+  const alternate = watermark.frequency === 'alternate'
+  const bodyPage = alternate ? 'body:nth(2n+1 of body)' : 'body'
+  // 横排页也可能出现在前言或引言中，因此必须匹配正文页组。
+  const landscapePage = alternate ? 'landscape:nth(2n+1 of body)' : 'landscape:nth(n of body)'
   return [
     `:root { --ses-pdf-watermark-image: url("${image}"); }`,
-    page('front', 'front'), page('body', 'body'), page('landscape', 'body'),
-    ...['front', 'body', 'landscape'].map((name) => `@page ${name}:blank { background-image: none !important; }`),
+    ...[bodyPage, landscapePage].map((selector) => `@page ${selector} { background-image: var(--ses-pdf-watermark-image); background-position: center; background-size: 297mm 297mm; background-repeat: no-repeat; }`),
+    ...['body', 'landscape'].map((name) => `@page ${name}:blank { background-image: none !important; }`),
   ].join('\n')
 }
 
