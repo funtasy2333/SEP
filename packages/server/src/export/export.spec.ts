@@ -21,6 +21,7 @@ import {
   type ExportWarning,
 } from './export-http';
 import { ExportModule } from './export.module';
+import { TemplateEntity } from '../template/template.entity';
 
 /**
  * 夹具 standard-document.json：由 irToPm 生成，经 client 生产 schema（getSchema(createEditorExtensions())）
@@ -222,7 +223,7 @@ describe('GET /api/documents/:id/export/docx', () => {
         TypeOrmModule.forRoot({
           type: 'better-sqlite3',
           database: ':memory:',
-          entities: [DocumentEntity, VersionEntity],
+          entities: [DocumentEntity, VersionEntity, TemplateEntity],
           synchronize: true,
         }),
         DocumentModule,

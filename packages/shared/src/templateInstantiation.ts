@@ -476,7 +476,7 @@ function reconcileTemplateMetadata(doc: PMJsonNode, meta: DocumentMeta, sourceNo
   }
 }
 
-/** 根据模板与表单覆盖参数实例化新建文档（深拷贝并解耦，模板后续修改不影响已建文档） */
+/** 根据模板与表单覆盖参数实例化新建文档，深拷贝正文和元数据。 */
 export function instantiateTemplateDocument(
   template: StandardTemplate,
   overrides: TemplateInstantiationOverrides,

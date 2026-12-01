@@ -12,6 +12,7 @@ import {
 } from '@ses/io';
 import {
   irMetaFromDocumentMeta,
+  type CoverLayoutConfig,
   type DocumentMeta,
   type PMJsonNode,
 } from '@ses/shared';
@@ -20,6 +21,7 @@ import { ConvertService } from '../convert/convert.service';
 import { DocumentEntity } from '../document/document.entity';
 import { DocumentModule } from '../document/document.module';
 import { validateContent } from '../editor-schema/editor-schema';
+import { TemplateEntity } from '../template/template.entity';
 import { VersionEntity } from '../version/version.entity';
 import { readZipEntries } from './__fixtures__/read-zip';
 import {
@@ -283,7 +285,7 @@ describe('GET /api/documents/:id/export/{pdf,xml,html,json}', () => {
         TypeOrmModule.forRoot({
           type: 'better-sqlite3',
           database: ':memory:',
-          entities: [DocumentEntity, VersionEntity],
+          entities: [DocumentEntity, VersionEntity, TemplateEntity],
           synchronize: true,
         }),
         DocumentModule,
@@ -365,6 +367,62 @@ describe('GET /api/documents/:id/export/{pdf,xml,html,json}', () => {
    */
   const editorForm = (content: Record<string, unknown>): PMJsonNode =>
     validateContent(synchronized(content)).toJSON() as PMJsonNode;
+
+  it('uses the latest source template layout for existing documents in both print exports', async () => {
+    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const savedLayout: CoverLayoutConfig = {
+      notice: { text: '旧封面声明', position: 'above_dates' },
+      watermark: { enabled: true, kind: 'image', frequency: 'every', dataUrl: image, opacity: 0.18 },
+    };
+    const template = (await http.post('/api/templates').send({
+      name: '更新导出版式', baseType: 'group', coverLayout: savedLayout,
+    }).expect(201)).body as { id: number; uid: string; revision: number };
+    const id = await createDoc({ meta: {
+      ...fixtureMeta, standardType: 'group', standardNo: 'T/SES 1—2026',
+      sourceTemplateUid: template.uid, coverLayout: savedLayout,
+    } });
+    const previous = (await http.get(`/api/documents/${id}`).expect(200)).body as unknown;
+    const templateUrl = `/api/templates/${template.id}`;
+    const layoutUrl = `/api/templates/${template.uid}/export-cover-layout`;
+    const latestLayout: CoverLayoutConfig = {
+      logo: { dataUrl: image, position: 'top_left', widthMm: 32, heightMm: 18 },
+      notice: { text: '新封面声明', position: 'above_dates' },
+      backCover: { enabled: true, copyrightNotice: '新版权页' },
+      watermark: { enabled: true, kind: 'image', frequency: 'every', dataUrl: image, opacity: 1 },
+    };
+    const updated = (await http.put(templateUrl).send({
+      baseRevision: template.revision, coverLayout: latestLayout,
+    }).expect(200)).body as { revision: number };
+
+    const docx = await download(`/api/documents/${id}/export/docx`);
+    expect(docx.status).toBe(200);
+    const entries = readZipEntries(docx.bytes);
+    expect(entries.get('word/document.xml')?.toString()).toContain('新封面声明');
+    expect(entries.get('word/document.xml')?.toString()).toContain('新版权页');
+    expect(entries.get('word/document.xml')?.toString()).not.toContain('旧封面声明');
+    expect(entries.get('word/header1.xml')?.toString()).toContain('<a:alphaModFix amt="100000"/>');
+    expect((await download(EXPORT_PATH(id, 'pdf'))).status).toBe(200);
+    const request = convertStub.convertHtmlToPdf.mock.calls.at(-1)?.[0] as { html: string };
+    expect(request.html).toContain('<div class="ses-cover-custom-logo ');
+    expect(request.html).toContain('新版权页');
+    expect(request.html).not.toContain('旧封面声明');
+    const watermarkStyle = /<style id="ses-pdf-watermark">([\s\S]*?)<\/style>/.exec(request.html)?.[1] ?? '';
+    const watermarkSvg = /data:image\/svg\+xml,([^"]+)/.exec(watermarkStyle)?.[1] ?? '';
+    expect(decodeURIComponent(watermarkSvg)).toContain('opacity="1" preserveAspectRatio="none"');
+    expect((await http.get(layoutUrl).expect(200).expect('Cache-Control', 'no-store')).body.coverLayout).toMatchObject(latestLayout);
+
+    await http.put(templateUrl).send({ baseRevision: updated.revision, coverLayout: null }).expect(200);
+    expect((await http.get(layoutUrl).expect(200)).body).toEqual({ coverLayout: null });
+    const cleared = readZipEntries((await download(`/api/documents/${id}/export/docx`)).bytes);
+    expect(cleared.get('word/header1.xml')?.toString()).not.toContain('SesWatermark');
+
+    await http.delete(templateUrl).expect(204);
+    expect((await http.get(layoutUrl).expect(200)).body).toEqual({});
+    const fallback = readZipEntries((await download(`/api/documents/${id}/export/docx`)).bytes);
+    expect(fallback.get('word/document.xml')?.toString()).toContain('旧封面声明');
+    expect(fallback.get('word/header1.xml')?.toString()).toContain('<a:alphaModFix amt="18000"/>');
+    expect((await http.get(`/api/documents/${id}`).expect(200)).body).toEqual(previous);
+  });
 
   describe.each<Format>(['pdf', 'html', 'json'])('%s：错误响应', (format) => {
     it('文档不存在返回 404', async () => {

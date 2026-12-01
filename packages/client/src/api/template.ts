@@ -66,6 +66,10 @@ export const templateApi = {
   get(id: string | number) {
     return api.get<StandardTemplate>(`/templates/${encodeURIComponent(String(id))}`)
   },
+  async readExportCoverLayout(uid: string): Promise<CoverLayoutConfig | null | undefined> {
+    const { data } = await api.get<{ coverLayout?: CoverLayoutConfig | null }>(`/templates/${encodeURIComponent(uid)}/export-cover-layout`)
+    return data.coverLayout
+  },
   create(data: CreateTemplateRequest) {
     return api.post<StandardTemplate>('/templates', data)
   },
