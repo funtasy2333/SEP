@@ -160,7 +160,7 @@ describe('PDF 打印封面', () => {
     expect(previewEvery).not.toContain('偶数页 · 无水印')
   })
 
-  it('renders text and image watermarks as page backgrounds for front, body and landscape pages', () => {
+  it('renders text and image watermarks only in the body page group, including landscape pages', () => {
     const input = doc()
     const labels = resolve(input).labels
     const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -170,11 +170,10 @@ describe('PDF 打印封面', () => {
     ]) {
       const html = renderHtml(input, labels, { variant: 'print', coverLayout: { watermark } })
       const style = /<style id="ses-pdf-watermark">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? ''
-      expect(style).toContain(watermark.frequency === 'every' ? '@page front {' : '@page front:nth(2n+1 of front) {')
+      expect(style).not.toMatch(/@page front\b/)
       expect(style).toContain(watermark.frequency === 'every' ? '@page body {' : '@page body:nth(2n+1 of body) {')
-      expect(style).toContain(watermark.frequency === 'every' ? '@page landscape {' : '@page landscape:nth(2n+1 of body) {')
+      expect(style).toContain(watermark.frequency === 'every' ? '@page landscape:nth(n of body) {' : '@page landscape:nth(2n+1 of body) {')
       expect(style).toContain('@page body:blank')
-      expect(style).toContain('@page front:blank')
       expect(style).toContain('@page landscape:blank')
       const svg = decodeURIComponent(/data:image\/svg\+xml,([^"']+)/.exec(style)?.[1] ?? '')
       expect(style.match(/data:image\/svg\+xml,/g)).toHaveLength(1)

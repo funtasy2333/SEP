@@ -188,15 +188,17 @@ export function renderDocxTraced(
     return [noteNumber(footnote.id, labels), lineCount * 4.2 + 2]
   })))
   const hasBackCover = Boolean(opts.coverLayout?.backCover?.enabled)
+  const headerFooterParts = buildHeaderFooterParts(primaryCoverStdCode(doc.meta.stdCode), opts.coverLayout?.watermark)
   const relIds: HeaderFooterRelIds = {
     header1: allocateRelId(),
     header2: allocateRelId(),
     footer1: allocateRelId(),
     footer2: allocateRelId(),
     ...(hasBackCover ? { emptyHeader: allocateRelId(), emptyFooter: allocateRelId() } : {}),
+    ...(headerFooterParts.frontHeader1 ? { frontHeader1: allocateRelId() } : {}),
+    ...(headerFooterParts.frontHeader2 ? { frontHeader2: allocateRelId() } : {}),
   }
   const footnotesRelId = bodyFootnotes.length > 0 ? allocateRelId() : undefined
-  const headerFooterParts = buildHeaderFooterParts(primaryCoverStdCode(doc.meta.stdCode), opts.coverLayout?.watermark)
   const emptyHeaderFooterParts = hasBackCover ? buildEmptyHeaderFooterParts() : undefined
   const sectionManager = createSectionManager(relIds)
 
@@ -290,6 +292,12 @@ export function renderDocxTraced(
           { id: relIds.emptyFooter, target: 'word/footer3.xml', relationshipType: `${REL}footer`, content: emptyHeaderFooterParts.emptyFooter, contentType: `${WML}footer+xml` },
         ]
       : []),
+    ...(relIds.frontHeader1 && headerFooterParts.frontHeader1 ? [{
+      id: relIds.frontHeader1, target: 'word/header4.xml', relationshipType: `${REL}header`, content: headerFooterParts.frontHeader1, contentType: `${WML}header+xml`,
+    }] : []),
+    ...(relIds.frontHeader2 && headerFooterParts.frontHeader2 ? [{
+      id: relIds.frontHeader2, target: 'word/header5.xml', relationshipType: `${REL}header`, content: headerFooterParts.frontHeader2, contentType: `${WML}header+xml`,
+    }] : []),
     ...(footnotesRelId ? [{
       id: footnotesRelId,
       target: 'word/footnotes.xml',

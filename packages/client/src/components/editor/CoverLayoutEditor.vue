@@ -522,7 +522,7 @@
         <summary class="acc-summary">
           <span class="acc-summary-text">
             <span class="acc-title">正文水印</span>
-            <span class="acc-desc">仅对目次、前言、引言、正文、附录及参考文献页生效，封面与版权页自动跳过</span>
+            <span class="acc-desc">从正文开始，适用于正文、附录及参考文献页</span>
           </span>
           <span class="acc-status" :class="{ 'is-active': Boolean(modelValue?.watermark?.enabled) }">
             {{ watermarkStatusText }}

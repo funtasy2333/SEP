@@ -43,7 +43,7 @@ interface SectionProps {
   /** 封面节没有页眉页脚引用（首节无引用即无页眉页脚，§2.2） */
   withHeaderFooter: boolean
   /** 明确指定页眉页脚模式：'empty' 用于非首节显式绑定空白页眉页脚，打断 linkToPrevious 继承 */
-  headerFooterMode?: 'standard' | 'empty' | 'none'
+  headerFooterMode?: 'standard' | 'front' | 'empty' | 'none'
   /** 页面内容垂直对齐（例如封底/版权页顶部、居中或沉底） */
   vAlign?: 'top' | 'center' | 'bottom'
   landscape?: boolean
@@ -57,11 +57,11 @@ export function sectionPropsFor(kind: SectionKind): SectionProps {
     case 'backCover':
       return { type: 'nextPage', withHeaderFooter: false, headerFooterMode: 'empty' }
     case 'toc':
-      return { type: 'oddPage', pgNumType: { fmt: 'upperRoman', start: true }, withHeaderFooter: true, headerFooterMode: 'standard' }
+      return { type: 'oddPage', pgNumType: { fmt: 'upperRoman', start: true }, withHeaderFooter: true, headerFooterMode: 'front' }
     case 'foreword':
     case 'introduction':
       // 续编，必须显式写 fmt（§2.2）；no start——沿用目次节起的罗马页码
-      return { type: 'nextPage', pgNumType: { fmt: 'upperRoman' }, withHeaderFooter: true, headerFooterMode: 'standard' }
+      return { type: 'nextPage', pgNumType: { fmt: 'upperRoman' }, withHeaderFooter: true, headerFooterMode: 'front' }
     case 'body':
       return { type: 'oddPage', pgNumType: { fmt: 'decimal', start: true }, withHeaderFooter: true, headerFooterMode: 'standard' }
     case 'appendix':
@@ -76,6 +76,8 @@ export interface HeaderFooterRelIds {
   header2: string
   footer1: string
   footer2: string
+  frontHeader1?: string
+  frontHeader2?: string
   /** 封面背面/封底专用空白页眉/页脚部件（打断 ECMA-376 §17.10.5 非首节同前节继承，保证不显示页眉页脚与水印） */
   emptyHeader?: string
   emptyFooter?: string
@@ -89,8 +91,11 @@ function sectPrXml(props: SectionProps, relIds: HeaderFooterRelIds): string {
     children.push(['footerReference', `<w:footerReference w:type="default" r:id="${relIds.emptyFooter}"/>`])
     children.push(['footerReference', `<w:footerReference w:type="even" r:id="${relIds.emptyFooter}"/>`])
   } else if (props.withHeaderFooter) {
-    children.push(['headerReference', `<w:headerReference w:type="default" r:id="${relIds.header1}"/>`])
-    children.push(['headerReference', `<w:headerReference w:type="even" r:id="${relIds.header2}"/>`])
+    const front = props.headerFooterMode === 'front'
+    const oddHeader = (front ? relIds.frontHeader1 : undefined) ?? relIds.header1
+    const evenHeader = (front ? relIds.frontHeader2 : undefined) ?? relIds.header2
+    children.push(['headerReference', `<w:headerReference w:type="default" r:id="${oddHeader}"/>`])
+    children.push(['headerReference', `<w:headerReference w:type="even" r:id="${evenHeader}"/>`])
     children.push(['footerReference', `<w:footerReference w:type="default" r:id="${relIds.footer1}"/>`])
     children.push(['footerReference', `<w:footerReference w:type="even" r:id="${relIds.footer2}"/>`])
   }
@@ -261,12 +266,14 @@ export interface HeaderFooterParts {
   header2: string
   footer1: string
   footer2: string
+  frontHeader1?: string
+  frontHeader2?: string
   extraParts?: Record<string, string>
   extraBinaries?: Record<string, string>
 }
 
 /**
- * 生成四个页眉页脚部件（§2.3），并在启用水印时嵌入单数页（隔一页）或全部页（每一页）水印。
+ * 生成页眉页脚部件（§2.3）。启用水印时，为前置部分生成对应的无水印页眉。
  */
 export function buildHeaderFooterParts(stdCodeCached: string, watermark?: WatermarkConfig): HeaderFooterParts {
   let oddWatermarkPara = ''
@@ -304,6 +311,8 @@ export function buildHeaderFooterParts(stdCodeCached: string, watermark?: Waterm
     header2: buildHeaderXml('left', stdCodeCached, evenWatermarkPara),
     footer1: buildFooterXml('right'),
     footer2: buildFooterXml('left'),
+    ...(oddWatermarkPara ? { frontHeader1: buildHeaderXml('right', stdCodeCached) } : {}),
+    ...(evenWatermarkPara ? { frontHeader2: buildHeaderXml('left', stdCodeCached) } : {}),
     ...(Object.keys(extraParts).length > 0 ? { extraParts } : {}),
     ...(Object.keys(extraBinaries).length > 0 ? { extraBinaries } : {}),
   }

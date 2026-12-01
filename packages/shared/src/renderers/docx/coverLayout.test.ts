@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IRDoc, IRDocMeta } from '../../ir/types';
-import type { CoverLayoutConfig } from '../../types/template';
+import type { CoverLayoutConfig, WatermarkConfig } from '../../types/template';
 import { renderDocxTraced } from './render';
 import { mmToEmu, mmToTwips } from './units';
 import { assertWellFormed } from './__tests__/helpers/checks';
@@ -289,6 +289,36 @@ describe('DOCX coverLayout & backCover rendering', () => {
     const backCoverSect = sects[1]!;
     const vAlign = findChild(backCoverSect, 'w:vAlign');
     expect(vAlign?.attrs['w:val']).toBe('bottom');
+  });
+
+  it.each<{ watermark: WatermarkConfig; marker: string; expected: boolean[] }>([
+    { watermark: { enabled: true, kind: 'text', text: '内部审阅', frequency: 'every' }, marker: '内部审阅', expected: [true, true] },
+    { watermark: { enabled: true, kind: 'image', dataUrl: PNG_DATA_URL, frequency: 'alternate' }, marker: 'name="SesWatermark"', expected: [true, false] },
+  ])('starts $watermark.kind watermarks at the body with frequency $watermark.frequency', ({ watermark, marker, expected }) => {
+    const doc = makeDoc();
+    doc.front.foreword = [{ kind: 'paragraph', id: 'foreword', content: [{ text: '前言内容' }] }];
+    doc.front.introduction = [{ kind: 'figure', id: 'intro-figure', orientation: 'landscape', caption: [{ text: '引言横排图' }], src: 'asset:intro-figure', notes: [] }];
+    doc.appendices = [{ kind: 'appendix', id: 'appendix', normative: true, title: [{ text: '附录内容' }], orientation: 'landscape', children: [] }];
+    doc.bibliography = [{ kind: 'bibEntry', id: 'ref', content: [{ text: '参考资料' }] }];
+
+    const { pkg } = renderDocxTraced(doc, {}, {
+      images: {}, formulaOmml: {}, stage: 'working_draft', createdAt: '2026-10-01T00:00:00.000Z',
+      coverLayout: { backCover: { enabled: true, copyrightNotice: '版权声明' }, watermark },
+    });
+    const relations = descendants(parseXml(pkg.parts['word/_rels/document.xml.rels']!), 'Relationship');
+    const targets = new Map(relations.map((rel) => [rel.attrs.Id, rel.attrs.Target]));
+    const sections = descendants(parseXml(pkg.parts['word/document.xml']!), 'w:sectPr');
+    const headers = sections.map((section) => descendants(section, 'w:headerReference')
+      .map((ref) => pkg.parts[`word/${targets.get(ref.attrs['r:id'])}`]!));
+
+    // 封面、版权页、目次、前言、引言竖排/横排、正文、横排附录、参考文献。
+    expect(headers.map((parts) => parts.map((part) => part.includes(marker)))).toEqual([
+      [], [false, false], [false, false], [false, false], [false, false], [false, false],
+      expected, expected, expected,
+    ]);
+    for (const parts of headers.slice(2)) {
+      expect(parts.every((part) => part.includes('STYLEREF'))).toBe(true);
+    }
   });
 
   it('injects text and image body watermarks per frequency (every vs alternate) and keeps backCover header3 clean', () => {
