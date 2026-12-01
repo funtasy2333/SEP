@@ -10,6 +10,68 @@ listener() {
   lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | sort -u || true
 }
 
+xml_escape() {
+  local s="$1" out="" i ch sq="'" dq='"'
+  for ((i = 0; i < ${#s}; i++)); do
+    ch="${s:$i:1}"
+    if [ "$ch" = '&' ]; then
+      out="${out}&amp;"
+    elif [ "$ch" = '<' ]; then
+      out="${out}&lt;"
+    elif [ "$ch" = '>' ]; then
+      out="${out}&gt;"
+    elif [ "$ch" = "$dq" ]; then
+      out="${out}&quot;"
+    elif [ "$ch" = "$sq" ]; then
+      out="${out}&apos;"
+    else
+      out="${out}${ch}"
+    fi
+  done
+  printf '%s' "$out"
+}
+
+launch_domain() {
+  printf 'gui/%s' "$(id -u)"
+}
+
+bootout_service() {
+  local domain count
+  domain="$(launch_domain)"
+  launchctl bootout "$domain/$1" 2>/dev/null || launchctl remove "$1" 2>/dev/null || true
+  for count in {1..10}; do
+    launchctl print "$domain/$1" >/dev/null 2>&1 || return 0
+    sleep 0.1
+  done
+}
+
+write_service_plist() {
+  local plist_path="$1" label="$2" log_file="$3" arg
+  shift 3
+  local x_label x_log x_path
+  x_label="$(xml_escape "$label")"
+  x_log="$(xml_escape "$log_file")"
+  x_path="$(xml_escape "$PATH")"
+  {
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
+    printf '%s\n' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+    printf '%s\n' '<plist version="1.0">'
+    printf '%s\n' '<dict>'
+    printf '  <key>Label</key>\n  <string>%s</string>\n' "$x_label"
+    printf '  <key>ProgramArguments</key>\n  <array>\n'
+    for arg in "$@"; do
+      printf '    <string>%s</string>\n' "$(xml_escape "$arg")"
+    done
+    printf '  </array>\n'
+    printf '  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>%s</string>\n  </dict>\n' "$x_path"
+    printf '  <key>RunAtLoad</key>\n  <true/>\n'
+    printf '  <key>StandardOutPath</key>\n  <string>%s</string>\n' "$x_log"
+    printf '  <key>StandardErrorPath</key>\n  <string>%s</string>\n' "$x_log"
+    printf '%s\n' '</dict>'
+    printf '%s\n' '</plist>'
+  } > "$plist_path"
+}
+
 owned() {
   local details job_pid
   job_pid="$(launchctl list "$LABEL.$2" 2>/dev/null | sed -nE 's/^[[:space:]]*"PID" = ([0-9]+);$/\1/p')" || return 1
@@ -30,12 +92,15 @@ check_port() {
 }
 
 wait_ready() {
-  local count
+  local count job_info
   for count in {1..60}; do
     if curl --fail --silent --max-time 2 "$2" >/dev/null; then
       return 0
     fi
-    launchctl list "$1" >/dev/null 2>&1 || break
+    job_info="$(launchctl list "$1" 2>/dev/null)" || break
+    if (( count >= 2 )) && [[ "$job_info" == *'"LastExitStatus"'* ]] && [[ "$job_info" != *'"PID"'* ]]; then
+      break
+    fi
     sleep 1
   done
   echo "服务启动失败，日志：$3"
@@ -103,9 +168,14 @@ start() {
   success=0
   # 失败时只回收本次新启动的进程，保留原来已经运行的服务。
   trap 'if [ "$success" != 1 ]; then
-    for job in "$server_job" "$client_job"; do
-      [ -z "$job" ] || launchctl remove "$job" 2>/dev/null || true
-    done
+    if [ -n "$server_job" ]; then
+      bootout_service "$server_job"
+      rm -f "$RUN/server.plist"
+    fi
+    if [ -n "$client_job" ]; then
+      bootout_service "$client_job"
+      rm -f "$RUN/client.plist"
+    fi
   fi
   rmdir "$RUN/start.lock" 2>/dev/null || true' EXIT
 
@@ -138,19 +208,21 @@ start() {
     "$node_exe" scripts/backup-db.cjs
     echo "正在启动后端……"
     server_job="$LABEL.server"
-    launchctl remove "$server_job" 2>/dev/null || true
-    launchctl submit -l "$server_job" -o "$RUN/server.log" -e "$RUN/server.log" -- \
-      /usr/bin/env "PATH=$PATH" /bin/bash -c 'cd "$1" && exec env PORT=3000 SES_LISTEN_HOST=127.0.0.1 SES_LAUNCHER=macos "SES_CLIENT_DIST=$4" "$2" "$3"' \
+    bootout_service "$server_job"
+    write_service_plist "$RUN/server.plist" "$server_job" "$RUN/server.log" \
+      /bin/bash -c 'cd "$1" && exec env PORT=3000 SES_LISTEN_HOST=127.0.0.1 SES_LAUNCHER=macos "SES_CLIENT_DIST=$4" "$2" "$3"' \
       ses-server "$ROOT/packages/server" "$node_exe" "$entry" "$client_dist"
+    launchctl bootstrap "$(launch_domain)" "$RUN/server.plist"
     wait_ready "$server_job" "$ready_url" "$RUN/server.log"
   fi
   if [ -z "$client_dist" ] && [ -z "$(listener 5173)" ]; then
     echo "正在启动前端……"
     client_job="$LABEL.client"
-    launchctl remove "$client_job" 2>/dev/null || true
-    launchctl submit -l "$client_job" -o "$RUN/client.log" -e "$RUN/client.log" -- \
-      /usr/bin/env "PATH=$PATH" /bin/bash -c 'cd "$1" && exec "$2" node_modules/vite/bin/vite.js --port 5173 --strictPort' \
-      ses-client "$ROOT/packages/client" "$(command -v node)"
+    bootout_service "$client_job"
+    write_service_plist "$RUN/client.plist" "$client_job" "$RUN/client.log" \
+      /bin/bash -c 'cd "$1" && exec "$2" node_modules/vite/bin/vite.js --port 5173 --strictPort' \
+      ses-client "$ROOT/packages/client" "$node_exe"
+    launchctl bootstrap "$(launch_domain)" "$RUN/client.plist"
     wait_ready "$client_job" http://localhost:5173/ "$RUN/client.log"
   fi
   curl --fail --silent --max-time 5 http://localhost:5173/api/documents >/dev/null
@@ -191,8 +263,9 @@ stop() {
       fi
     done
   done
-  launchctl remove "$LABEL.client" 2>/dev/null || true
-  launchctl remove "$LABEL.server" 2>/dev/null || true
+  bootout_service "$LABEL.client"
+  bootout_service "$LABEL.server"
+  rm -f "$RUN/client.plist" "$RUN/server.plist" "$RUN/client.pid" "$RUN/server.pid"
   [ "$failed" = 0 ] || return 1
   echo "本脚本管理的 SES 已退出，文档数据保留。"
 }

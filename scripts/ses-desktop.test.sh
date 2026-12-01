@@ -55,6 +55,7 @@ for app_dir in "$DESKTOP/SES.app" "$APPS/SES.app"; do
   assert_eq "$(cat "$app_dir/Contents/Resources/ses-root.txt")" "$ROOT" "ses-root.txt equals ROOT"
   grep -q '<string>local.ses.launcher</string>' "$app_dir/Contents/Info.plist"
   grep -q '<string>ses-launch</string>' "$app_dir/Contents/Info.plist"
+  grep -q '<key>LSUIElement</key>' "$app_dir/Contents/Info.plist"
 done
 
 [ -f "$ROOT/.ses-run/shortcuts-initialized.json" ]
@@ -132,6 +133,7 @@ with open(sys.argv[1], 'rb') as f:
 root = sys.argv[2]
 assert pl['Label'] == 'local.ses.autostart'
 assert pl['RunAtLoad'] is True
+assert pl['AbandonProcessGroup'] is True
 assert pl['WorkingDirectory'] == root
 assert pl['ProgramArguments'] == ['/bin/bash', root + '/scripts/ses-local.sh', 'start']
 assert pl['EnvironmentVariables'] == {'SES_NO_OPEN': '1', 'SES_NO_PAUSE': '1', 'SES_NO_SHORTCUT': '1'}

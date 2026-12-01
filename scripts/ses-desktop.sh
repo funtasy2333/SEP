@@ -126,6 +126,8 @@ build_app_bundle() {
   <string>ses</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
+  <key>LSUIElement</key>
+  <true/>
 </dict>
 </plist>
 PLIST
@@ -227,6 +229,8 @@ cmd_set_autostart() {
     <string>1</string>
   </dict>
   <key>RunAtLoad</key>
+  <true/>
+  <key>AbandonProcessGroup</key>
   <true/>
   <key>StandardOutPath</key>
   <string>${x_log}</string>
