@@ -122,6 +122,29 @@ describe('useDocumentValidation manual lifecycle', () => {
     expect(validation.error.value).toBe('')
   })
 
+  it('posts a cloneable snapshot with a reactive custom cover layout', async () => {
+    const meta = {
+      standardType: 'group',
+      standardNo: 'T/ZSM XXXX—2026',
+      coverLayout: {
+        backCover: {
+          enabled: true,
+          blocks: [{ id: 'back-cover-note', type: 'paragraph', text: '封底说明' }],
+        },
+      },
+    } satisfies Partial<DocumentMeta>
+    const { workers, validation } = setup({ meta })
+
+    const pending = validation.run()
+    await nextTick()
+    const worker = workers[0]
+    if (worker?.request) worker.reply()
+
+    const outcome = await pending
+    expect(outcome, validation.error.value).toBe('current')
+    expect(worker?.request?.documentMeta).toMatchObject(meta)
+  })
+
   it('does not run on setup, edits, or selection changes; one click analyzes the actual snapshot without editing it', async () => {
     const { editor, onUpdate, workers, validation } = setup()
     expect(validation.state.value).toBe('not-run')
