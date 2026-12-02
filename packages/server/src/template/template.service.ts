@@ -208,6 +208,20 @@ export class TemplateService {
     return toStandardTemplate(entity);
   }
 
+  /** undefined 表示模板不存在或为内置模板，null 表示模板当前没有自定义版式。 */
+  async readExportCoverLayout(uid: string): Promise<CoverLayoutConfig | null | undefined> {
+    const key = uid.trim();
+    if (!key || getBuiltinTemplate(key)) return undefined;
+    const template = await this.writes.run(() =>
+      this.repo
+        .createQueryBuilder('template')
+        .select(['template.id', 'template.coverLayout'])
+        .where('LOWER(template.uid) = :uid', { uid: key.toLowerCase() })
+        .getOne(),
+    );
+    return template ? (template.coverLayout ?? null) : undefined;
+  }
+
   /** 支持按数字 ID、内置 ID（builtin:group）或 UUID 解析模板，供新建文档与派生使用。 */
   async resolveByIdentifier(identifier: string | number): Promise<StandardTemplate> {
     const asStr = String(identifier).trim();

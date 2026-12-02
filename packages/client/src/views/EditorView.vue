@@ -360,6 +360,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { Clock, Download, WarningFilled, Upload, CircleCheck, QuestionFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, type DocumentData, type SesVersionScope } from '@/api/document'
+import { templateApi } from '@/api/template'
 import { useDocumentStore } from '@/stores/document'
 import { useVersionStore } from '@/stores/version'
 import SesLogo from '@/components/SesLogo.vue'
@@ -379,7 +380,7 @@ import {
   exportSemanticJson, exportSemanticHtml,
   buildDocxBlob,
 } from '@/serializer'
-import { PDF_EXPORT_ENABLED, irMetaFromDocumentMeta, metadataLines, type DocumentMeta, type IRDocMeta, type PMJsonNode } from '@ses/shared'
+import { PDF_EXPORT_ENABLED, downgradeCoverLayoutForStandardType, getBuiltinTemplate, irMetaFromDocumentMeta, metadataLines, type DocumentMeta, type IRDocMeta, type PMJsonNode } from '@ses/shared'
 import {
   buildXml46687Package,
   checkExportGuard,
@@ -1444,11 +1445,29 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     exportingFormat.value = format
     clearExportError()
     try {
+      const exportEditor = editor.value
+      const current = store.currentDocument
+      let documentMeta = current?.meta
+      const sourceUid = documentMeta?.sourceTemplateUid?.trim()
+      if (documentMeta && sourceUid && !getBuiltinTemplate(sourceUid)) {
+        const requestDocumentId = documentId.value
+        const { layout, failed } = await templateApi.readExportCoverLayout(sourceUid).then(
+          (layout) => ({ layout, failed: false }),
+          () => ({ layout: undefined, failed: true }),
+        )
+        if (documentId.value !== requestDocumentId || editor.value !== exportEditor || exportEditor.isDestroyed) return
+        if (failed) {
+          ElMessage.warning('无法读取最新模板版式，本次 Word 导出将使用文档保存的版式')
+        } else if (layout !== undefined) {
+          const { coverLayout } = downgradeCoverLayoutForStandardType(layout ?? undefined, documentMeta.standardType)
+          documentMeta = { ...documentMeta, coverLayout }
+        }
+      }
       const { blob, warnings } = await buildDocxBlob({
         pmDoc: doc,
-        editorView: editor.value.view,
-        documentMeta: store.currentDocument?.meta,
-        stage: store.currentDocument?.stage,
+        editorView: exportEditor.view,
+        documentMeta,
+        stage: current?.stage,
       })
 
       downloadBlob(blob, `${docTitle}.docx`)

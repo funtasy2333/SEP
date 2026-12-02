@@ -19,8 +19,10 @@ import {
   analyzeDocument,
   PDF_EXPORT_ENABLED,
   PDF_EXPORT_DISABLED_MESSAGE,
+  downgradeCoverLayoutForStandardType,
   irMetaFromDocumentMeta,
   pmToIr,
+  type CoverLayoutConfig,
   type DocumentMeta,
   type IRProblem,
   type PMJsonNode,
@@ -32,6 +34,7 @@ import { isEmptyContent } from '../document/document-content';
 import { DocumentService } from '../document/document.service';
 import { EditorContentError } from '../editor-schema/editor-content-error';
 import { validateContent } from '../editor-schema/editor-schema';
+import { TemplateService } from '../template/template.service';
 import type { ExportWarning } from './export-http';
 import {
   EXTERNAL_IMAGE_REJECTED_MESSAGE,
@@ -141,7 +144,15 @@ export class ExportService {
   constructor(
     private readonly documentService: DocumentService,
     private readonly convertService: ConvertService,
+    private readonly templateService: TemplateService,
   ) {}
+
+  private async resolveExportCoverLayout(meta: DocumentMeta): Promise<CoverLayoutConfig | undefined> {
+    if (!meta.sourceTemplateUid) return meta.coverLayout;
+    const layout = await this.templateService.readExportCoverLayout(meta.sourceTemplateUid);
+    if (layout === undefined) return meta.coverLayout;
+    return downgradeCoverLayoutForStandardType(layout ?? undefined, meta.standardType).coverLayout;
+  }
 
   /**
    * 按文档 id 导出 DOCX，路径与编辑器 EditorView.handleExportFormat('docx') 等价：
@@ -164,7 +175,7 @@ export class ExportService {
     try {
       const { bytes, warnings } = await buildDocx({
         pmDoc,
-        documentMeta: meta,
+        documentMeta: { ...meta, coverLayout: await this.resolveExportCoverLayout(meta) },
         stage,
         createdAt,
         imageResources: { fetcher: rejectAllFetcher },
@@ -474,7 +485,7 @@ export class ExportService {
       const request = buildPdfExportRequest(
         pmDoc,
         irMetaFromDocumentMeta(meta),
-        { stage, coverLayout: meta.coverLayout },
+        { stage, coverLayout: await this.resolveExportCoverLayout(meta) },
       );
       const bytes = await this.convertService.convertHtmlToPdf({
         html: request.html,

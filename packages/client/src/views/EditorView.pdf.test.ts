@@ -2,8 +2,9 @@
 import { createApp, h, nextTick } from 'vue'
 import ElementPlus, { ElMessage } from 'element-plus'
 import { getSchema } from '@tiptap/core'
+import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PMJsonNode } from '@ses/shared'
+import { getBuiltinTemplate, type PMJsonNode } from '@ses/shared'
 import EditorView from './EditorView.vue'
 import { createEditorExtensions } from '../extensions/editorExtensions'
 import { checkExportGuard } from '@ses/io'
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
     createDocument: vi.fn(),
   },
   documentApiUpdate: vi.fn(),
+  readExportCoverLayout: vi.fn(),
   exportPdf: vi.fn(),
   fetchVersions: vi.fn(),
   editor: null as any,
@@ -42,6 +44,7 @@ vi.mock('@/stores/version', () => ({ useVersionStore: () => ({ fetchVersions: mo
 vi.mock('@/api/document', () => ({
   documentApi: { update: mocks.documentApiUpdate, exportPdf: mocks.exportPdf },
 }))
+vi.mock('@/api/template', () => ({ templateApi: { readExportCoverLayout: mocks.readExportCoverLayout } }))
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: (guard: () => Promise<boolean> | boolean) => { mocks.routeGuard = guard },
   useRoute: () => ({ params: { id: '17' } }),
@@ -187,6 +190,7 @@ async function mountEditor(content = canonicalFixture()) {
   mocks.store.createDocument.mockReset()
   mocks.documentApiUpdate.mockReset()
   mocks.exportPdf.mockReset()
+  mocks.readExportCoverLayout.mockReset()
   mocks.fetchVersions.mockReset().mockResolvedValue([])
   mocks.routerPush.mockReset()
   mocks.editor = null
@@ -228,6 +232,43 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   document.body.innerHTML = ''
+})
+
+it.each([
+  { uid: 'template-uid', notice: '新封面声明', request: true },
+  { uid: getBuiltinTemplate('builtin:national')!.uid, notice: '旧封面声明', request: false },
+  { uid: 'offline-template-uid', notice: '旧封面声明', request: true, offline: true },
+])('DOCX uses the correct layout for $uid while exporting unsaved editor content', async ({ uid, notice, request, offline }) => {
+  const view = await mountEditor()
+  const download = vi.mocked(URL.createObjectURL)
+  const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close() {} }))
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  mocks.store.currentDocument.meta.sourceTemplateUid = uid
+  mocks.store.currentDocument.meta.coverLayout = { notice: { text: '旧封面声明', position: 'above_dates' } }
+  if (offline) mocks.readExportCoverLayout.mockRejectedValue(new Error('Network Error'))
+  else mocks.readExportCoverLayout.mockResolvedValue({ notice: { text: '新封面声明', position: 'above_dates' } })
+  try {
+    view.editor.commands.insertContent('浏览器中的未保存正文')
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="导出"]')?.click()
+    await flush()
+    const card = [...document.body.querySelectorAll<HTMLButtonElement>('.export-card')]
+      .find(candidate => candidate.textContent?.includes('DOCX'))
+    expect(card).toBeDefined()
+    card!.click()
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce())
+    if (request) expect(mocks.readExportCoverLayout).toHaveBeenCalledWith(uid)
+    else expect(mocks.readExportCoverLayout).not.toHaveBeenCalled()
+    const blob = download.mock.calls[0]![0] as Blob
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const xml = await zip.file('word/document.xml')!.async('string')
+    expect(xml).toContain(notice)
+    expect(xml).not.toContain(notice === '旧封面声明' ? '新封面声明' : '旧封面声明')
+    expect(xml).toContain('浏览器中的未保存正文')
+    if (offline) expect(warning).toHaveBeenCalledWith(expect.stringContaining('使用文档保存的版式'))
+    else expect(warning).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
 })
 
 describe('EditorView PDF 导出（服务端按文档 id 导出）', () => {

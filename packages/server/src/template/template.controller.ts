@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Inject,
@@ -169,6 +170,12 @@ export class TemplateController {
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.templates.findOne(id);
+  }
+
+  @Get(':uid/export-cover-layout')
+  @Header('Cache-Control', 'no-store')
+  async readExportCoverLayout(@Param('uid') uid: string) {
+    return { coverLayout: await this.templates.readExportCoverLayout(uid) };
   }
 
   @Put(':id')

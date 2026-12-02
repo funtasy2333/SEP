@@ -86,7 +86,7 @@ export interface DocumentMeta {
   technicalCommittee?: string;
   /** 封面与封底视觉扩展配置（仅用于打印排版 DOCX/PDF） */
   coverLayout?: CoverLayoutConfig;
-  /** 创建文档时所用模板的稳定 UID（可选溯源信息） */
+  /** 创建文档时所用模板的稳定 UID，用于追溯来源和读取导出版式。 */
   sourceTemplateUid?: string;
   /** 创建文档时所用模板的名称（可选溯源信息） */
   sourceTemplateName?: string;

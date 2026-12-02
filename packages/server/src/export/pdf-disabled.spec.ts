@@ -5,6 +5,7 @@ import { ConvertService } from '../convert/convert.service';
 import { ConvertController } from '../convert/convert.controller';
 import { DocumentService } from '../document/document.service';
 import { McpToolsService } from '../mcp/mcp-tools.service';
+import { TemplateService } from '../template/template.service';
 import { ExportController } from './export.controller';
 import { ExportService } from './export.service';
 
@@ -18,7 +19,7 @@ describe('PDF 对外出口暂时关闭', () => {
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [ConvertController, ExportController],
-      providers: [ConvertService, ExportService, { provide: DocumentService, useValue: documents }],
+      providers: [ConvertService, ExportService, { provide: DocumentService, useValue: documents }, { provide: TemplateService, useValue: {} }],
     }).compile();
     app = module.createNestApplication();
     app.setGlobalPrefix('api');
