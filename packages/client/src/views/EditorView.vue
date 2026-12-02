@@ -1451,9 +1451,14 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
       const sourceUid = documentMeta?.sourceTemplateUid?.trim()
       if (documentMeta && sourceUid && !getBuiltinTemplate(sourceUid)) {
         const requestDocumentId = documentId.value
-        const layout = await templateApi.readExportCoverLayout(sourceUid)
+        const { layout, failed } = await templateApi.readExportCoverLayout(sourceUid).then(
+          (layout) => ({ layout, failed: false }),
+          () => ({ layout: undefined, failed: true }),
+        )
         if (documentId.value !== requestDocumentId || editor.value !== exportEditor || exportEditor.isDestroyed) return
-        if (layout !== undefined) {
+        if (failed) {
+          ElMessage.warning('无法读取最新模板版式，本次 Word 导出将使用文档保存的版式')
+        } else if (layout !== undefined) {
           const { coverLayout } = downgradeCoverLayoutForStandardType(layout ?? undefined, documentMeta.standardType)
           documentMeta = { ...documentMeta, coverLayout }
         }

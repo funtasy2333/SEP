@@ -237,13 +237,16 @@ afterEach(() => {
 it.each([
   { uid: 'template-uid', notice: '新封面声明', request: true },
   { uid: getBuiltinTemplate('builtin:national')!.uid, notice: '旧封面声明', request: false },
-])('DOCX uses the correct layout for $uid while exporting unsaved editor content', async ({ uid, notice, request }) => {
+  { uid: 'offline-template-uid', notice: '旧封面声明', request: true, offline: true },
+])('DOCX uses the correct layout for $uid while exporting unsaved editor content', async ({ uid, notice, request, offline }) => {
   const view = await mountEditor()
   const download = vi.mocked(URL.createObjectURL)
+  const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close() {} }))
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   mocks.store.currentDocument.meta.sourceTemplateUid = uid
   mocks.store.currentDocument.meta.coverLayout = { notice: { text: '旧封面声明', position: 'above_dates' } }
-  mocks.readExportCoverLayout.mockResolvedValue({ notice: { text: '新封面声明', position: 'above_dates' } })
+  if (offline) mocks.readExportCoverLayout.mockRejectedValue(new Error('Network Error'))
+  else mocks.readExportCoverLayout.mockResolvedValue({ notice: { text: '新封面声明', position: 'above_dates' } })
   try {
     view.editor.commands.insertContent('浏览器中的未保存正文')
     view.root.querySelector<HTMLButtonElement>('button[aria-label="导出"]')?.click()
@@ -259,8 +262,10 @@ it.each([
     const zip = await JSZip.loadAsync(await blob.arrayBuffer())
     const xml = await zip.file('word/document.xml')!.async('string')
     expect(xml).toContain(notice)
-    if (request) expect(xml).not.toContain('旧封面声明')
+    expect(xml).not.toContain(notice === '旧封面声明' ? '新封面声明' : '旧封面声明')
     expect(xml).toContain('浏览器中的未保存正文')
+    if (offline) expect(warning).toHaveBeenCalledWith(expect.stringContaining('使用文档保存的版式'))
+    else expect(warning).not.toHaveBeenCalled()
   } finally {
     view.unmount()
   }
