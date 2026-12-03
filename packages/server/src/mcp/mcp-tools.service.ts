@@ -217,6 +217,7 @@ export class McpToolsService {
         stage: doc.stage,
         revision: doc.revision,
         updatedAt: doc.updatedAt.toISOString(),
+        archivedAt: doc.archivedAt?.toISOString() ?? null,
       })),
     });
   }
@@ -302,6 +303,7 @@ export class McpToolsService {
     return jsonResult({
       documentId: doc.id,
       revision: doc.revision,
+      archivedAt: doc.archivedAt?.toISOString() ?? null,
       title: doc.title,
       stage: doc.stage,
       meta: doc.meta,

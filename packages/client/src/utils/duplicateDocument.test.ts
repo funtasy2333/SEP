@@ -37,6 +37,12 @@ async function importXmlOk(xml: string, schema: ReturnType<typeof getSchema>) {
   return node
 }
 
+it('duplicates legacy documents with null content into an editable empty copy', () => {
+  const copy = createDocumentDuplicate({ title: '旧文档', meta: originalMeta, content: null } as any)
+  expect(copy.content).toEqual({})
+  expect(copy.stage).toBe('working_draft')
+})
+
 it('复制后库名/封面/XML46687/DOCX题名一致，正文保留且不修改源文档', async () => {
   const source = makeSource()
   // 模拟库中已有元数据更新，而内嵌封面仍保存创建时的值。

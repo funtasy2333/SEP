@@ -2,10 +2,10 @@
   <!-- Editor body: outline + canvas + optional sidebar -->
   <div class="ed-body ses-scroll">
     <transition name="slide-left">
-      <div v-show="showOutline" class="outline-host" :inert="disabled">
+      <div v-show="showOutline" class="outline-host" :inert="unavailable">
         <DocumentOutline :editor="editor">
           <template #actions>
-            <el-dropdown trigger="click" @command="core.handleAddStructure">
+            <el-dropdown v-if="!disabled" trigger="click" @command="core.handleAddStructure">
               <button class="outline-add-btn" title="添加前言、引言、章、附录或参考文献">
                 <el-icon><Plus /></el-icon><span>添加</span>
               </button>
@@ -235,6 +235,7 @@ import LandscapeTableDialog from '@/components/editor/LandscapeTableDialog.vue'
 const props = defineProps<{
   core: StandardEditorCore
   disabled?: boolean
+  unavailable?: boolean
 }>()
 
 const {

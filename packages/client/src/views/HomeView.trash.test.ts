@@ -103,6 +103,21 @@ beforeEach(() => {
   mocks.api.listTrash.mockResolvedValue(ok([]))
 })
 
+it('counts archived files globally but only active files in library list and navigates to archive', async () => {
+  mocks.api.list.mockResolvedValue(ok([
+    { ...activeDoc(1, 0), title: 'Active', meta: { standardType: 'national', titleCn: 'Active' } },
+    { ...activeDoc(2, 1), title: 'Archived', meta: { standardType: 'group', titleCn: 'Archived' }, archivedAt: '2026-01-01T00:00:00Z' },
+  ]))
+  const mounted = await mountHome()
+  expect(mounted.root.textContent).toContain('共 2 份文件')
+  expect(mounted.root.querySelector('[data-tab="all"]')?.textContent).toContain('1')
+  expect(mounted.root.querySelector('[data-tab="archived"]')?.textContent).toContain('1')
+  ;(mounted.root.querySelector('[data-tab="archived"]') as HTMLButtonElement).click()
+  await flush()
+  expect(mounted.root.querySelector('h1')?.textContent).toBe('已归档')
+  mounted.unmount()
+})
+
 afterEach(() => {
   vi.restoreAllMocks()
   document.body.innerHTML = ''

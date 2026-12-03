@@ -15,6 +15,7 @@ export interface DocumentData {
   content: Record<string, unknown>
   /** 修订号（乐观锁）：服务端每次写入加 1；更新时作为 baseRevision 提交 */
   revision: number
+  archivedAt?: string | null
   createdAt?: string
   updatedAt?: string
 }
@@ -64,6 +65,7 @@ export interface PdfExport extends ExportWarningInfo {
 export interface SesImportPreview {
   match: { id: number; title: string; revision: number } | null
   inTrash: boolean
+  inArchive?: boolean
   /** 包的版本范围；早期导出的包没有标记，为 null。 */
   versionScope: SesVersionScope | null
   newVersions: number
@@ -167,6 +169,12 @@ export const documentApi = {
   },
   listTrash() {
     return api.get<TrashDocumentData[]>('/documents/trash')
+  },
+  archive(id: number) {
+    return api.post<DocumentData>(`/documents/${id}/archive`)
+  },
+  unarchive(id: number) {
+    return api.post<DocumentData>(`/documents/${id}/unarchive`)
   },
   restore(id: number) {
     return api.post<DocumentData>(`/documents/${id}/restore`)

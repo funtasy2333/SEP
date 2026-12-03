@@ -51,6 +51,18 @@ export class DocumentController {
     await this.documentService.emptyTrash(parseEmptyTrashRequest(body));
   }
 
+  @Post(':id/archive')
+  @HttpCode(HttpStatus.OK)
+  archive(@Param('id', ParseIntPipe) id: number): Promise<DocumentEntity> {
+    return this.documentService.setArchived(requirePositiveId(id), true);
+  }
+
+  @Post(':id/unarchive')
+  @HttpCode(HttpStatus.OK)
+  unarchive(@Param('id', ParseIntPipe) id: number): Promise<DocumentEntity> {
+    return this.documentService.setArchived(requirePositiveId(id), false);
+  }
+
   /** POST /api/documents/:id/restore：恢复同一文档并递增 revision。 */
   @Post(':id/restore')
   @HttpCode(HttpStatus.OK)

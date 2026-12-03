@@ -1,7 +1,7 @@
 <template>
   <header class="home-nav">
     <div class="nav-l">
-      <router-link to="/" class="ses-brand">
+      <router-link to="/" class="ses-brand" aria-label="标准编辑器">
         <SesLogo />
         <span class="ses-brand-label">标准编辑器</span>
       </router-link>
@@ -78,7 +78,11 @@ defineEmits<{ (e: 'select-tab', id: string): void }>()
 
 @media (max-width: 620px) {
   .home-nav { padding: 0 12px; }
-  .nav-l { gap: 10px; }
+  .nav-l { gap: 6px; flex: 1; overflow: hidden; }
+  .nav-r { margin-left: 6px; }
+  .ses-brand-label, .brand-sep { display: none; }
+  .home-nav-tabs { overflow-x: auto; flex: 1; }
+  .home-nav-tab { flex: none; }
   .home-nav-tab { padding: 6px 8px; }
 }
 </style>

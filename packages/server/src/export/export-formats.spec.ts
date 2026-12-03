@@ -332,6 +332,17 @@ describe('GET /api/documents/:id/export/{pdf,xml,html,json}', () => {
     return (res.body as { id: number }).id;
   }
 
+  it('archived documents export DOCX, HTML, XML and PDF using the enabled PDF pipeline', async () => {
+    const id = await createDoc();
+    await http.post(`/api/documents/${id}/archive`).expect(200);
+    for (const format of ['docx', 'html', 'xml', 'pdf']) {
+      const result = await download(`/api/documents/${id}/export/${format}`);
+      expect({ format, status: result.status }).toEqual({ format, status: 200 });
+      expect(result.bytes.length).toBeGreaterThan(0);
+    }
+    expect(convertStub.convertHtmlToPdf).toHaveBeenCalled();
+  });
+
   async function download(path: string): Promise<Download> {
     const res = await http
       .get(path)

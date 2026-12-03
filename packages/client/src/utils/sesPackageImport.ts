@@ -3,11 +3,13 @@ import type { SesImportPreview } from '@/api/document'
 export type SesImportPrompt =
   | { kind: 'new'; details: string[] }
   | { kind: 'trash'; details: string[] }
+  | { kind: 'archive'; details: string[] }
   | { kind: 'match'; details: string[] }
 
 /** 把 preview 数据转为确认框可直接展示的安全文本，不经过 HTML 插值。 */
 export function sesImportPromptOf(preview: SesImportPreview): SesImportPrompt {
   if (!preview.match) return { kind: 'new', details: [] }
+  if (preview.inArchive) return { kind: 'archive', details: ['文档已归档，请先取消归档后再导入更新，或另存为新文档。'] }
   if (preview.inTrash) {
     return {
       kind: 'trash',

@@ -221,6 +221,7 @@ describe('POST /api/documents/import/ses', () => {
         revision: beforeDoc.revision,
       },
       inTrash: false,
+      inArchive: false,
       versionScope: null,
       newVersions: 1,
       localOnlyVersions: 1,
@@ -258,6 +259,7 @@ describe('POST /api/documents/import/ses', () => {
     expect(response).toEqual({
       match: null,
       inTrash: false,
+      inArchive: false,
       versionScope: null,
       newVersions: 2,
       localOnlyVersions: 0,
@@ -265,6 +267,19 @@ describe('POST /api/documents/import/ses', () => {
       coverLayoutDiffers: false,
       versionNoCollisions: [],
     });
+  });
+
+  it('archived matches can only be imported as a new active copy', async () => {
+    const doc = await testApp.documents.create({ title: '定稿', meta: META, stage: 'working_draft', content: content('原文') });
+    await testApp.dataSource.getRepository(DocumentEntity).update(doc.id, { uid: DOC_UID });
+    await testApp.http.post(`/api/documents/${doc.id}/archive`).expect(200);
+    const preview = await expectBody<any>(postPackage(testApp, packageFixture(), 'mode=preview'), 200);
+    expect(preview).toMatchObject({ inArchive: true, inTrash: false });
+    await postPackage(testApp, packageFixture(), `mode=update&targetId=${doc.id}&baseRevision=1`).expect(409);
+    const original = await testApp.documents.findOne(doc.id);
+    expect(original.content).toEqual(content('原文'));
+    const copy = await expectBody<any>(postPackage(testApp, packageFixture(), 'mode=new'), 201);
+    expect(copy).toMatchObject({ archivedAt: null, deletedAt: null });
   });
 
   it('preview reports a matching trashed document and update refuses it', async () => {

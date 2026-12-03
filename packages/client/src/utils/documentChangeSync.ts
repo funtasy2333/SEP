@@ -24,7 +24,7 @@ export interface DocumentChangeEventData {
   source: ChangeSource
   client?: string
   at?: string
-  lifecycle?: 'deleted' | 'restored'
+  lifecycle?: 'deleted' | 'restored' | 'archived' | 'unarchived'
 }
 
 /** 交给调用方的外部修改。`system` 仅在「本地 revision 之后的每一次写入都是 system 写入」时出现。 */
@@ -36,7 +36,7 @@ export interface ExternalChange {
   /** ai / human 事件携带的写入方标识。 */
   client?: string
   /** 文档移入回收站或恢复；编辑器收到后必须保持当前页面只读。 */
-  lifecycle?: 'deleted' | 'restored'
+  lifecycle?: 'deleted' | 'restored' | 'archived' | 'unarchived'
 }
 
 /** 测试可替换的 EventSource 最小接口。 */
@@ -81,7 +81,7 @@ const SSE_CLOSED = 2
 const DEFAULT_RECONNECT_DELAYS_MS = [3_000, 6_000, 12_000, 30_000]
 const DEFAULT_MIN_RECHECK_INTERVAL_MS = 10_000
 const VALID_SOURCES: readonly string[] = ['human', 'ai', 'import', 'system']
-const VALID_LIFECYCLES: readonly string[] = ['deleted', 'restored']
+const VALID_LIFECYCLES: readonly string[] = ['deleted', 'restored', 'archived', 'unarchived']
 
 export function documentEventsUrl(documentId: number): string {
   return `/api/documents/${documentId}/events`
@@ -108,7 +108,7 @@ export function parseChangeEvent(raw: unknown, documentId: number): DocumentChan
     source: event.source as ChangeSource,
     ...(typeof event.client === 'string' && event.client ? { client: event.client } : {}),
     ...(typeof event.at === 'string' ? { at: event.at } : {}),
-    ...(event.lifecycle === undefined ? {} : { lifecycle: event.lifecycle as 'deleted' | 'restored' }),
+    ...(event.lifecycle === undefined ? {} : { lifecycle: event.lifecycle as 'deleted' | 'restored' | 'archived' | 'unarchived' }),
   }
 }
 
@@ -116,7 +116,7 @@ interface PendingChange {
   revision: number
   source: ChangeSource | 'unknown'
   client?: string
-  lifecycle?: 'deleted' | 'restored'
+  lifecycle?: 'deleted' | 'restored' | 'archived' | 'unarchived'
 }
 
 /**
@@ -131,7 +131,8 @@ function summarize(changes: PendingChange[], floor: number): ExternalChange {
   const withClient = (source: ExternalChange['source'], client?: string): ExternalChange =>
     ({ revision, source, ...(client ? { client } : {}) })
 
-  const latestLifecycle = [...changes].reverse().find((change) => change.lifecycle)
+  const latestLifecycle = [...changes].reverse().find((change) => change.lifecycle === 'deleted' || change.lifecycle === 'restored')
+    ?? [...changes].reverse().find((change) => change.lifecycle)
   if (latestLifecycle?.lifecycle) {
     return {
       revision,

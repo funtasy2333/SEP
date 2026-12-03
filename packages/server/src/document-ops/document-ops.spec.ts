@@ -178,6 +178,18 @@ describe('文档操作层', () => {
   const postOps = (id: number, body: unknown) =>
     t.http.post(`/api/documents/${id}/operations`).send(body as object);
 
+  it('archived legacy content can be read repeatedly without persisting repaired node IDs', async () => {
+    const legacy = JSON.parse(JSON.stringify(canonical(sampleDocument())).replace(/"nodeId":"[^"]+",?/g, '')) as Record<string, unknown>;
+    const id = await createDoc(legacy);
+    await t.http.post(`/api/documents/${id}/archive`).expect(200);
+    const first = await getOutline(id);
+    const second = await getOutline(id);
+    expect(first).toEqual(second);
+    const stored = await getDoc(id);
+    expect(stored.revision).toBe(1);
+    expect(stored.content).toEqual(legacy);
+  });
+
   /** 订阅某文档的变更事件，返回收集到的事件列表。 */
   function collectEvents(id: number): DocumentChangeEvent[] {
     const collected: DocumentChangeEvent[] = [];

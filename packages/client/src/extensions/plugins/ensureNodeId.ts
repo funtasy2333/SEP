@@ -105,7 +105,7 @@ export interface NodeIdFix {
 interface GraphicIdFix { pos: number; field: 'additionalGraphics' | 'alternativeGraphic'; value: unknown }
 
 /** Embedded graphic IDs are definitions too, although they are not ProseMirror nodes. */
-function graphicIdFixes(doc: PMNode, repair: boolean): GraphicIdFix[] {
+function graphicIdFixes(doc: PMNode, repair: boolean, allocate = generateNodeId): GraphicIdFix[] {
   const carriers: Array<{ pos: number; field: GraphicIdFix['field']; values: unknown[] }> = []
   doc.descendants((node, pos) => {
     if (node.type.name === 'figure' && Array.isArray(node.attrs.additionalGraphics) && node.attrs.additionalGraphics.length > 0) {
@@ -135,8 +135,8 @@ function graphicIdFixes(doc: PMNode, repair: boolean): GraphicIdFix[] {
       if (typeof id === 'string' && id && !seen.has(id)) { seen.add(id); return value }
       changed = true
       if (!repair) return value
-      let replacement = generateNodeId()
-      while (reserved.has(replacement)) replacement = generateNodeId()
+      let replacement = allocate()
+      while (reserved.has(replacement)) replacement = allocate()
       reserved.add(replacement)
       seen.add(replacement)
       return { ...value, nodeId: replacement }
@@ -153,7 +153,14 @@ function graphicIdFixes(doc: PMNode, repair: boolean): GraphicIdFix[] {
  * 避免把原件身份转移给副本；本函数仍作为其他事务（如程序化替换）的唯一性后备修复。
  * 纯函数，便于单测。
  */
-export function findNodeIdFixes(doc: PMNode): NodeIdFix[] {
+export function findNodeIdFixes(doc: PMNode, allocate?: () => string): NodeIdFix[] {
+  const reserved = new Set<string>()
+  if (allocate) doc.descendants(node => {
+    if (typeof node.attrs.nodeId === 'string' && node.attrs.nodeId) reserved.add(node.attrs.nodeId)
+    for (const value of [...(Array.isArray(node.attrs.additionalGraphics) ? node.attrs.additionalGraphics : []), node.attrs.alternativeGraphic]) {
+      if (isRecord(value) && typeof value.nodeId === 'string' && value.nodeId) reserved.add(value.nodeId)
+    }
+  })
   const seen = new Set<string>()
   const fixes: NodeIdFix[] = []
   doc.descendants((node, pos) => {
@@ -163,8 +170,9 @@ export function findNodeIdFixes(doc: PMNode): NodeIdFix[] {
       seen.add(id)
       return
     }
-    let newId = generateNodeId()
-    while (seen.has(newId)) newId = generateNodeId()
+    let newId = (allocate ?? generateNodeId)()
+    while (reserved.has(newId) || seen.has(newId)) newId = (allocate ?? generateNodeId)()
+    reserved.add(newId)
     seen.add(newId)
     fixes.push({ pos, nodeId: newId })
   })
@@ -188,11 +196,11 @@ export function hasNodeIdIssues(doc: PMNode): boolean {
 }
 
 /** Normalize a detached candidate with the same ID policy used by the live plugin. */
-export function normalizeNodeIds(doc: PMNode): PMNode {
-  const fixes = findNodeIdFixes(doc)
+export function normalizeNodeIds(doc: PMNode, allocate?: () => string): PMNode {
+  const fixes = findNodeIdFixes(doc, allocate)
   const transaction = EditorState.create({ doc }).tr
   for (const { pos, nodeId } of fixes) transaction.setNodeAttribute(pos, 'nodeId', nodeId)
-  const graphicFixes = graphicIdFixes(transaction.doc, true)
+  const graphicFixes = graphicIdFixes(transaction.doc, true, allocate ?? generateNodeId)
   for (const fix of graphicFixes) transaction.setNodeAttribute(fix.pos, fix.field, fix.value)
   if (fixes.length === 0 && graphicFixes.length === 0) return doc
   return transaction.doc

@@ -94,6 +94,19 @@ describe('MCP 工具', () => {
     return collected;
   }
 
+  it('archived documents remain readable and visible but reject MCP writes', async () => {
+    const id = await createSampleDoc();
+    await t.http.post(`/api/documents/${id}/archive`).expect(200);
+    const listing = await mcp.call('list_documents');
+    expect(listing.body.documents).toEqual(expect.arrayContaining([expect.objectContaining({ id, archivedAt: expect.any(String) })]));
+    const metadata = await mcp.call('get_document_metadata', { documentId: id });
+    expect(metadata.body).toMatchObject({ documentId: id, archivedAt: expect.any(String) });
+    expect((await mcp.call('get_outline', { documentId: id })).isError).toBe(false);
+    expect((await mcp.call('validate_document', { documentId: id })).isError).toBe(false);
+    const update = await mcp.call('update_document_metadata', { documentId: id, baseRevision: 1, title: 'blocked' });
+    expect(update.body).toMatchObject({ status: 409 });
+  });
+
   it('requires server opt-in for metadata writes and keeps reads available', async () => {
     const id = await createSampleDoc();
     const events = collectEvents(id);
@@ -986,6 +999,7 @@ describe('MCP 工具', () => {
       expect(documents).toHaveLength(2);
       for (const item of documents) {
         expect(Object.keys(item).sort()).toEqual([
+          'archivedAt',
           'id',
           'revision',
           'stage',
@@ -1020,6 +1034,7 @@ describe('MCP 工具', () => {
       expect(find).toHaveBeenCalledTimes(1);
       const options = find.mock.calls[0][0];
       expect(options?.select).toEqual({
+        archivedAt: true,
         id: true,
         title: true,
         stage: true,

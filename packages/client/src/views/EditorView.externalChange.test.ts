@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    archive: vi.fn(),
+    unarchive: vi.fn(),
   },
   versionApi: {
     listByDocument: vi.fn(),
@@ -103,7 +105,7 @@ class FakeEventSource {
     this.readyState = 1
     this.emit('open')
   }
-  push(revision: number, source: 'human' | 'ai' | 'system', client?: string, lifecycle?: 'deleted' | 'restored') {
+  push(revision: number, source: 'human' | 'ai' | 'system', client?: string, lifecycle?: 'deleted' | 'restored' | 'archived' | 'unarchived') {
     this.emit('document-changed', {
       data: JSON.stringify({ documentId: 17, revision, source, ...(client ? { client } : {}), ...(lifecycle ? { lifecycle } : {}), at: '2026-10-13T00:00:00.000Z' }),
     })
@@ -319,6 +321,33 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   document.body.innerHTML = ''
+})
+
+it('opens archived documents read only and can unarchive to resume editing', async () => {
+  const initial = { ...serverDocument(4), archivedAt: '2026-01-01T00:00:00Z' }
+  const view = await mountEditor(initial)
+  expect(view.editor.isEditable).toBe(false)
+  expect(view.root.textContent).toContain('已归档 · 只读')
+  mocks.api.unarchive.mockResolvedValue({ data: { ...initial, archivedAt: null, revision: 5 } })
+  const action = [...view.root.querySelectorAll('button')].find(b => b.textContent?.includes('取消归档并编辑'))!
+  action.click()
+  await settle()
+  expect(view.editor.isEditable).toBe(true)
+  view.unmount()
+})
+
+it('remote archive immediately locks and preserves an unsaved draft', async () => {
+  const view = await mountEditor()
+  view.editor.commands.insertContent('本地草稿')
+  await flushMicrotasks()
+  server.doc = { ...server.doc, revision: 5, archivedAt: '2026-01-01T00:00:00Z' } as any
+  view.source.push(5, 'human', undefined, 'archived')
+  expect(view.editor.isEditable).toBe(false)
+  await settle()
+  expect(view.editor.getText()).toContain('本地草稿')
+  expect(banner(view)).not.toBeNull()
+  expect(mocks.api.update).not.toHaveBeenCalled()
+  view.unmount()
 })
 
 describe('无未保存修改：自动载入', () => {
@@ -709,6 +738,29 @@ describe('有未保存修改：直接进入冲突', () => {
 })
 
 describe('保存进行中收到事件', () => {
+  it('successful in-flight save followed by archive leaves a clean readable archive', async () => {
+    const view = await mountEditor()
+    try {
+      vi.useFakeTimers()
+      const put = deferred<{ data: unknown }>()
+      mocks.api.update.mockImplementationOnce(() => put.promise as never)
+      view.editor.commands.insertContent('保存内容')
+      await vi.advanceTimersByTimeAsync(3000)
+      await flushMicrotasks()
+      const saved = { ...serverDocument(5), content: mocks.api.update.mock.calls[0]![1].content }
+      server.doc = { ...saved, revision: 6, archivedAt: '2026-01-01T00:00:00Z' } as any
+      view.source.push(6, 'human', undefined, 'archived')
+      expect(view.editor.isEditable).toBe(false)
+      put.resolve({ data: saved })
+      await settle()
+      expect(view.store.currentDocument?.revision).toBe(6)
+      expect(banner(view)).toBeNull()
+      expect(view.root.textContent).toContain('已归档 · 只读')
+      const source = [...view.root.querySelectorAll('button')].find(b => b.title.includes('查看文档源码'))!
+      expect(source.disabled).toBe(false)
+    } finally { view.unmount() }
+  })
+
   it('自己保存产生的事件先于保存响应到达：不当作外部修改，不读取、不提示、不冲突', async () => {
     const view = await mountEditor()
     const info = vi.spyOn(ElMessage, 'info')

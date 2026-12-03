@@ -50,7 +50,7 @@ const readOnly = { readOnlyHint: true, openWorldHint: false };
 
 /**
  * get_outline、get_node 的 annotations：不是只读。两者都经 `DocumentOpsService.prepare()` 取文档，
- * 库内 nodeId 缺失或重复时（REST 直接写入的内容）会先规范化并保存——revision 加 1、发 system 事件。
+ * 在编文档的 nodeId 缺失或重复时会先规范化并保存——revision 加 1、发 system 事件；归档文档只在内存中补齐。
  * 标成 `readOnlyHint: true` 会让客户端把它们当作无副作用的调用（可能自动放行、并行或重试），与实际行为不符。
  * 不具破坏性（只补齐或重新生成 nodeId，不增删内容）；幂等：第一次修复后 nodeId 完整，重复调用不再写库、结果相同。
  */
@@ -118,8 +118,8 @@ export const TOOL_DEFINITIONS: readonly (Tool & { name: McpToolName })[] = [
   {
     name: 'list_documents',
     description:
-      '列出 SES 中的全部文档，最近修改的在前。返回 { documents: [{ id, title, stage, revision, updatedAt }] }，' +
-      '不含正文与文件设置。用于找到要修改的文档 id，或确认文档是否存在。' +
+      '列出 SES 中的全部文档，最近修改的在前。返回 { documents: [{ id, title, stage, revision, updatedAt, archivedAt }] }，' +
+      'archivedAt 为 null 表示在编，否则是归档时间；归档文档只读。 不含正文与文件设置。用于找到要修改的文档 id，或确认文档是否存在。' +
       '下一步：用 get_outline 查看某个文档的结构，或用 create_document 新建文档。',
     inputSchema: {
       type: 'object',
@@ -190,7 +190,7 @@ export const TOOL_DEFINITIONS: readonly (Tool & { name: McpToolName })[] = [
   {
     name: 'get_document_metadata',
     description:
-      '读取文档标题、阶段和元数据，返回 documentId、revision、title、stage、meta，不含正文。revision 用作更新的 baseRevision。',
+      '读取文档标题、阶段和元数据，返回 documentId、revision、title、stage、meta、archivedAt（未归档时为 null），不含正文。revision 用作更新的 baseRevision。',
     inputSchema: {
       type: 'object',
       properties: { documentId },
@@ -204,7 +204,7 @@ export const TOOL_DEFINITIONS: readonly (Tool & { name: McpToolName })[] = [
     description:
       '元数据写入默认关闭。部署者可在服务端将 SES_MCP_ALLOW_METADATA_WRITE 设为 1 或 true。' +
       '按 baseRevision 更新标题、阶段或元数据。meta 是部分补丁，省略字段保留，空字符串可清除可选字段。' +
-      'titleCn 更改时未指定 title 则同步列表标题。冲突返回 409，请重新读取。版本面板回滚适用于 apply_operations 的正文修改。',
+      'titleCn 更改时未指定 title 则同步列表标题。冲突返回 409；已归档文档需先取消归档或复制为新文档。版本面板回滚适用于 apply_operations 的正文修改。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -244,7 +244,7 @@ export const TOOL_DEFINITIONS: readonly (Tool & { name: McpToolName })[] = [
     description:
       '读取文档的结构树：前言、引言（含引言中的条，编号 0.1、0.2…），以及正文各章、条、附录、表、图、公式的 nodeId、类型、编号、标题。' +
       '返回 { revision, outline }。revision 是之后 apply_operations 的 baseRevision；' +
-      '文档里的 nodeId 缺失或重复时（常见于经 REST 直接写入的内容），会先补齐（重复的重新生成）并保存，所以 revision 可能比此前看到的大 1；nodeId 完整时不写库。' +
+      '文档里的 nodeId 缺失或重复时（常见于经 REST 直接写入的内容），在编文档会先补齐并保存，revision 可能加 1；归档文档仅在内存中生成稳定 ID，不修改库；nodeId 完整时不写库。' +
       '下一步：用 get_node 读取具体节点的内容，或直接用 apply_operations 修改。',
     inputSchema: {
       type: 'object',
@@ -260,7 +260,7 @@ export const TOOL_DEFINITIONS: readonly (Tool & { name: McpToolName })[] = [
       `读取一个节点或一个容器的内容。nodeId 与 container 必须恰好给一个：nodeId 取自 get_outline（章、条、附录、表、图、公式等）；` +
       `container 是 ${READABLE_CONTAINERS.join('、')} 之一（前言、引言、参考文献的内容与其中节点的 id 只能这样读取）。` +
       '返回 { revision, node } 或 { revision, container }：node 含写作片段形式的内容（ir）、编号、父节点与位置、以及能否原样替换（replaceable）。' +
-      '与 get_outline 相同：文档里的 nodeId 缺失或重复时会先补齐（重复的重新生成）并保存，revision 可能因此加 1，此时旧的 nodeId 可能已失效；nodeId 完整时不写库。' +
+      '与 get_outline 相同：文档里的 nodeId 缺失或重复时在编文档会先补齐并保存，revision 可能因此加 1；归档文档仅在内存中生成稳定 ID，不修改库；nodeId 完整时不写库。' +
       '下一步：据此用 apply_operations 在其前后插入、替换或删除。',
     inputSchema: {
       type: 'object',

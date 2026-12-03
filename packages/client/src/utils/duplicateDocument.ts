@@ -14,7 +14,7 @@ export function createDocumentDuplicate(source: Pick<Document, 'title' | 'meta' 
     titleCn: title,
     ...(clonedCoverLayout ? { coverLayout: clonedCoverLayout } : {}),
   }
-  const content = JSON.parse(JSON.stringify(source.content)) as Record<string, unknown>
+  const content = JSON.parse(JSON.stringify(source.content ?? {})) as Record<string, unknown>
   // 空内容仍走编辑器已有的初始化路径，不把它改成只有封面的不完整正文。
   if (Array.isArray(content.content) && content.content.length > 0) {
     const nodes = content.content as PMJsonNode[]
