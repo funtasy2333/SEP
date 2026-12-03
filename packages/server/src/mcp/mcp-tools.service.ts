@@ -1,6 +1,7 @@
 import { extname } from 'node:path';
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
@@ -71,6 +72,8 @@ import {
 export interface McpToolContext {
   /** 本会话 `initialize` 时客户端自报的 `clientInfo.name`（尚未初始化时为 undefined）。 */
   clientName: string | undefined;
+  /** Set by the server from its process configuration, never by the MCP client. */
+  allowMetadataWrite: boolean;
   /**
    * 本次调用所在 HTTP 请求的 Host 头（含端口）。请求已经过访问守卫，正常只可能是
    * localhost / 127.0.0.1 / [::1] 加端口；取不到时为 undefined。工具服务只拿到这个字符串，不接触 express 请求。
@@ -316,6 +319,13 @@ export class McpToolsService {
     args: ToolArgs,
     context: McpToolContext,
   ): Promise<CallToolResult> {
+    if (context.allowMetadataWrite !== true) {
+      throw new ForbiddenException({
+        code: 'metadata-write-disabled',
+        message:
+          '元数据写入已关闭。部署者可在服务端将 SES_MCP_ALLOW_METADATA_WRITE 设为 1 或 true。',
+      });
+    }
     assertOnlyKeys(args, [
       'documentId',
       'baseRevision',

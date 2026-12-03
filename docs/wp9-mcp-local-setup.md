@@ -79,6 +79,8 @@
 - `validate_document` → `{ revision, problems, exports: { docx, pdf, xml, html }, quality }`。`problems` 与 `apply_operations` 返回的问题同一来源（没有 `introduced`）；`exports.*` 是 `{ ok: true }` 或 `{ ok: false, source, message, problems }`，判断与 `export_document` 导出前的检查完全相同；`pdf` 另有 `available`（PDF 管线是否可用，与 `/api/convert/capabilities` 一致）。json 导出不做导出前检查，不在其中；
 - `export_document` → `{ format, filename, size, warnings, downloadUrl, savedTo? }`。文件内容不在结果里。`warnings` 与 REST 导出响应头 `X-SES-Export-Warnings` 同一来源（但不截断）；`downloadUrl` 用的是本次请求的 Host，即客户端连接服务端用的地址（按本文接入就是 `http://127.0.0.1:3000/...`）；`savedTo` 是文件实际保存的绝对路径。
 
+元数据写入默认关闭。部署者可在服务端启动环境或仓库根目录的 `.env` 中把 `SES_MCP_ALLOW_METADATA_WRITE` 设为 `1` 或 `true`。该开关适用于该服务端的所有 MCP 客户端。读取工具始终可用。
+
 先用 `get_document_metadata` 读取文档设置，再把返回的 `revision` 作为 `baseRevision` 调用 `update_document_metadata`。例如，传入 `{ "documentId": 1, "baseRevision": 0, "meta": { "titleCn": "新名称", "titleEn": "" } }` 可修改中文名并清除英文名。省略的字段保留原值。只给 `meta.titleCn` 时，列表标题会同步。版本面板记录的是 `apply_operations` 的正文修改。
 
 ### 按模板起草和编辑文档
@@ -152,6 +154,7 @@ Agent 可先用 `create_document` 创建文档，再用 `get_outline` 找到模�
 | `PORT` | `3000` | 服务端端口；`downloadUrl` 取不到请求 Host 时回退到 `http://localhost:<PORT>` |
 | `SES_LISTEN_HOST` | `127.0.0.1` | 服务端监听的地址，默认只接受本机连接；设为 `0.0.0.0` 等非回环地址允许局域网访问（REST 接口没有鉴权，启动时会打警告），见 4.1。空白按未设置处理。不要用 `HOST` |
 | `SES_EDITOR_BASE_URL` | `http://localhost:5173` | `create_document` 返回的 `editorUrl` 的前缀（编辑器的地址）；空白按未设置处理，末尾的 `/` 会去掉 |
+| `SES_MCP_ALLOW_METADATA_WRITE` | 关闭 | `1` / `true` 显式启用所有 MCP 客户端的元数据写入 |
 | `SES_MCP_ALLOW_FILE_WRITE` | 允许 | `0` / `false` 时禁用 `outputPath`，见 4.2 |
 | `SES_MCP_OUTPUT_DIRS` | 空（只允许 `~/SES-exports`） | `outputPath` 允许写入的目录；多个目录用 `:`（Windows 用 `;`）分隔，每项必须是绝对路径，相对路径与空项忽略；相对路径与文件名相对于第一个目录解析。未配置或没有有效项时只允许默认导出目录，见 4.2 |
 

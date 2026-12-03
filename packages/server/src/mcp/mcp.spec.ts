@@ -55,8 +55,11 @@ const meta = { titleCn: 'MCP 测试标准', standardType: 'national' };
 describe('MCP 工具', () => {
   let t: TestApp;
   let mcp: McpTestClient;
+  let savedMetadataWrite: string | undefined;
 
   beforeEach(async () => {
+    savedMetadataWrite = process.env.SES_MCP_ALLOW_METADATA_WRITE;
+    process.env.SES_MCP_ALLOW_METADATA_WRITE = '1';
     // 会话建立等日志在每个用例里都会出现，保持测试输出干净；需要检查日志的用例自行读取 mock 记录。
     jest.spyOn(Logger.prototype, 'log').mockImplementation();
     t = await createTestApp();
@@ -67,6 +70,9 @@ describe('MCP 工具', () => {
     await t.app.close();
     jest.restoreAllMocks();
     delete process.env.SES_EDITOR_BASE_URL;
+    if (savedMetadataWrite === undefined)
+      delete process.env.SES_MCP_ALLOW_METADATA_WRITE;
+    else process.env.SES_MCP_ALLOW_METADATA_WRITE = savedMetadataWrite;
   });
 
   /** 直接写库建一份带完整 nodeId 的示例文档（nodeId 见 sampleDocument 的说明）。 */
@@ -87,6 +93,43 @@ describe('MCP 工具', () => {
     t.events.events(id).subscribe((event) => collected.push(event));
     return collected;
   }
+
+  it('requires server opt-in for metadata writes and keeps reads available', async () => {
+    const id = await createSampleDoc();
+    const events = collectEvents(id);
+    const before = await t.documents.findOne(id);
+    for (const setting of [undefined, 'false', '0', 'yes']) {
+      if (setting === undefined)
+        delete process.env.SES_MCP_ALLOW_METADATA_WRITE;
+      else process.env.SES_MCP_ALLOW_METADATA_WRITE = setting;
+      const read = await mcp.call('get_document_metadata', { documentId: id });
+      expect(read.body).toMatchObject({ documentId: id, revision: 0 });
+      for (const extra of [{}, { allowMetadataWrite: true }]) {
+        const denied = await mcp.call('update_document_metadata', {
+          documentId: id,
+          baseRevision: 0,
+          meta: { titleCn: 'blocked' },
+          ...extra,
+        });
+        expect(denied.body).toMatchObject({
+          status: 403,
+          code: 'metadata-write-disabled',
+        });
+      }
+      expect(await t.documents.findOne(id)).toEqual(before);
+      expect(events).toEqual([]);
+    }
+    process.env.SES_MCP_ALLOW_METADATA_WRITE = ' TrUe ';
+    const enabled = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      meta: { titleCn: 'allowed' },
+    });
+    expect(enabled.body).toMatchObject({ revision: 1, title: 'allowed' });
+    expect(events).toEqual([
+      expect.objectContaining({ revision: 1, source: 'ai' }),
+    ]);
+  });
 
   it('reads and patches metadata with revision checking and an AI event', async () => {
     const id = await createSampleDoc();

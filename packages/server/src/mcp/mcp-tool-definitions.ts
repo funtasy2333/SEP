@@ -202,7 +202,9 @@ export const TOOL_DEFINITIONS: readonly (Tool & { name: McpToolName })[] = [
   {
     name: 'update_document_metadata',
     description:
-      '按 baseRevision 更新标题、阶段或元数据；meta 是部分补丁，省略字段保留，空字符串可清除可选字段。titleCn 更改时未指定 title 则同步列表标题。冲突返回 409，请重新读取。修改不创建可回滚的版本记录。',
+      '元数据写入默认关闭。部署者可在服务端将 SES_MCP_ALLOW_METADATA_WRITE 设为 1 或 true。' +
+      '按 baseRevision 更新标题、阶段或元数据。meta 是部分补丁，省略字段保留，空字符串可清除可选字段。' +
+      'titleCn 更改时未指定 title 则同步列表标题。冲突返回 409，请重新读取。版本面板回滚适用于 apply_operations 的正文修改。',
     inputSchema: {
       type: 'object',
       properties: {

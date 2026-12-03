@@ -6,6 +6,9 @@ import { SES_SERVER_VERSION } from '../common/app-version';
  */
 export const MCP_PATH = 'mcp';
 
+/** Explicit server opt-in for MCP metadata mutations. */
+export const METADATA_WRITE_ENV = 'SES_MCP_ALLOW_METADATA_WRITE';
+
 /** 服务端在 `initialize` 响应中报告的名称与版本。 */
 export const MCP_SERVER_INFO = {
   name: 'ses',
