@@ -49,7 +49,7 @@
             class="nav-btn"
             type="button"
             title="查看文档源码（XML / JSON / HTML）"
-            :disabled="(parkedArchiveDraft || pendingArchiveRead) && !committedArchive"
+            :disabled="archiving || ((parkedArchiveDraft || pendingArchiveRead) && !committedArchive)"
             @click="showXmlCode = true"
           ><span class="nav-glyph" aria-hidden="true">&lt;/&gt;</span><span class="nav-btn-label">源码</span></button>
           <button
@@ -91,7 +91,7 @@
         </div>
 
         <el-button v-if="!isArchived" :disabled="documentUnavailable || writeLocked" @click="handleArchive">归档</el-button>
-        <el-button type="primary" aria-label="导出" @click="handleExport">
+        <el-button type="primary" aria-label="导出" :disabled="archiving" @click="handleExport">
           <el-icon><Download /></el-icon>
           <span>导出</span>
         </el-button>
@@ -509,7 +509,7 @@ const editorCore = useStandardEditorCore({
 })
 const { editor, docRevision, hasUnappliedLandscapeEdits, setSuppressUpdate } = editorCore
 
-const validationUnavailable = computed(() => documentUnavailable.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value))
+const validationUnavailable = computed(() => archiving.value || documentUnavailable.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value))
 const validation = useDocumentValidation({
   editor,
   documentId,
@@ -520,6 +520,7 @@ const validation = useDocumentValidation({
 })
 const validationCanRun = computed(() => contentReady.value
   && !documentUnavailable.value
+  && !archiving.value
   && (!(parkedArchiveDraft.value || pendingArchiveRead.value) || Boolean(committedArchive.value))
   && validation.state.value !== 'running')
 const validationRunLabel = computed(() => validation.state.value === 'running' ? '检查中…'
@@ -721,7 +722,7 @@ let xmlCodeViewRequestId = 0
 
 async function refreshXmlCodeView() {
   const requestId = ++xmlCodeViewRequestId
-  if ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value) {
+  if (archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)) {
     xmlCodeView.value = { content: '', error: '', loading: true }
     return
   }
@@ -767,14 +768,14 @@ async function refreshXmlCodeView() {
 }
 
 watch(
-  [showXmlCode, codeViewFormat, docRevision, () => store.currentDocument?.meta, committedArchive, pendingArchiveRead, parkedArchiveDraft],
+  [showXmlCode, codeViewFormat, docRevision, () => store.currentDocument?.meta, committedArchive, pendingArchiveRead, parkedArchiveDraft, archiving],
   () => { void refreshXmlCodeView() },
   { immediate: true },
 )
 
 const syncCodeViewResult = computed(() => {
   void docRevision.value
-  if (!editor.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)) return { content: '', error: '' }
+  if (!editor.value || archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)) return { content: '', error: '' }
   const format = codeViewFormat.value
   if (format === 'xml') return { content: '', error: '' }
   const doc = getSynchronizedEditorDoc() || editor.value.state.doc
@@ -792,7 +793,8 @@ const codeViewError = computed(() => (
   codeViewFormat.value === 'xml' ? xmlCodeView.value.error : syncCodeViewResult.value.error
 ))
 const codeViewActionDisabled = computed(() => (
-  Boolean(codeViewError.value) || (codeViewFormat.value === 'xml' && xmlCodeView.value.loading)
+  archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)
+  || Boolean(codeViewError.value) || (codeViewFormat.value === 'xml' && xmlCodeView.value.loading)
 ))
 const codeViewContent = computed(() => {
   if (codeViewFormat.value === 'xml') {
@@ -1125,8 +1127,8 @@ let changeSync: DocumentChangeSync | null = null
 let changeSyncStopped = false
 const idleWaiters: Array<() => void> = []
 
-watch(persistenceOperation, (operation) => {
-  if (operation === null) releaseIdleWaiters()
+watch([persistenceOperation, archiving], ([operation, transitioning]) => {
+  if (operation === null && !transitioning) releaseIdleWaiters()
 })
 
 function releaseIdleWaiters() {
@@ -1141,7 +1143,7 @@ async function waitForLocalWrites(): Promise<void> {
   const id = documentId.value
   while (!changeSyncStopped) {
     await store.waitForPendingUpdates(id)
-    if (persistenceOperation.value === null) return
+    if (persistenceOperation.value === null && !archiving.value) return
     await new Promise<void>((resolve) => { idleWaiters.push(resolve) })
   }
 }
@@ -1206,16 +1208,13 @@ async function handleExternalChange(change: ExternalChange): Promise<boolean> {
       return false
     }
     if (changeSyncStopped || store.currentDocument?.id !== current.id || latest.revision < (store.currentDocument?.revision ?? 0)) return true
-    pendingArchiveRead.value = false
-    archiveTime.value = latest.archivedAt ?? null
-    if (latest.archivedAt) {
-      clearAutoSaveTimer()
-      currentEditor.setEditable(false, false)
-      if (hasUnsavedLocalChanges() || saveConflict.value) { committedArchive.value = latest; parkedArchiveDraft.value = true; enterSaveConflict('external', externalCauseOf(change)) }
-      else { parkedArchiveDraft.value = false; committedArchive.value = null; return await loadExternalRevision(externalCauseOf(change), latest) }
+    const wasLocked = writeLocked.value
+    if (latest.archivedAt || wasLocked) {
+      await adoptLifecycleResponse(latest, externalCauseOf(change))
       return true
     }
-    if (!hasUnsavedLocalChanges() && !saveConflict.value) { parkedArchiveDraft.value = false; currentEditor.setEditable(true, false) }
+    pendingArchiveRead.value = false
+    archiveTime.value = null
     if (change.source !== 'system' && !hasUnsavedLocalChanges() && !saveConflict.value) return await loadExternalRevision(externalCauseOf(change), latest)
   }
   const cause = externalCauseOf(change)
@@ -1306,6 +1305,20 @@ function handleVersionConflict(error?: unknown) {
   if (error) void resyncArchivedConflict(error)
 }
 
+/** A parked snapshot is safe for read flows only when its content passes the editor schema. */
+function validatedParkedSnapshot(doc: DocumentData): DocumentData | null {
+  try {
+    const content = doc.content && Object.keys(doc.content).length > 0
+      ? doc.content : createDefaultDocumentContent(doc.meta)
+    const candidate = editor.value?.schema.nodeFromJSON(content)
+    if (!candidate) return null
+    candidate.check()
+    return doc
+  } catch {
+    return null
+  }
+}
+
 async function resyncArchivedConflict(error: unknown) {
   const response = (error as { response?: { data?: { code?: string } } })?.response
   if (response?.data?.code !== 'document-archived') return
@@ -1318,7 +1331,7 @@ async function resyncArchivedConflict(error: unknown) {
     const latest = await store.readDocument(id)
     if (documentId.value === id && store.currentDocument?.id === id && latest.revision >= store.currentDocument.revision) {
       archiveTime.value = latest.archivedAt ?? null
-      committedArchive.value = latest
+      committedArchive.value = validatedParkedSnapshot(latest)
     }
   } catch { /* Keep draft locked for recovery. */ }
 }
@@ -1354,34 +1367,79 @@ watch(documentUnavailable, (unavailable) => {
   stopChangeSync()
 })
 
+/** Install a lifecycle response only after the editor has accepted the same content and settings. */
+async function adoptLifecycleResponse(doc: DocumentData, cause = externalCauseOf({ source: 'unknown' })): Promise<void> {
+  const current = store.currentDocument
+  if (changeSyncStopped || documentUnavailable.value || !current || current.id !== documentId.value || current.id !== doc.id) return
+  if (doc.revision <= current.revision) {
+    // Another asynchronous path advanced the store without this installation.
+    // Do not assume the editor and its settings match that revision.
+    archiveTime.value = current.archivedAt ?? null
+    pendingArchiveRead.value = false
+    parkedArchiveDraft.value = true
+    committedArchive.value = null
+    enterSaveConflict('external', cause)
+    editor.value?.setEditable(false, false)
+    return
+  }
+
+  archiveTime.value = doc.archivedAt ?? null
+  pendingArchiveRead.value = true
+  clearAutoSaveTimer()
+  editor.value?.setEditable(false, false)
+  if (hasUnsavedLocalChanges() || saveConflict.value) {
+    pendingArchiveRead.value = false
+    parkedArchiveDraft.value = true
+    committedArchive.value = validatedParkedSnapshot(doc)
+    enterSaveConflict('external', cause)
+    return
+  }
+
+  const adopted = await loadExternalRevision(cause, doc)
+  if (changeSyncStopped || documentUnavailable.value || store.currentDocument?.id !== doc.id) return
+  if (!adopted || store.currentDocument.revision !== doc.revision) {
+    // A transition already committed, but its content could not be loaded. Do not
+    // expose the old body as the committed archive or advance its revision.
+    parkedArchiveDraft.value = true
+    committedArchive.value = null
+    enterSaveConflict('external', cause)
+  }
+  pendingArchiveRead.value = false
+  if (!writeLocked.value && !saveConflict.value) editor.value?.setEditable(true, false)
+}
+
 async function handleArchive() {
-  if (!store.currentDocument?.id || writeLocked.value || documentUnavailable.value) return
+  const id = store.currentDocument?.id
+  if (!id || writeLocked.value || documentUnavailable.value || exportingFormat.value !== null || sesScopeResolver) return
   if (settingsDirty.value) { await handleSettingsSave(); if (settingsDirty.value) return }
   if (dirty.value && !await handleSave()) return
-  await store.waitForPendingUpdates(documentId.value)
-  if (dirty.value || settingsDirty.value || saveConflict.value || persistenceOperation.value !== null) return
+  await store.waitForPendingUpdates(id)
+  if (documentId.value !== id || store.currentDocument?.id !== id || dirty.value || settingsDirty.value || saveConflict.value || persistenceOperation.value !== null || writeLocked.value || documentUnavailable.value || exportingFormat.value !== null || sesScopeResolver) return
   archiving.value = true
   editor.value?.setEditable(false, false)
   try {
-    const doc = await store.archiveDocument(documentId.value)
-    if (store.currentDocument?.id !== doc.id || store.currentDocument.revision > doc.revision) return
-    archiveTime.value = doc.archivedAt ?? new Date().toISOString()
-    pendingArchiveRead.value = false
-    clearAutoSaveTimer()
-    editor.value?.setEditable(false, false)
-  } catch (error) { ElMessage.error(`归档失败：${error instanceof Error ? error.message : String(error)}`) }
-  finally { archiving.value = false; if (!writeLocked.value && !documentUnavailable.value) editor.value?.setEditable(true, false) }
+    const doc = await store.archiveDocument(id, false)
+    await adoptLifecycleResponse(doc)
+  } catch (error) {
+    ElMessage.error(`归档失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    archiving.value = false
+    if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) editor.value?.setEditable(true, false)
+  }
 }
 async function handleUnarchive() {
-  if (!store.currentDocument?.id || archiving.value || pendingArchiveRead.value || !isArchived.value) return
+  const id = store.currentDocument?.id
+  if (!id || archiving.value || pendingArchiveRead.value || documentUnavailable.value || !isArchived.value || exportingFormat.value !== null || sesScopeResolver) return
   archiving.value = true
   try {
-    const doc = await store.unarchiveDocument(documentId.value)
-    if (store.currentDocument?.id !== doc.id || store.currentDocument.revision > doc.revision) return
-    archiveTime.value = null
-    if (!saveConflict.value && !dirty.value && !settingsDirty.value) editor.value?.setEditable(true, false)
-  } catch (error) { ElMessage.error(`取消归档失败：${error instanceof Error ? error.message : String(error)}`) }
-  finally { archiving.value = false; if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) editor.value?.setEditable(true, false) }
+    const doc = await store.unarchiveDocument(id, false)
+    await adoptLifecycleResponse(doc)
+  } catch (error) {
+    ElMessage.error(`取消归档失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    archiving.value = false
+    if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) editor.value?.setEditable(true, false)
+  }
 }
 
 function goHome() {
@@ -1427,6 +1485,7 @@ function clearExportError() {
 }
 
 function handleExport() {
+  if (archiving.value) return
   if ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value) { ElMessage.warning('正在读取已归档正文，请稍后再导出。'); return }
   if (persistenceOperation.value !== null) {
     ElMessage.warning('文档保存或导入完成后再导出')
@@ -1480,6 +1539,7 @@ function finishSesScopeChoice(scope: SesVersionScope | null) {
 }
 
 async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'json' | 'ses') {
+  if (archiving.value) return
   if ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value) return
   if (!editor.value) return
   if (exportingFormat.value !== null) return

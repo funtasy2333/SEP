@@ -3,7 +3,7 @@
   <div class="ed-body ses-scroll">
     <transition name="slide-left">
       <div v-show="showOutline" class="outline-host" :inert="unavailable">
-        <DocumentOutline :editor="editor">
+        <DocumentOutline :editor="editor" :read-only="disabled">
           <template #actions>
             <el-dropdown v-if="!disabled" trigger="click" @command="core.handleAddStructure">
               <button class="outline-add-btn" title="添加前言、引言、章、附录或参考文献">

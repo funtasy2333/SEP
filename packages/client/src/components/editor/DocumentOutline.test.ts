@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { Editor } from '@tiptap/vue-3'
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, nextTick, ref } from 'vue'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PMJsonNode } from '@ses/shared'
@@ -24,10 +24,12 @@ function mountOutline(content: PMJsonNode) {
   editor.mount(canvas.appendChild(document.createElement('div')))
   const root = document.createElement('div')
   document.body.append(root, canvas)
-  const app = createApp({ render: () => h(DocumentOutline, { editor }) })
+  const readOnly = ref(false)
+  const app = createApp({ render: () => h(DocumentOutline, { editor, readOnly: readOnly.value }) })
   app.use(ElementPlus).mount(root)
   return {
     editor,
+    readOnly,
     root,
     canvas,
     chapterIds: () => (editor.getJSON().content ?? []).filter(node => node.type === 'chapter').map(node => node.attrs?.nodeId),
@@ -48,6 +50,59 @@ function deferredConfirm() {
 }
 
 afterEach(() => vi.restoreAllMocks())
+
+it('does not delete a section when editing is locked while confirmation is open', async () => {
+  const view = mountOutline(doc(chapter('a', '甲'), chapter('b', '乙')))
+  const settle = deferredConfirm()
+  try {
+    await nextTick()
+    view.clickDelete('甲')
+    view.editor.setEditable(false)
+    settle(true)
+    await new Promise(resolve => setTimeout(resolve))
+    expect(view.chapterIds()).toEqual(['a', 'b'])
+  } finally { view.destroy() }
+})
+
+it('honors the read-only prop if a confirmation resolves before editor editability changes', async () => {
+  const view = mountOutline(doc(chapter('a', '甲'), chapter('b', '乙')))
+  const settle = deferredConfirm()
+  try {
+    await nextTick()
+    view.clickDelete('甲')
+    view.readOnly.value = true
+    await nextTick()
+    settle(true)
+    await new Promise(resolve => setTimeout(resolve))
+    expect(view.chapterIds()).toEqual(['a', 'b'])
+  } finally { view.destroy() }
+})
+
+it('does not reorder sections if editing is locked before drop', async () => {
+  const view = mountOutline(doc(chapter('a', '甲'), chapter('b', '乙')))
+  try {
+    await nextTick()
+    const items = view.root.querySelectorAll<HTMLElement>('.outline-item')
+    items[0]!.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))
+    view.editor.setEditable(false)
+    items[1]!.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }))
+    expect(view.chapterIds()).toEqual(['a', 'b'])
+  } finally { view.destroy() }
+})
+
+it('hides editing controls in read-only mode while retaining outline navigation', async () => {
+  const view = mountOutline(doc(chapter('a', '甲'), chapter('b', '乙')))
+  try {
+    view.readOnly.value = true
+    await nextTick()
+    const items = view.root.querySelectorAll<HTMLElement>('.outline-item')
+    expect(items[0]!.getAttribute('draggable')).toBe('false')
+    expect(view.root.querySelector('.outline-item-delete')).toBeNull()
+    items[1]!.click()
+    await nextTick()
+    expect(view.editor.state.selection.$from.parent.textContent).toBe('乙')
+  } finally { view.destroy() }
+})
 
 it('点击大纲中的章时将正确的标题居中，并将光标移到该标题', async () => {
   const view = mountOutline(doc(chapter('a', '甲'), chapter('b', '乙')))

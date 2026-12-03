@@ -219,7 +219,7 @@ export const useDocumentStore = defineStore('document', () => {
     }
   }
 
-  async function setArchive(id: number, archive: boolean): Promise<DocumentData> {
+  async function setArchive(id: number, archive: boolean, adoptCurrent = true): Promise<DocumentData> {
     const generation = documentAvailabilityGeneration.get(id) ?? 0
     const { data } = await (archive ? documentApi.archive(id) : documentApi.unarchive(id))
     if ((documentAvailabilityGeneration.get(id) ?? 0) !== generation) return data
@@ -227,11 +227,11 @@ export const useDocumentStore = defineStore('document', () => {
     const index = documents.value.findIndex(d => d.id === id)
     if (index < 0) documents.value.unshift(data)
     else if (documents.value[index].revision <= data.revision) documents.value[index] = data
-    if (currentDocument.value?.id === id && currentDocument.value.revision <= data.revision) currentDocument.value = data
+    if (adoptCurrent && currentDocument.value?.id === id && currentDocument.value.revision <= data.revision) currentDocument.value = data
     return data
   }
-  const archiveDocument = (id: number) => setArchive(id, true)
-  const unarchiveDocument = (id: number) => setArchive(id, false)
+  const archiveDocument = (id: number, adoptCurrent = true) => setArchive(id, true, adoptCurrent)
+  const unarchiveDocument = (id: number, adoptCurrent = true) => setArchive(id, false, adoptCurrent)
 
   async function deleteDocument(id: number) {
     await documentApi.delete(id)

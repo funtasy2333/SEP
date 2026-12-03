@@ -253,7 +253,7 @@ async function settle() {
   await flushMicrotasks()
 }
 
-async function mountEditor(initialDoc = serverDocument(4)) {
+async function mountEditor(initialDoc: ReturnType<typeof serverDocument> & { archivedAt?: string | null } = serverDocument(4)) {
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ htmlToPdf: true }) }))
@@ -334,6 +334,159 @@ it('opens archived documents read only and can unarchive to resume editing', asy
   await settle()
   expect(view.editor.isEditable).toBe(true)
   view.unmount()
+})
+
+it('loads the authoritative archive response before advancing revision when an earlier save event is missing', async () => {
+  const view = await mountEditor()
+  try {
+    const latest = { ...serverDocument(6, '另一页面的新正文', '另一页面的新标题'), archivedAt: '2026-01-01T00:00:00Z' }
+    mocks.api.archive.mockResolvedValue({ data: latest })
+    const button = [...view.root.querySelectorAll('button')].find(b => b.textContent?.trim() === '归档')!
+    button.click()
+    await settle()
+    expect(view.store.currentDocument?.revision).toBe(6)
+    expect(foreword(view.editor)).toBe('另一页面的新正文')
+    expect(view.root.textContent).toContain('另一页面的新标题')
+    expect(view.editor.isEditable).toBe(false)
+  } finally { view.unmount() }
+})
+
+it('loads the authoritative unarchive response before allowing a subsequent save', async () => {
+  const initial = { ...serverDocument(4), archivedAt: '2026-01-01T00:00:00Z' }
+  const view = await mountEditor(initial)
+  try {
+    const latest = { ...serverDocument(7, '归档前的远端正文', '远端设置'), archivedAt: null }
+    mocks.api.unarchive.mockResolvedValue({ data: latest })
+    const button = [...view.root.querySelectorAll('button')].find(b => b.textContent?.includes('取消归档并编辑'))!
+    button.click()
+    await settle()
+    expect(foreword(view.editor)).toBe('归档前的远端正文')
+    expect(view.store.currentDocument?.revision).toBe(7)
+    view.source.push(6, 'human')
+    await settle()
+    expect(view.editor.isEditable).toBe(true)
+    vi.useFakeTimers()
+    view.editor.commands.insertContent('后续编辑')
+    mocks.api.update.mockImplementation(async (_id, payload) => ({ data: { ...latest, revision: 8, content: payload.content } }))
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushMicrotasks()
+    expect(JSON.stringify(mocks.api.update.mock.calls[0]![1].content).replace('后续编辑', '')).toContain('归档前的远端正文')
+    expect(mocks.api.update.mock.calls[0]![1].baseRevision).toBe(7)
+  } finally { view.unmount() }
+})
+
+it('keeps the editor locked and revision unchanged if an unarchive response cannot be installed', async () => {
+  const view = await mountEditor({ ...serverDocument(4), archivedAt: '2026-01-01T00:00:00Z' })
+  try {
+    mocks.api.unarchive.mockResolvedValue({ data: { ...serverDocument(5), content: { type: 'invalid-node' }, archivedAt: null } })
+    ;[...view.root.querySelectorAll('button')].find(b => b.textContent?.includes('取消归档并编辑'))!.click()
+    await settle()
+    expect(view.store.currentDocument?.revision).toBe(4)
+    expect(view.editor.isEditable).toBe(false)
+    expect(banner(view)).not.toBeNull()
+  } finally { view.unmount() }
+})
+
+it('does not unlock a remote unarchive whose content fails schema validation', async () => {
+  const view = await mountEditor({ ...serverDocument(4), archivedAt: '2026-01-01T00:00:00Z' })
+  try {
+    server.doc = { ...serverDocument(5), content: { type: 'invalid-node' }, archivedAt: null } as any
+    view.source.push(5, 'human', undefined, 'unarchived')
+    await settle()
+    expect(view.store.currentDocument?.revision).toBe(4)
+    expect(view.editor.isEditable).toBe(false)
+  } finally { view.unmount() }
+})
+
+it('unarchive preserves a parked draft and does not adopt a newer revision', async () => {
+  const view = await mountEditor()
+  try {
+    view.editor.commands.insertContent('本地草稿')
+    const archived = { ...serverDocument(5, '远端定稿'), archivedAt: '2026-01-01T00:00:00Z' }
+    server.doc = archived as any
+    view.source.push(5, 'human', undefined, 'archived')
+    await settle()
+    expect(banner(view)).not.toBeNull()
+    mocks.api.unarchive.mockResolvedValue({ data: { ...archived, revision: 6, archivedAt: null } })
+    ;[...view.root.querySelectorAll('button')].find(b => b.textContent?.includes('取消归档并编辑'))!.click()
+    await settle()
+    expect(foreword(view.editor)).toContain('本地草稿')
+    expect(view.store.currentDocument?.revision).toBe(4)
+    expect(view.editor.isEditable).toBe(false)
+    expect(mocks.api.update).not.toHaveBeenCalled()
+  } finally { view.unmount() }
+})
+
+it('does not expose stale content after a remote archive response fails validation', async () => {
+  const view = await mountEditor()
+  try {
+    server.doc = { ...serverDocument(5), content: { type: 'invalid-node' }, archivedAt: '2026-01-01T00:00:00Z' } as any
+    view.source.push(5, 'human', undefined, 'archived')
+    await settle()
+    expect(view.store.currentDocument?.revision).toBe(4)
+    expect(view.editor.isEditable).toBe(false)
+    expect(banner(view)).not.toBeNull()
+    expect(view.root.querySelector<HTMLButtonElement>('button[title^="查看文档源码"]')?.disabled).toBe(true)
+  } finally { view.unmount() }
+})
+
+it('does not treat invalid remote archive content as a readable committed snapshot when a draft exists', async () => {
+  const view = await mountEditor()
+  try {
+    view.editor.commands.insertContent('保留草稿')
+    server.doc = { ...serverDocument(5), content: { type: 'invalid-node' }, archivedAt: '2026-01-01T00:00:00Z' } as any
+    view.source.push(5, 'human', undefined, 'archived')
+    await settle()
+    expect(foreword(view.editor)).toContain('保留草稿')
+    expect(view.root.querySelector<HTMLButtonElement>('button[title^="查看文档源码"]')?.disabled).toBe(true)
+    expect(banner(view)).not.toBeNull()
+  } finally { view.unmount() }
+})
+
+it('does not expose an invalid committed snapshot after an archived save conflict', async () => {
+  const view = await mountEditor()
+  try {
+    vi.useFakeTimers()
+    server.doc = { ...serverDocument(5), content: { type: 'invalid-node' }, archivedAt: '2026-01-01T00:00:00Z' } as any
+    mocks.api.update.mockRejectedValue({ response: { status: 409, data: { code: 'document-archived' } } })
+    view.editor.commands.insertContent('保留草稿')
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushMicrotasks()
+    expect(view.editor.isEditable).toBe(false)
+    expect(view.root.querySelector<HTMLButtonElement>('button[title^="查看文档源码"]')?.disabled).toBe(true)
+  } finally { view.unmount() }
+})
+
+it('disables source, export and validation while an archive response is pending', async () => {
+  const view = await mountEditor()
+  try {
+    const pending = deferred<{ data: unknown }>()
+    mocks.api.archive.mockReturnValue(pending.promise as never)
+    ;[...view.root.querySelectorAll('button')].find(b => b.textContent?.trim() === '归档')!.click()
+    await flushMicrotasks()
+    expect(view.root.querySelector<HTMLButtonElement>('[aria-label="导出"]')?.disabled).toBe(true)
+    expect(view.root.querySelector<HTMLButtonElement>('button[title^="查看文档源码"]')?.disabled).toBe(true)
+    expect(view.root.querySelector<HTMLButtonElement>('[data-testid="editor-validation-run"]')?.disabled).toBe(true)
+    pending.resolve({ data: { ...serverDocument(5), archivedAt: '2026-01-01T00:00:00Z' } })
+    await settle()
+  } finally { view.unmount() }
+})
+
+it('handles its own archive event before the transition response without deadlocking', async () => {
+  const view = await mountEditor()
+  try {
+    const latest = { ...serverDocument(5, '服务端提交正文'), archivedAt: '2026-01-01T00:00:00Z' }
+    mocks.api.archive.mockImplementation(async () => {
+      server.doc = latest as any
+      view.source.push(5, 'human', undefined, 'archived')
+      return { data: latest }
+    })
+    ;[...view.root.querySelectorAll('button')].find(b => b.textContent?.trim() === '归档')!.click()
+    await settle()
+    expect(view.store.currentDocument?.revision).toBe(5)
+    expect(foreword(view.editor)).toBe('服务端提交正文')
+    expect(view.editor.isEditable).toBe(false)
+  } finally { view.unmount() }
 })
 
 it('remote archive immediately locks and preserves an unsaved draft', async () => {
