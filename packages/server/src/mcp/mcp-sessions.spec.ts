@@ -1,3 +1,4 @@
+import { TOOL_NAMES } from './mcp-tool-definitions';
 import { Logger } from '@nestjs/common';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -254,8 +255,12 @@ describe('MCP 会话', () => {
       const [a, b] = [await connect('a'), await connect('b')];
       expect(sessionIdOf(a)).not.toBe(sessionIdOf(b));
       expect(t.mcp.size).toBe(2);
-      expect((await a.client.listTools()).tools).toHaveLength(13);
-      expect((await b.client.listTools()).tools).toHaveLength(13);
+      expect((await a.client.listTools()).tools).toHaveLength(
+        TOOL_NAMES.length,
+      );
+      expect((await b.client.listTools()).tools).toHaveLength(
+        TOOL_NAMES.length,
+      );
     });
   });
 
@@ -344,7 +349,9 @@ describe('MCP 会话', () => {
 
       const again = await connect();
       expect(sessionIdOf(again)).not.toBe(oldId);
-      expect((await again.client.listTools()).tools).toHaveLength(13);
+      expect((await again.client.listTools()).tools).toHaveLength(
+        TOOL_NAMES.length,
+      );
     });
 
     it('GET 与 DELETE 对已过期的会话同样是 404', async () => {

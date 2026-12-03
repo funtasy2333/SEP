@@ -282,6 +282,15 @@ export function analyzeReplaceability(env: InspectEnv, located: LocatedNode): No
     }))
   }
 
+  for (const item of env.ir.unmappedFootnotes ?? []) {
+    if (!subtree.has(item.nodeId)) continue
+    addReason(groups, `unmapped-footnote:${item.reason ?? item.container}`, () => ({
+      code: 'unsupported-content',
+      message: `该节点内含有无法表达的脚注内容：${item.reason ?? item.container}，整体替换会丢失它`,
+      count: 1,
+    }))
+  }
+
   const reasons = [...groups.values()].map(({ reason }) => {
     if (reason.count === 1) delete reason.count
     return reason.count === undefined ? reason : { ...reason, message: `${reason.message}（共 ${reason.count} 处）` }

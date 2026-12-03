@@ -1,4 +1,5 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { COVER_SETTINGS_KEYS } from '@ses/io';
 import { DocumentStage, StandardType } from '@ses/shared';
 import { READABLE_CONTAINERS } from '../document-ops/document-ops.service';
 import { MAX_NOTE_LENGTH } from '../document-ops/operations-request';
@@ -23,6 +24,8 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 export const TOOL_NAMES = [
   'list_documents',
   'create_document',
+  'get_document_metadata',
+  'update_document_metadata',
   'get_outline',
   'get_node',
   'apply_operations',
@@ -181,6 +184,58 @@ export const TOOL_DEFINITIONS: readonly (Tool & { name: McpToolName })[] = [
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: 'get_document_metadata',
+    description:
+      '读取文档标题、阶段和元数据，返回 documentId、revision、title、stage、meta，不含正文。revision 用作更新的 baseRevision。',
+    inputSchema: {
+      type: 'object',
+      properties: { documentId },
+      required: ['documentId'],
+      additionalProperties: false,
+    },
+    annotations: readOnly,
+  },
+  {
+    name: 'update_document_metadata',
+    description:
+      '元数据写入默认关闭。部署者可在服务端将 SES_MCP_ALLOW_METADATA_WRITE 设为 1 或 true。' +
+      '按 baseRevision 更新标题、阶段或元数据。meta 是部分补丁，省略字段保留，空字符串可清除可选字段。' +
+      'titleCn 更改时未指定 title 则同步列表标题。冲突返回 409，请重新读取。版本面板回滚适用于 apply_operations 的正文修改。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        documentId,
+        baseRevision: { type: 'integer', minimum: 0 },
+        title: { type: 'string', minLength: 1 },
+        stage: { type: 'string', enum: [...DOCUMENT_STAGES] },
+        meta: {
+          type: 'object',
+          properties: Object.fromEntries(
+            COVER_SETTINGS_KEYS.map((key) => [
+              key,
+              key === 'standardType'
+                ? { type: 'string', enum: [...STANDARD_TYPES] }
+                : { type: 'string' },
+            ]),
+          ),
+          additionalProperties: false,
+        },
+      },
+      required: ['documentId', 'baseRevision'],
+      anyOf: [
+        { required: ['title'] },
+        { required: ['stage'] },
+        { required: ['meta'], properties: { meta: { minProperties: 1 } } },
+      ],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
       openWorldHint: false,
     },
   },

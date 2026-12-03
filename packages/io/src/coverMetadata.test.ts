@@ -35,6 +35,12 @@ describe('封面元数据同步', () => {
     expect(Object.keys(synced.attrs)).toEqual(['titleEn', 'replaces'])
   })
 
+  it('可保留无封面结构并同步已有的旧版根属性', () => {
+    const content = { type: 'doc', attrs: { titleCn: '旧' }, content: [{ type: 'chapter', attrs: { nodeId: 'ch' } }] }
+    const synced = synchronizeCoverMetadata(content, { standardType: 'national', titleCn: '新' }, { createCover: false })
+    expect(synced).toEqual({ ...content, attrs: { titleCn: '新' } })
+  })
+
   it('不修改传入的内容对象', () => {
     const content = { type: 'doc', attrs: { titleCn: '旧' }, content: [{ type: 'coverPage', attrs: { titleCn: '旧' } }] }
     const before = JSON.stringify(content)

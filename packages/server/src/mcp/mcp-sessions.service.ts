@@ -17,7 +17,11 @@ import type { Request, Response } from 'express';
 import { normalizeClientName } from './mcp-client-name';
 import { TOOL_DEFINITIONS } from './mcp-tool-definitions';
 import { McpToolsService } from './mcp-tools.service';
-import { MCP_INSTRUCTIONS, MCP_SERVER_INFO } from './mcp.constants';
+import {
+  MCP_INSTRUCTIONS,
+  MCP_SERVER_INFO,
+  METADATA_WRITE_ENV,
+} from './mcp.constants';
 
 /** 注入令牌：会话管理参数。测试可替换时钟、超时与上限。 */
 export const MCP_SESSION_OPTIONS = 'MCP_SESSION_OPTIONS';
@@ -216,6 +220,9 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
       this.tools.call(request.params.name, request.params.arguments, {
         clientName: server.getClientVersion()?.name,
         host: requestHost(extra),
+        allowMetadataWrite: ['1', 'true'].includes(
+          process.env[METADATA_WRITE_ENV]?.trim().toLowerCase() ?? '',
+        ),
       }),
     );
     server.oninitialized = () => {

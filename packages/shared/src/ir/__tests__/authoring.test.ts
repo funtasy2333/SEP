@@ -603,7 +603,6 @@ describe('normalizeAuthoringFragment / 表', () => {
     expectIssue(normalizeFail([{ kind: 'table', caption: '', headerRowCount: 1.5, rows: [['a']] }]), 'invalid-value', 'fragment[0].headerRowCount')
     expectIssue(normalizeFail([{ kind: 'table', caption: '', rows: [['a']], captin: 'x' }]), 'unknown-field', 'fragment[0].captin')
     expectIssue(normalizeFail([{ kind: 'table', caption: '', rows: [['a']], width: { value: 1, unit: 'cm' } }]), 'unsupported-field', 'fragment[0].width')
-    expectIssue(normalizeFail([{ kind: 'table', caption: '', rows: [['a']], footnotes: [] }]), 'unsupported-field', 'fragment[0].footnotes')
   })
 
   it('单元格问题：类型、缺 content、colspan/rowspan 非法、header 类型、块种类受限', () => {
@@ -975,5 +974,35 @@ describe('normalizeAuthoringFragment / 不动点', () => {
       expect(second).toEqual(first)
       expect(JSON.parse(JSON.stringify(first))).toEqual(first) // IR 可 JSON 往返
     }
+  })
+})
+
+describe('table footnote authoring', () => {
+  const ref = (id: string) => ({ text: '', marks: [{ type: 'tableFootnoteRef', targetId: 'fn', id }] })
+  const table = { kind: 'table', caption: '表', rows: [[{ content: [{ kind: 'paragraph', content: ['甲', ref('r1'), ref('r2')] }] }]], footnotes: [{ id: 'fn', content: '说明' }] }
+  it('normalizes stable table footnote atoms and allows repeated references', () => {
+    const result = normalizeOk([table])
+    expect((result[0] as any).footnotes[0].id).toBe('fn')
+    expect((result[0] as any).rows[0].cells[0].content[0].content.slice(1)).toEqual([ref('r1'), ref('r2')])
+    expect(normalizeOk(result)).toEqual(result)
+  })
+  it('splits host newlines and emits each reference once', () => {
+    const input = { ...table, rows: [[{ content: [{ text: '甲\n乙', marks: [{ type: 'bold' }, { type: 'tableFootnoteRef', targetId: 'fn', id: 'ref' }] }] }]] }
+    const result = normalizeOk([input])
+    expect((result[0] as any).rows[0].cells[0].content[0].content).toEqual([
+      { text: '甲', marks: [{ type: 'bold' }] }, { text: '\n', marks: [{ type: 'bold' }] }, { text: '乙', marks: [{ type: 'bold' }] }, ref('ref'),
+    ])
+  })
+  it('rejects duplicate ids, empty definitions, nested references and missing definition ids', () => {
+    expect(normalizeFail([{ ...table, footnotes: [{ id: 'fn', content: '' }] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ ...table, footnotes: [{ id: 'fn', content: [ref('nested')] }] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ ...table, footnotes: [{ content: '说明' }] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ ...table, footnotes: [{ id: 'fn', content: '甲' }, { id: 'fn', content: '乙' }] }]).some(issue => issue.code === 'duplicate-id')).toBe(true)
+    expect(normalizeFail([{ ...table, rows: [[{ content: [ref('r1'), ref('r1')] }]] }]).some(issue => issue.code === 'duplicate-id')).toBe(true)
+  })
+  it('rejects orphan, missing and out-of-scope references', () => {
+    expect(normalizeFail([{ ...table, footnotes: [] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ ...table, rows: [['无引用']] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ kind: 'paragraph', content: [ref('r')] }]).length).toBeGreaterThan(0)
   })
 })

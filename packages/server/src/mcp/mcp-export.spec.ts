@@ -955,7 +955,11 @@ describe('MCP 工具：validate_document 与 export_document', () => {
       it('取不到 Host 时退回 http://localhost:${PORT ?? 3000}（工具服务不依赖 express 请求）', async () => {
         const id = await createDoc();
         const tools = t.app.get(McpToolsService);
-        const context = { clientName: undefined, host: undefined };
+        const context = {
+          clientName: undefined,
+          host: undefined,
+          allowMetadataWrite: false,
+        };
         delete process.env.PORT;
         const byDefault = await tools.call(
           'export_document',

@@ -1,15 +1,18 @@
 import { extname } from 'node:path';
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
 } from '@nestjs/common';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import {
+  COVER_SETTINGS_KEYS,
   buildOutline,
   readContainer,
   readNode,
+  synchronizeCoverMetadata,
   type ExportGuardFailure,
 } from '@ses/io';
 import {
@@ -17,6 +20,7 @@ import {
   createNewDocument,
   instantiateTemplateDocument,
   type CreateDocumentDto,
+  type DocumentMeta,
   type NewDocForm,
 } from '@ses/shared';
 import authoringReference from '@docs/authoring-reference';
@@ -26,6 +30,11 @@ import {
 } from '../document-ops/document-ops.service';
 import { parseDocumentOperationsRequest } from '../document-ops/operations-request';
 import { DocumentService } from '../document/document.service';
+import {
+  parseBaseRevision,
+  parseDocumentMeta,
+  type DocumentUpdateFields,
+} from '../document/document-update';
 import { normalizeContent } from '../editor-schema/editor-schema';
 import type { ExportWarning } from '../export/export-http';
 import { ExportService } from '../export/export.service';
@@ -63,6 +72,8 @@ import {
 export interface McpToolContext {
   /** 本会话 `initialize` 时客户端自报的 `clientInfo.name`（尚未初始化时为 undefined）。 */
   clientName: string | undefined;
+  /** Set by the server from its process configuration, never by the MCP client. */
+  allowMetadataWrite: boolean;
   /**
    * 本次调用所在 HTTP 请求的 Host 头（含端口）。请求已经过访问守卫，正常只可能是
    * localhost / 127.0.0.1 / [::1] 加端口；取不到时为 undefined。工具服务只拿到这个字符串，不接触 express 请求。
@@ -136,6 +147,9 @@ export class McpToolsService {
   private readonly handlers: Record<McpToolName, ToolHandler> = {
     list_documents: (args) => this.listDocuments(args),
     create_document: (args) => this.createDocument(args),
+    get_document_metadata: (args) => this.getDocumentMetadata(args),
+    update_document_metadata: (args, context) =>
+      this.updateDocumentMetadata(args, context),
     get_outline: (args) => this.getOutline(args),
     get_node: (args) => this.getNode(args),
     apply_operations: (args, context) => this.applyOperations(args, context),
@@ -280,6 +294,108 @@ export class McpToolsService {
       title: created.title,
       editorUrl: `${editorBaseUrl()}/editor/${created.id}`,
     });
+  }
+
+  private metadataResult(
+    doc: Awaited<ReturnType<DocumentService['findOne']>>,
+  ): CallToolResult {
+    return jsonResult({
+      documentId: doc.id,
+      revision: doc.revision,
+      title: doc.title,
+      stage: doc.stage,
+      meta: doc.meta,
+    });
+  }
+
+  private async getDocumentMetadata(args: ToolArgs): Promise<CallToolResult> {
+    assertOnlyKeys(args, ['documentId']);
+    return this.metadataResult(
+      await this.documents.findOne(parseDocumentId(args.documentId)),
+    );
+  }
+
+  private async updateDocumentMetadata(
+    args: ToolArgs,
+    context: McpToolContext,
+  ): Promise<CallToolResult> {
+    if (context.allowMetadataWrite !== true) {
+      throw new ForbiddenException({
+        code: 'metadata-write-disabled',
+        message:
+          '元数据写入已关闭。部署者可在服务端将 SES_MCP_ALLOW_METADATA_WRITE 设为 1 或 true。',
+      });
+    }
+    assertOnlyKeys(args, [
+      'documentId',
+      'baseRevision',
+      'title',
+      'stage',
+      'meta',
+    ]);
+    const id = parseDocumentId(args.documentId);
+    const baseRevision = parseBaseRevision(args.baseRevision);
+    const title = optionalNonEmptyString(args, 'title', '文档标题');
+    const stage = optionalEnum(args, 'stage', DOCUMENT_STAGES);
+    let patch: Record<string, unknown> | undefined;
+    if (args.meta !== undefined) {
+      parseDocumentMeta(args.meta);
+      patch = args.meta as Record<string, unknown>;
+      assertOnlyKeys(patch, COVER_SETTINGS_KEYS);
+      optionalNonEmptyString(patch, 'titleCn', '中文名称');
+      optionalEnum(patch, 'standardType', STANDARD_TYPES);
+    }
+    if (
+      title === undefined &&
+      stage === undefined &&
+      (!patch || Object.keys(patch).length === 0)
+    ) {
+      throw new BadRequestException('请至少提供一个要更新的字段');
+    }
+    const doc = await this.documents.findOne(id);
+    const currentMeta = doc.meta as DocumentMeta | null;
+    const merged =
+      patch && Object.keys(patch).length
+        ? { ...doc.meta, ...patch }
+        : undefined;
+    const fields: DocumentUpdateFields = {
+      ...(title !== undefined
+        ? { title }
+        : typeof patch?.titleCn === 'string'
+          ? { title: patch.titleCn }
+          : {}),
+      ...(stage === undefined ? {} : { stage }),
+      ...(merged ? { meta: merged } : {}),
+    };
+    const content = doc.content;
+    if (
+      merged &&
+      content &&
+      (content.type === 'doc' || content.type === 'standardDoc') &&
+      Array.isArray(content.content) &&
+      content.content.every(
+        (node: unknown) =>
+          node !== null && typeof node === 'object' && !Array.isArray(node),
+      )
+    ) {
+      fields.content = synchronizeCoverMetadata(
+        content,
+        merged as DocumentMeta,
+        {
+          createCover: false,
+          standardNo:
+            patch?.standardNo !== undefined &&
+            patch.standardNo !== currentMeta?.standardNo,
+          issuer:
+            patch?.issuer !== undefined && patch.issuer !== currentMeta?.issuer,
+        },
+      );
+    }
+    const updated = await this.documents.update(id, baseRevision, fields, {
+      source: 'ai',
+      client: normalizeClientName(context.clientName),
+    });
+    return this.metadataResult(updated);
   }
 
   private async getOutline(args: ToolArgs): Promise<CallToolResult> {
