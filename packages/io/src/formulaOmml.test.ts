@@ -190,3 +190,67 @@ it('加粗斜体变量后面的显式正体微分符号不继承斜体', async (
   const xml = await convertFormulaToOmml(String.raw`\boldsymbol{x}\mathrm{d}x`)
   expect(xml).toMatch(/<m:r><m:rPr><m:sty m:val="p"\/><\/m:rPr><m:t[^>]*>d<\/m:t><\/m:r>/)
 })
+
+describe('块级公式分式字号提升（防止 Word 同段编号将其缩成行内小分式）', () => {
+  it('块级分式为分子分母补写 m:argSz="1"，行内普通分式不放大', async () => {
+    const latex = String.raw`S_i = \frac{2A_i + B_i}{N_i}`
+    const blockXml = await convertFormulaToOmml(latex, { display: true })
+    const inlineXml = await convertFormulaToOmml(latex, { display: false })
+
+    expect(blockXml).toMatch(/<m:num><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(blockXml).toMatch(/<m:den><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(blockXml.match(/<m:argSz m:val="1"\/>/g)).toHaveLength(2)
+    expect(inlineXml).not.toContain('<m:argSz m:val="1"/>')
+    assertWellFormedXml(blockXml)
+    assertWellFormedXml(inlineXml)
+  })
+
+  it('嵌套分式只提升外层，\\cfrac 与 \\dfrac 按显示样式提升，\\tfrac 保持紧凑', async () => {
+    const nested = await convertFormulaToOmml(String.raw`\frac{1 + \frac{a}{b}}{c}`)
+    expect(nested.match(/<m:argSz m:val="1"\/>/g)).toHaveLength(2)
+    expect(nested).toMatch(/<m:f><m:fPr><m:type m:val="bar"\/><\/m:fPr><m:num><m:r><m:t[^>]*>a<\/m:t><\/m:r><\/m:num>/)
+
+    const cfrac = await convertFormulaToOmml(String.raw`\cfrac{1}{1+\cfrac{1}{x}}`)
+    expect(cfrac.match(/<m:argSz m:val="1"\/>/g)).toHaveLength(4)
+
+    const inlineDfrac = await convertFormulaToOmml(String.raw`\dfrac{a}{b}`, { display: false })
+    expect(inlineDfrac.match(/<m:argSz m:val="1"\/>/g)).toHaveLength(2)
+
+    const displayTfrac = await convertFormulaToOmml(String.raw`\tfrac{a}{b}`, { display: true })
+    expect(displayTfrac).not.toContain('<m:argSz m:val="1"/>')
+
+    for (const xml of [nested, cfrac, inlineDfrac, displayTfrac]) assertWellFormedXml(xml)
+  })
+
+  it('根号和求和主体内的块级分式正常提升，上下标与普通矩阵/分段函数内的分式不误放大', async () => {
+    const sqrtFrac = await convertFormulaToOmml(String.raw`s=\sqrt{\frac{\sum_{i=1}^{n}(x_i-\bar{x})^2}{n-1}}`)
+    expect(sqrtFrac.match(/<m:argSz m:val="1"\/>/g)).toHaveLength(2)
+
+    const sumFrac = await convertFormulaToOmml(String.raw`\sum_{i=1}^{n}\frac{x_i}{y_i}`)
+    expect(sumFrac.match(/<m:argSz m:val="1"\/>/g)).toHaveLength(2)
+
+    const expFrac = await convertFormulaToOmml(String.raw`e^{\frac{x}{2}}`)
+    expect(expFrac).not.toContain('<m:argSz m:val="1"/>')
+
+    const matrixFrac = await convertFormulaToOmml(String.raw`\begin{bmatrix}\frac{a}{b}&c\\d&\dfrac{e}{f}\end{bmatrix}`)
+    expect(matrixFrac.match(/<m:argSz m:val="1"\/>/g)).toHaveLength(2)
+
+    const alignedFrac = await convertFormulaToOmml(String.raw`\begin{aligned} S_i &= \frac{2A_i + B_i}{N_i} \end{aligned}`)
+    expect(alignedFrac.match(/<m:argSz m:val="1"\/>/g)).toHaveLength(2)
+
+    for (const xml of [sqrtFrac, sumFrac, expFrac, matrixFrac, alignedFrac]) assertWellFormedXml(xml)
+  })
+
+  it('空分子/分母与已有显式脚本尺寸的分式不生成重复 argPr 且保持良构 XML', async () => {
+    const halfEmpty = await convertFormulaToOmml(String.raw`\frac{a}{}`)
+    expect(halfEmpty).toMatch(/<m:num><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(halfEmpty).toContain('<m:den/>')
+    assertWellFormedXml(halfEmpty)
+
+    const mixedScript = await convertFormulaToOmml(String.raw`\frac{\scriptstyle x}{y}`)
+    expect(mixedScript).toMatch(/<m:num><m:argPr><m:argSz m:val="-1"\/><\/m:argPr>/)
+    expect(mixedScript).toMatch(/<m:den><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(mixedScript).not.toMatch(/<\/m:argPr>\s*<m:argPr>/)
+    assertWellFormedXml(mixedScript)
+  })
+})
