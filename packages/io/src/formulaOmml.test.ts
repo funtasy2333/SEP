@@ -253,4 +253,24 @@ describe('块级公式分式字号提升（防止 Word 同段编号将其缩成�
     expect(mixedScript).not.toMatch(/<\/m:argPr>\s*<m:argPr>/)
     assertWellFormedXml(mixedScript)
   })
+
+  it('n 次根号中根次与被开方数均含分式时，按 OMML 序列化顺序仅提升显示字号分式', async () => {
+    const rootWithFractions = await convertFormulaToOmml(String.raw`\sqrt[\frac{1}{2}]{\frac{a}{b}}`)
+    const deg = /<m:deg>([\s\S]*?)<\/m:deg>/.exec(rootWithFractions)?.[1]
+    const base = /<m:e>([\s\S]*?)<\/m:e>/.exec(rootWithFractions)?.[1]
+    expect(deg).toBeDefined()
+    expect(base).toBeDefined()
+    expect(deg).not.toContain('<m:argSz m:val="1"/>')
+    expect(base).toMatch(/<m:num><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(base).toMatch(/<m:den><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    assertWellFormedXml(rootWithFractions)
+
+    const inverted = await convertFormulaToOmml(String.raw`\sqrt[\dfrac{1}{2}]{\tfrac{a}{b}}`)
+    const invertedDeg = /<m:deg>([\s\S]*?)<\/m:deg>/.exec(inverted)?.[1]
+    const invertedBase = /<m:e>([\s\S]*?)<\/m:e>/.exec(inverted)?.[1]
+    expect(invertedDeg).toMatch(/<m:num><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(invertedDeg).toMatch(/<m:den><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(invertedBase).not.toContain('<m:argSz m:val="1"/>')
+    assertWellFormedXml(inverted)
+  })
 })

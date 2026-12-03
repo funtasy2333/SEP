@@ -266,7 +266,7 @@ function collectDisplayFractions(
     }
   }
 
-  if (['msub', 'msup', 'msubsup', 'munder', 'mover', 'munderover', 'mmultiscripts'].includes(node.tag)) {
+  if (['msub', 'msup', 'msubsup', 'munder', 'mover', 'munderover'].includes(node.tag)) {
     const children = elementChildren(node)
     children.forEach((child, index) => {
       if (index === 0) collectDisplayFractions(child, nextDisplay, nextLevel, result)
@@ -275,13 +275,45 @@ function collectDisplayFractions(
     return
   }
 
+  if (node.tag === 'mmultiscripts') {
+    const children = elementChildren(node)
+    if (children.length === 0) return
+    const [base, ...scripts] = children
+    const postSubs: MathMlElement[] = []
+    const postSupers: MathMlElement[] = []
+    const preSubs: MathMlElement[] = []
+    const preSupers: MathMlElement[] = []
+    let dividerFound = false
+    scripts.forEach((child, index) => {
+      if (child.tag === 'mprescripts') {
+        dividerFound = true
+      } else if (child.tag !== 'none') {
+        if (index % 2) {
+          if (dividerFound) preSubs.push(child)
+          else postSupers.push(child)
+        } else {
+          if (dividerFound) preSupers.push(child)
+          else postSubs.push(child)
+        }
+      }
+    })
+    // mathml2omml 按 base → postSubs → postSupers → preSubs → preSupers 顺序序列化 OMML。
+    collectDisplayFractions(base!, nextDisplay, nextLevel, result)
+    for (const group of [postSubs, postSupers, preSubs, preSupers]) {
+      for (const child of group) collectDisplayFractions(child, false, nextLevel + 1, result)
+    }
+    return
+  }
+
   if (node.tag === 'mroot') {
     const children = elementChildren(node)
-    children.forEach((child, index) => {
-      if (index === 0) collectDisplayFractions(child, nextDisplay, nextLevel, result)
-      else collectDisplayFractions(child, false, nextLevel + 2, result)
-    })
-    return
+    if (node.children.length === 2 && children.length === 2) {
+      // mathml2omml 将 <mroot> 序列化为 <m:rad><m:deg>根次</m:deg><m:e>被开方数</m:e></m:rad>，
+      // 因此必须先遍历根次（children[1]），再遍历被开方数（children[0]），与 OMML 顺序一致。
+      collectDisplayFractions(children[1]!, false, nextLevel + 2, result)
+      collectDisplayFractions(children[0]!, nextDisplay, nextLevel, result)
+      return
+    }
   }
 
   for (const child of node.children) {
