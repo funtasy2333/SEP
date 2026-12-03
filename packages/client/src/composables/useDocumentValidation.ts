@@ -155,17 +155,18 @@ export function useDocumentValidation(options: UseDocumentValidationOptions): Do
     const runId = ++nextRunId
     const snapshot = { editor, doc, documentId, generation }
     let pmJson: PMJsonNode
+    let documentMeta: DocumentMeta | undefined
     try {
-      // toJSON shares attr values by reference; docs loaded from the store can carry Vue proxies there,
-      // which Worker.postMessage cannot structured-clone. A JSON round-trip yields plain data.
+      // ProseMirror attrs and nested document metadata can both contain Vue proxies.
+      // Serialize both snapshots to plain data before posting them to the Worker.
       pmJson = JSON.parse(JSON.stringify(doc.toJSON())) as PMJsonNode
+      const rawMeta = options.documentMeta()
+      documentMeta = rawMeta ? JSON.parse(JSON.stringify(rawMeta)) as DocumentMeta : undefined
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
       state.value = 'failed'
       return 'failed'
     }
-    const rawMeta = options.documentMeta()
-    const documentMeta = rawMeta ? { ...rawMeta } : undefined
     state.value = 'running'
     error.value = ''
     if (anchors.value.length > 0) clearDecorations(editor)
