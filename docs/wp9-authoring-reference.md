@@ -40,7 +40,7 @@
 - 字符串：`"本文件适用于……"`；
 - 数组：元素是字符串，或 `{ "text": "……", "marks": [ …标记… ] }` 对象。需要加粗、上标、引用时用对象。
 
-文本里的换行写成 `\n`（在片段里会成为独立的换行）。空字符串会被丢弃；**空文本不能带标记**。相邻且标记完全相同的文字会合并成一个片段（编辑器里它们本来就是同一段文字）。
+文本里的换行写成 `\n`（在片段里会成为独立的换行）。空字符串会被丢弃。**空文本仅可带表脚注引用标记**。相邻且标记完全相同的文字会合并成一个片段（编辑器里它们本来就是同一段文字）。
 
 标记（`marks`）按 IR 原样接受：
 
@@ -52,6 +52,7 @@
 | `crossRef` | `targetId`（必填）、`targetKind`（可选） | 引用章、条、附录、图、表、公式、注、示例等；`targetKind` 取 `chapter` `clause` `appendix` `figure` `table` `formula` `note` `example` `bibliography` `term` `index` `paragraph` `listItem`（被引用的有序列项） `abbreviation`（缩略语表中的项） |
 | `bibRef` | `targetId`（必填） | 引用参考文献条目 |
 | `termRef` | `targetId`（必填） | 引用术语条目 |
+| `tableFootnoteRef` | `targetId`（必填）、`id`（可选） | 表单元格中引用同一表的脚注 |
 
 交叉引用的显示文字由系统按编号生成（如「表1」「5.2」），你写的 `text` 会在导出时被替换，建议写成与编号一致的文字便于阅读。`targetId` 必须是目标节点的显式 id；目标不存在时这里**不会**报错，由后续的文档校验报告悬空引用。建议总是同时写 `targetKind`：写了之后，目标的类型与之不符也会在文档校验中报告。`crossRef` 的文字里不能含换行。
 
@@ -63,9 +64,9 @@
 ]
 ```
 
-暂不支持：行内样式 `style`、脚注 `footnote`、表脚注引用 `tableFootnoteRef`、行内图 `image`（模型已于 WP8.M G3 支持，写作入口留后续交互任务）。
+暂不支持：行内样式 `style`、脚注 `footnote`、行内图 `image`（模型已于 WP8.M G3 支持，写作入口留后续交互任务）。
 
-**出件限制**：DOCX、HTML、PDF 目前只能输出 `bold` `italic` `underline` `sub` `sup` `crossRef` 这几种标记。`strike`、`code`、`variable`、`externalLink`、`bibRef`、`termRef` 可以写入并保存（JSON 导出保留），但文档里只要有它们，导出 DOCX、HTML、PDF 就会被拒绝（`validate_document` 的 `exports` 会列出位置）。需要出件的文档不要使用这些标记：引用参考文献、术语时先写成普通文字。
+DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`crossRef`，以及同一表中有效的结构化表脚注引用 `tableFootnoteRef`。`strike`、`code`、`variable`、`externalLink`、`bibRef`、`termRef` 可写入、保存并通过 JSON 导出。需要 DOCX、HTML 或 PDF 时，先查看 `validate_document` 的 `exports`，并把这些标记改为可导出的形式。参考文献和术语引用可写成普通文字。
 
 ```json ses-example context=chapter
 [
@@ -241,12 +242,30 @@
 | `headerRowCount` | 否 | `1` | 表头行数，0 ~ 行数的整数 |
 | `rows` | 是 | | 至少一行；行可以是单元格数组，或 `{ "cells": […], "id": … }` |
 | `notes` | 否 | `[]` | 表注，元素是字符串或 `{ "content": … }` |
+| `footnotes` | 否 | 无 | 表脚注定义数组 |
 
 单元格是字符串，或 `{ "content": …, "colspan": 1, "rowspan": 1, "header": … }`：
 
 - `content` 必填（空单元格写 `""`）；可放段落和列项；
 - `colspan`、`rowspan` 缺省为 1，上限 100；
 - `header` 缺省为「所在行号 < `headerRowCount`」。
+
+在 `footnotes` 中定义表脚注，用 `tableFootnoteRef.targetId` 从同一表的单元格引用。每条定义都需要显式、唯一的 `id` 和非空的 `content`，并且至少被引用一次。同一脚注可被多次引用，引用自身的 `id` 可以由系统生成。
+
+```json ses-example context=chapter
+[
+  {
+    "kind": "table",
+    "caption": "测量结果",
+    "rows": [
+      [{ "content": [{ "text": "数值", "marks": [{ "type": "tableFootnoteRef", "targetId": "fn1", "id": "ref1" }] }] }]
+    ],
+    "footnotes": [{ "id": "fn1", "content": "测量条件说明" }]
+  }
+]
+```
+
+读取时引用以独立的空文本原子片段返回，连同稳定的引用和定义 id 可原样回传替换。
 
 各行按 `colspan`/`rowspan` 展开后占用的列数必须一致，`rowspan` 不能越过最后一行，否则 `table-grid`。表格单元格里不能再放表、图等其他块。
 

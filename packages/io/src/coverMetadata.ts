@@ -26,7 +26,7 @@ function nonEmptyAttribute(attrs: Record<string, unknown> | undefined, key: stri
 export function synchronizeCoverMetadata(
   content: Record<string, unknown>,
   meta: DocumentMeta,
-  edited: { standardNo?: boolean; issuer?: boolean } = {},
+  options: { standardNo?: boolean; issuer?: boolean; createCover?: boolean } = {},
 ): Record<string, unknown> {
   const cloned = JSON.parse(JSON.stringify(content || { type: 'doc', content: [] })) as Record<string, unknown>
   const nodes = Array.isArray(cloned.content) ? cloned.content as PMJsonNode[] : []
@@ -57,15 +57,15 @@ export function synchronizeCoverMetadata(
 
   // Structured metadata is reconciled only for fields explicitly changed in settings.
   // Automatic saves and export synchronization must not modify imported metadata.
-  if (edited.standardNo || edited.issuer) {
+  if (options.standardNo || options.issuer) {
     for (const attrs of [rootAttrs, coverAttrs]) {
       if (!attrs) continue
-      if (edited.standardNo && Array.isArray(attrs.identifiers)) {
+      if (options.standardNo && Array.isArray(attrs.identifiers)) {
         const remaining = counts(metadataLines(meta.standardNo))
         attrs.identifiers = attrs.identifiers.filter((row: Record<string, unknown>) =>
           !row || typeof row !== 'object' || retainIdentifier(remaining, row.scheme, row.value, row.parts))
       }
-      if (edited.issuer && Array.isArray(attrs.publishers)) {
+      if (options.issuer && Array.isArray(attrs.publishers)) {
         const remaining = counts(metadataLines(meta.issuer))
         attrs.publishers = attrs.publishers.filter((row: Record<string, unknown>) =>
           !row || typeof row !== 'object' || consume(remaining, inlineText(row.name).trim()))
@@ -76,10 +76,10 @@ export function synchronizeCoverMetadata(
       const codes = counts(metadataLines(meta.standardNo))
       const issuers = counts(metadataLines(meta.issuer))
       block.content = block.content.filter((node) => {
-        if (edited.standardNo && node.type === 'standardIdentifier') {
+        if (options.standardNo && node?.type === 'standardIdentifier') {
           return retainIdentifier(codes, node.attrs?.scheme, node.attrs?.value, node.content)
         }
-        if (edited.issuer && node.type === 'publisher') return consume(issuers, inlineText(node.content).trim())
+        if (options.issuer && node?.type === 'publisher') return consume(issuers, inlineText(node.content).trim())
         return true
       })
     }
@@ -98,7 +98,7 @@ export function synchronizeCoverMetadata(
   }
 
   if (cover) cover.attrs = { ...cover.attrs, ...values }
-  else nodes.unshift({ type: 'coverPage', attrs: values, content: [{ type: 'paragraph' }] })
+  else if (options.createCover !== false) nodes.unshift({ type: 'coverPage', attrs: values, content: [{ type: 'paragraph' }] })
   cloned.content = nodes
 
   if (rootAttrs && typeof rootAttrs === 'object' && !Array.isArray(rootAttrs)) {

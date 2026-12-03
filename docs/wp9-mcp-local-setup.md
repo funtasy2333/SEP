@@ -47,6 +47,8 @@
 |---|---|---|
 | `list_documents` | 列出全部文档（id、标题、阶段、revision） | 是 |
 | `create_document` | 按指定标准类型新建文档，生成封面、前言和前三章，返回 `documentId`、`revision` 和 `editorUrl` 等信息 | 否 |
+| `get_document_metadata` | 读取标题、阶段和元数据（含 revision） | 是 |
+| `update_document_metadata` | 按 revision 部分更新标题、阶段或元数据 | 否 |
 | `get_outline` | 结构树；nodeId 缺失或重复的文档会先补齐并保存（revision 可能加 1） | 否* |
 | `get_node` | 读取节点、前言、引言、参考文献的内容；同样会先补齐 nodeId | 否* |
 | `apply_operations` | 批量插入、替换、删除、移动，带 `baseRevision`，整批全有或全无；记为「AI 修改」，人可在版本面板回滚 | 否 |
@@ -76,6 +78,8 @@
 
 - `validate_document` → `{ revision, problems, exports: { docx, pdf, xml, html }, quality }`。`problems` 与 `apply_operations` 返回的问题同一来源（没有 `introduced`）；`exports.*` 是 `{ ok: true }` 或 `{ ok: false, source, message, problems }`，判断与 `export_document` 导出前的检查完全相同；`pdf` 另有 `available`（PDF 管线是否可用，与 `/api/convert/capabilities` 一致）。json 导出不做导出前检查，不在其中；
 - `export_document` → `{ format, filename, size, warnings, downloadUrl, savedTo? }`。文件内容不在结果里。`warnings` 与 REST 导出响应头 `X-SES-Export-Warnings` 同一来源（但不截断）；`downloadUrl` 用的是本次请求的 Host，即客户端连接服务端用的地址（按本文接入就是 `http://127.0.0.1:3000/...`）；`savedTo` 是文件实际保存的绝对路径。
+
+先用 `get_document_metadata` 读取文档设置，再把返回的 `revision` 作为 `baseRevision` 调用 `update_document_metadata`。例如，传入 `{ "documentId": 1, "baseRevision": 0, "meta": { "titleCn": "新名称", "titleEn": "" } }` 可修改中文名并清除英文名。省略的字段保留原值。只给 `meta.titleCn` 时，列表标题会同步。版本面板记录的是 `apply_operations` 的正文修改。
 
 ### 按模板起草和编辑文档
 

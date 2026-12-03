@@ -88,6 +88,237 @@ describe('MCP 工具', () => {
     return collected;
   }
 
+  it('reads and patches metadata with revision checking and an AI event', async () => {
+    const id = await createSampleDoc();
+    const events = collectEvents(id);
+    const read = await mcp.call('get_document_metadata', { documentId: id });
+    expect(read.body).toMatchObject({ documentId: id, revision: 0, meta });
+    expect(read.body.content).toBeUndefined();
+    const updated = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      meta: { titleCn: '新标题', titleEn: '' },
+    });
+    expect(updated.body).toMatchObject({
+      revision: 1,
+      title: '新标题',
+      meta: { ...meta, titleCn: '新标题', titleEn: '' },
+    });
+    expect(events).toEqual([
+      expect.objectContaining({
+        source: 'ai',
+        client: TEST_CLIENT_INFO.name,
+        revision: 1,
+      }),
+    ]);
+    const stale = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      stage: 'working_draft',
+    });
+    expect(stale.body.status).toBe(409);
+    expect(
+      (
+        await mcp.call('update_document_metadata', {
+          documentId: id,
+          meta: { titleCn: 'x' },
+        })
+      ).body.status,
+    ).toBe(428);
+    expect(
+      (
+        await mcp.call('update_document_metadata', {
+          documentId: id,
+          baseRevision: 1,
+          meta: { unknown: 'x' },
+        })
+      ).body.status,
+    ).toBe(400);
+  });
+
+  it('updates a coverless document without adding nodes or a subsequent repair revision', async () => {
+    const id = await createSampleDoc();
+    const before = await t.documents.findOne(id);
+    const updated = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      meta: { titleCn: '新标题' },
+    });
+    expect(updated.body.revision).toBe(1);
+    const after = await t.documents.findOne(id);
+    expect(after.meta.titleCn).toBe('新标题');
+    expect(after.content).toEqual(before.content);
+    const outline = await mcp.call('get_outline', { documentId: id });
+    expect(outline.body.revision).toBe(1);
+    expect((await t.documents.findOne(id)).revision).toBe(1);
+  });
+
+  it('reconciles explicitly edited document settings with structured metadata', async () => {
+    const publisher = {
+      type: 'publisher',
+      attrs: { nodeId: 'publisher-old' },
+      content: [{ type: 'text', text: '旧发布单位' }],
+    };
+    const language = {
+      type: 'language',
+      attrs: { nodeId: 'lang-zh', tag: 'zh' },
+    };
+    const id = await createSampleDoc({
+      type: 'doc',
+      content: [{ type: 'metadataBlock', content: [publisher, language] }],
+    });
+    const updated = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      meta: { issuer: '' },
+    });
+    expect(updated.isError).toBe(false);
+    expect(updated.body.meta.issuer).toBe('');
+    expect((await t.documents.findOne(id)).content).toEqual({
+      type: 'doc',
+      content: [{ type: 'metadataBlock', content: [language] }],
+    });
+  });
+
+  it('metadata patch validates fields and preserves content for empty metadata patches', async () => {
+    const id = await createSampleDoc({
+      type: 'standardDoc',
+      content: [
+        { type: 'coverPage', attrs: { nodeId: 'cover', titleCn: '旧' } },
+        { type: 'paragraph', attrs: { nodeId: 'p' } },
+      ],
+    });
+    const before = await t.documents.findOne(id);
+    for (const patch of [
+      { meta: { standardType: 'bad' } },
+      { stage: 'bad' },
+      { title: '  ' },
+      { meta: { titleCn: '' } },
+      { meta: { issuer: 1 } },
+      { meta: {} },
+      { unknown: 1 },
+    ]) {
+      expect(
+        (
+          await mcp.call('update_document_metadata', {
+            documentId: id,
+            baseRevision: 0,
+            ...patch,
+          })
+        ).body.status,
+      ).toBe(400);
+    }
+    expect((await t.documents.findOne(id)).revision).toBe(0);
+    await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      title: '独立标题',
+      meta: {},
+    });
+    expect((await t.documents.findOne(id)).content).toEqual(before.content);
+    await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 1,
+      meta: { titleCn: '更新' },
+    });
+    const after = await t.documents.findOne(id);
+    expect((after.content.content as any[])[0].attrs).toMatchObject({
+      nodeId: 'cover',
+      titleCn: '更新',
+    });
+  });
+
+  it('inserts and replaces a table with stable footnote references', async () => {
+    const id = await createSampleDoc();
+    const table = {
+      kind: 'table',
+      id: 'tab-new',
+      caption: '数据',
+      rows: [
+        [
+          {
+            content: [
+              {
+                text: '数值',
+                marks: [
+                  { type: 'tableFootnoteRef', targetId: 'fn1', id: 'ref1' },
+                  { type: 'tableFootnoteRef', targetId: 'fn1', id: 'ref2' },
+                ],
+              },
+            ],
+          },
+        ],
+      ],
+      footnotes: [{ id: 'fn1', content: '说明' }],
+    };
+    const inserted = await mcp.call('apply_operations', {
+      documentId: id,
+      baseRevision: 0,
+      operations: [
+        { op: 'insert', parent: 'ch-req', position: 'end', content: [table] },
+      ],
+    });
+    expect(inserted.isError).toBe(false);
+    const read = await mcp.call('get_node', {
+      documentId: id,
+      nodeId: 'tab-new',
+    });
+    expect(read.body.node.replaceable).toBe(true);
+    expect(JSON.stringify(read.body.node.ir)).toContain('ref1');
+    expect(JSON.stringify(read.body.node.ir)).toContain('ref2');
+    const replaced = await mcp.call('apply_operations', {
+      documentId: id,
+      baseRevision: read.body.revision,
+      operations: [
+        { op: 'replace', nodeId: 'tab-new', content: [read.body.node.ir] },
+      ],
+    });
+    expect(replaced.isError).toBe(false);
+    const reread = await mcp.call('get_node', {
+      documentId: id,
+      nodeId: 'tab-new',
+    });
+    expect(reread.body.node.ir).toEqual(read.body.node.ir);
+    const beforeInvalid = await t.documents.findOne(id);
+    const invalid = await mcp.call('apply_operations', {
+      documentId: id,
+      baseRevision: replaced.body.revision,
+      operations: [
+        { op: 'insert', parent: 'ch-req', position: 'end', content: ['有效'] },
+        {
+          op: 'insert',
+          parent: 'ch-req',
+          position: 'end',
+          content: [
+            {
+              ...table,
+              id: 'another',
+              rows: [
+                [
+                  {
+                    content: [
+                      {
+                        text: 'x',
+                        marks: [
+                          { type: 'tableFootnoteRef', targetId: 'missing' },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              ],
+              footnotes: [],
+            },
+          ],
+        },
+      ],
+    });
+    expect(invalid.isError).toBe(true);
+    expect(invalid.body.status).toBe(422);
+    expect(JSON.stringify(invalid.body)).toContain('表脚注');
+    expect(await t.documents.findOne(id)).toEqual(beforeInvalid);
+  });
+
   // ---------------------------------------------------------------------------
   describe('initialize 与工具清单', () => {
     it('initialize：服务端信息、能力与工作流说明（instructions）', () => {
@@ -145,11 +376,13 @@ describe('MCP 工具', () => {
       expect(outputPath.description).not.toContain('这个绝对路径');
     });
 
-    it('listTools：恰好 13 个工具，名称不带前缀', async () => {
+    it('listTools：恰好 15 个工具，名称不带前缀', async () => {
       const { tools } = await mcp.client.listTools();
       expect(tools.map((tool) => tool.name)).toEqual([
         'list_documents',
         'create_document',
+        'get_document_metadata',
+        'update_document_metadata',
         'get_outline',
         'get_node',
         'apply_operations',
@@ -176,6 +409,7 @@ describe('MCP 工具', () => {
       }
       for (const name of [
         'list_documents',
+        'get_document_metadata',
         'validate_document',
         'get_authoring_reference',
         'list_templates',

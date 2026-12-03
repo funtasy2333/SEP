@@ -130,7 +130,7 @@ const FIELDS = {
   paragraph: ['kind', 'id', 'content'],
   list: ['kind', 'id', 'listType', 'level', 'continueNumbering', 'items'],
   listItem: ['id', 'content'],
-  table: ['kind', 'id', 'caption', 'captionEn', 'orientation', 'headerRowCount', 'rows', 'notes'],
+  table: ['kind', 'id', 'caption', 'captionEn', 'orientation', 'headerRowCount', 'rows', 'notes', 'footnotes'],
   row: ['id', 'cells'],
   cell: ['id', 'content', 'colspan', 'rowspan', 'header'],
   figure: ['kind', 'id', 'caption', 'captionEn', 'orientation', 'src', 'alt', 'notes'],
@@ -145,6 +145,7 @@ const FIELDS = {
   bibEntry: ['kind', 'id', 'content'],
   run: ['text', 'marks', 'formula'],
   inlineFormula: ['id', 'latex'],
+  tableFootnote: ['id', 'content'],
 } as const
 
 /**
@@ -163,14 +164,14 @@ const OWNER_LABELS: Record<FieldOwner, string> = {
   paragraph: '段落', list: '列项', listItem: '列项项', table: '表', row: '表行', cell: '单元格',
   figure: '图', formula: '公式', whereItem: '式中项', note: '注', example: '示例', clause: '条',
   termEntry: '术语条目', chapter: '章', appendix: '附录', bibEntry: '参考文献条目', run: '行内片段',
-  inlineFormula: '行内公式',
+  inlineFormula: '行内公式', tableFootnote: '表脚注',
 }
 
 /** IR 里有、但写作片段暂不支持的字段：给出专门的提示，而不是笼统的「未知字段」。 */
 const IR_ONLY_FIELDS: Partial<Record<FieldOwner, readonly string[]>> = {
   run: ['style', 'footnote', 'image'],
   inlineFormula: ['mathml', 'source'],
-  table: ['width', 'style', 'unit', 'footnotes', 'columns'],
+  table: ['width', 'style', 'unit', 'columns'],
   figure: ['title', 'unit', 'resourceId', 'imageWidth', 'imageHeight', 'descriptions', 'groups', 'legend', 'examples'],
   formula: ['mathml', 'sourceInlines', 'notes'],
   termEntry: ['nestedEntries', 'languageSets', 'tailOrder', 'subjectField'],
@@ -184,9 +185,9 @@ const REFERENCE_KINDS: readonly IRReferenceTargetKind[] = [
 
 const SIMPLE_MARKS = ['bold', 'italic', 'underline', 'sub', 'sup', 'strike', 'code'] as const
 
-/** 写作片段支持的行内标记类型（`tableFootnoteRef` 不在其中）。 */
+/** 写作片段支持的行内标记类型。 */
 export const AUTHORING_MARK_TYPES = [
-  ...SIMPLE_MARKS, 'variable', 'externalLink', 'crossRef', 'bibRef', 'termRef',
+  ...SIMPLE_MARKS, 'variable', 'externalLink', 'crossRef', 'bibRef', 'termRef', 'tableFootnoteRef',
 ] as const
 const SUPPORTED_MARK_TYPES: readonly string[] = AUTHORING_MARK_TYPES
 
@@ -204,6 +205,7 @@ const MAX_SPAN = 100
 
 class Ctx {
   readonly issues: AuthoringIssue[] = []
+  tableFootnotes?: { ids: Set<string>; referenced: Set<string> }
   private readonly used = new Map<string, string>()
   private readonly declared: Set<string>
   private readonly existing: ReadonlySet<string>
@@ -396,9 +398,15 @@ function parseMark(value: unknown, path: string, ctx: Ctx): IRMark | undefined {
       const targetId = requiredId(value, 'targetId', path, type, ctx)
       return targetId === undefined ? undefined : { type, targetId }
     }
-    case 'tableFootnoteRef':
-      ctx.issue(path, 'unsupported-field', '写作片段暂不支持表脚注引用（tableFootnoteRef）')
-      return undefined
+    case 'tableFootnoteRef': {
+      checkMarkKeys(value, path, ['type', 'targetId', 'id'], ctx)
+      const targetId = requiredId(value, 'targetId', path, type, ctx)
+      const id = ctx.idOf(value, path)
+      if (!ctx.tableFootnotes || (targetId && !ctx.tableFootnotes.ids.has(targetId))) {
+        ctx.issue(path, 'unsupported-field', '表脚注引用必须指向同一表的脚注，且只能放在单元格内')
+      } else if (targetId) ctx.tableFootnotes.referenced.add(targetId)
+      return targetId ? { type, targetId, id } : undefined
+    }
     case 'stdRef':
     case 'mixedCitation':
       // 模型已支持（WP8.M G1，正文引用标准化/非标准化文件），写作入口留后续交互任务
@@ -479,6 +487,7 @@ function parseRun(value: unknown, path: string, ctx: Ctx, allowFormula = false):
   if (ctx.issues.length > before) return undefined
 
   if (text === '') {
+    if (marks.length > 0 && marks.every(mark => mark.type === 'tableFootnoteRef')) return { text, marks }
     if (marks.length === 0) return null
     ctx.issue(`${path}.text`, 'inline-projection', '空文本不能携带行内标记：标记在生产文档中没有可附着的文字，会丢失')
     return undefined
@@ -523,7 +532,7 @@ function mergeAdjacentRuns(runs: IRInline[]): IRInline[] {
   for (const run of runs) {
     const previous = out[out.length - 1]
     if (previous && previous.text !== '\n' && run.text !== '\n' && !previous.formula && !run.formula
-      && JSON.stringify(previous.marks ?? []) === JSON.stringify(run.marks ?? [])) {
+      && previous.text !== '' && run.text !== '' && JSON.stringify(previous.marks ?? []) === JSON.stringify(run.marks ?? [])) {
       out[out.length - 1] = { ...previous, text: previous.text + run.text }
     } else {
       out.push(run)
@@ -546,7 +555,15 @@ function parseInlines(value: unknown, path: string, ctx: Ctx, allowFormula = fal
   }
   value.forEach((item, index) => {
     const run = parseRun(item, `${path}[${index}]`, ctx, allowFormula)
-    if (run) out.push(...splitNewlines(run))
+    if (run) {
+      const atoms = (run.marks ?? []).filter(mark => mark.type === 'tableFootnoteRef')
+      const marks = (run.marks ?? []).filter(mark => mark.type !== 'tableFootnoteRef')
+      if (run.text || run.formula) {
+        const { marks: _marks, ...host } = run
+        out.push(...splitNewlines({ ...host, ...(marks.length ? { marks } : {}) }))
+      }
+      for (const atom of atoms) out.push({ text: '', marks: [atom] })
+    }
   })
   return ctx.issues.length > before ? undefined : mergeAdjacentRuns(out)
 }
@@ -945,14 +962,36 @@ function parseTable(obj: Obj, path: string, ctx: Ctx): IRTable {
   if (rawRows?.length === 0) ctx.issue(`${path}.rows`, 'empty-value', '表至少需要一行')
   const rowCount = rawRows?.length ?? 0
   const headerRowCount = integerField(obj, 'headerRowCount', path, 0, Math.max(rowCount, 0), 1, ctx)
+  const rawFootnotes = arrayField(obj, 'footnotes', path, ctx) ?? []
+  const footnotes = rawFootnotes.map((raw, index) => {
+    const at = `${path}.footnotes[${index}]`
+    if (!isObj(raw)) {
+      ctx.issue(at, 'invalid-type', '表脚注应为对象')
+      return { id: ctx.fresh(), content: [] }
+    }
+    checkKeys(raw, at, 'tableFootnote', ctx)
+    if (!has(raw, 'id')) ctx.issue(`${at}.id`, 'missing-field', '表脚注必须提供显式 id 供引用')
+    const id = ctx.idOf(raw, at)
+    const content = inlineField(raw, 'content', at, ctx, { nonBlank: true })
+    return { id, content }
+  })
+  const previousScope = ctx.tableFootnotes
+  const scope = { ids: new Set(footnotes.map(note => note.id)), referenced: new Set<string>() }
+  ctx.tableFootnotes = scope
   const rowsBefore = ctx.issues.length
   const parsed = parseRows(rawRows ?? [], `${path}.rows`, headerRowCount, ctx)
+  ctx.tableFootnotes = previousScope
   // 行/单元格本身有问题时不再检查网格，避免连锁的次生报错。
   if (ctx.issues.length === rowsBefore) checkTableGrid(parsed, ctx)
+  footnotes.forEach((note, index) => {
+    if (!scope.referenced.has(note.id)) {
+      ctx.issue(`${path}.footnotes[${index}]`, 'unsupported-field', '表脚注必须有同一表中的引用')
+    }
+  })
   const notes = parseNoteList(obj, 'notes', 'note', path, ctx) as IRNote[]
   return {
     kind: 'table', id, caption, ...(captionEn ? { captionEn } : {}), orientation,
-    headerRowCount, rows: parsed.rows, notes,
+    headerRowCount, rows: parsed.rows, notes, ...(footnotes.length ? { footnotes } : {}),
   }
 }
 
