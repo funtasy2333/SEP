@@ -2,10 +2,10 @@
   <!-- Editor body: outline + canvas + optional sidebar -->
   <div class="ed-body ses-scroll">
     <transition name="slide-left">
-      <div v-show="showOutline" class="outline-host" :inert="disabled">
-        <DocumentOutline :editor="editor">
+      <div v-show="showOutline" class="outline-host" :inert="unavailable">
+        <DocumentOutline :editor="editor" :read-only="disabled">
           <template #actions>
-            <el-dropdown trigger="click" @command="core.handleAddStructure">
+            <el-dropdown v-if="!disabled" trigger="click" @command="core.handleAddStructure">
               <button class="outline-add-btn" title="添加前言、引言、章、附录或参考文献">
                 <el-icon><Plus /></el-icon><span>添加</span>
               </button>
@@ -198,6 +198,7 @@
   <WhereConversionDialog
     v-model="showWhereConversion"
     :rows="whereConversion?.rows ?? []"
+    :disabled="disabled"
     @confirm="core.applyWhereConversion"
   />
 
@@ -222,6 +223,7 @@
 
 <script setup lang="ts">
 import { DArrowLeft, Plus } from '@element-plus/icons-vue'
+import { watch } from 'vue'
 import { BLOCK_FORMULA_EVENT } from '@/extensions/nodes/formula'
 import type { LandscapeDialogHandle, StandardEditorCore } from '@/composables/useStandardEditorCore'
 import SesEditorContent from '@/components/editor/EditorContent.vue'
@@ -235,6 +237,7 @@ import LandscapeTableDialog from '@/components/editor/LandscapeTableDialog.vue'
 const props = defineProps<{
   core: StandardEditorCore
   disabled?: boolean
+  unavailable?: boolean
 }>()
 
 const {
@@ -266,6 +269,12 @@ const {
   tableFootnoteOptions,
   selectedTableFootnoteId,
 } = props.core
+
+watch(() => props.disabled, (disabled) => {
+  if (!disabled) return
+  showWhereConversion.value = false
+  whereConversion.value = null
+}, { immediate: true, flush: 'sync' })
 </script>
 
 <style scoped>

@@ -49,13 +49,14 @@
             class="nav-btn"
             type="button"
             title="查看文档源码（XML / JSON / HTML）"
+            :disabled="archiving || ((parkedArchiveDraft || pendingArchiveRead) && !committedArchive)"
             @click="showXmlCode = true"
           ><span class="nav-glyph" aria-hidden="true">&lt;/&gt;</span><span class="nav-btn-label">源码</span></button>
           <button
             class="nav-btn"
             type="button"
             title="从 XML 文件导入，替换当前正文"
-            :disabled="documentUnavailable"
+            :disabled="documentUnavailable || writeLocked"
             @click="triggerXmlImport"
           ><el-icon><Upload /></el-icon><span class="nav-btn-label">导入 XML</span></button>
           <button
@@ -89,13 +90,20 @@
           </button>
         </div>
 
-        <el-button type="primary" aria-label="导出" @click="handleExport">
+        <el-button v-if="!isArchived" :disabled="documentUnavailable || writeLocked" @click="handleArchive">归档</el-button>
+        <el-button type="primary" aria-label="导出" :disabled="archiving" @click="handleExport">
           <el-icon><Download /></el-icon>
           <span>导出</span>
         </el-button>
       </div>
     </header>
 
+    <div v-if="isArchived" class="unavailable-banner" role="status">
+      <span>已归档 · 只读 <template v-if="archiveTime">（{{ new Date(archiveTime).toLocaleString('zh-CN') }}）</template></span>
+      <el-button size="small" :disabled="archiving || pendingArchiveRead" @click="handleUnarchive">取消归档并编辑</el-button>
+      <el-button size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button>
+    </div>
+    <div v-if="parkedArchiveDraft && !isArchived" class="unavailable-banner" role="status">草稿已保留，请处理冲突后继续编辑。<el-button size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button></div>
     <!-- 保存冲突：关闭对话框后仍保留，避免误以为已保存 -->
     <div v-if="saveConflict" class="conflict-banner" role="alert" aria-label="保存冲突提示">
       <el-icon class="conflict-banner-icon"><WarningFilled /></el-icon>
@@ -111,8 +119,8 @@
 
     <!-- =====================  EDIT TAB  ===================== -->
     <template v-if="activeTab === 'edit'">
-      <StandardEditorToolbar :core="editorCore" :disabled="documentUnavailable" />
-      <StandardEditorCanvas :core="editorCore" :disabled="documentUnavailable">
+      <StandardEditorToolbar :core="editorCore" :disabled="documentUnavailable || writeLocked" />
+      <StandardEditorCanvas :core="editorCore" :disabled="documentUnavailable || writeLocked" :unavailable="documentUnavailable">
         <template #sidebar>
           <transition name="slide-right">
             <div class="version-sidebar" data-testid="version-sidebar" v-if="showVersionPanel">
@@ -121,9 +129,9 @@
                 :get-content="getEditorContent"
                 :get-doc="getEditorDoc"
                 :set-content="setEditorContent"
-                :read-only="documentUnavailable"
+                :read-only="documentUnavailable || writeLocked"
                 @close="showVersionPanel = false"
-                @conflict="enterSaveConflict('version-save')"
+                @conflict="handleVersionConflict"
               />
             </div>
           </transition>
@@ -147,7 +155,7 @@
     </template>
 
     <!-- Keep the independent settings draft mounted while switching tabs. -->
-    <div v-show="activeTab === 'settings'" class="settings-host" :inert="documentUnavailable">
+    <div v-show="activeTab === 'settings'" class="settings-host" :inert="documentUnavailable || writeLocked">
       <DocumentSettingsPanel
         v-if="settingsDraft"
         :draft="settingsDraft"
@@ -438,6 +446,13 @@ const xmlFileInput = ref<HTMLInputElement | null>(null)
 const showVersionPanel = ref(false)
 const showValidationPanel = ref(false)
 const documentId = computed(() => Number(route.params.id))
+const archiveTime = ref<string | null>(null)
+const parkedArchiveDraft = ref(false)
+const committedArchive = ref<DocumentData | null>(null)
+const archiving = ref(false)
+const pendingArchiveRead = ref(false)
+const writeLocked = computed(() => Boolean(archiveTime.value) || parkedArchiveDraft.value || archiving.value || pendingArchiveRead.value)
+const isArchived = computed(() => Boolean(archiveTime.value))
 const documentUnavailable = computed(() => store.isDocumentUnavailable(documentId.value))
 const unavailableMessage = ref('文档已移入回收站或当前页面已失效。')
 const exportingFormat = ref<'docx' | 'pdf' | 'xml' | 'ses' | null>(null)
@@ -461,7 +476,7 @@ watch(settingsDraft, () => {
 }, { deep: true })
 
 function scheduleAutoSave() {
-  if (!contentReady.value) return
+  if (!contentReady.value || writeLocked.value) return
   bodyChangeVersion += 1
   dirty.value = true
   queueAutoSave()
@@ -469,7 +484,7 @@ function scheduleAutoSave() {
 
 function queueAutoSave(delay = 3000) {
   // 冲突未解决前不安排自动保存：再保存只会得到同样的 409。
-  if (saveConflict.value || documentUnavailable.value) return
+  if (saveConflict.value || documentUnavailable.value || writeLocked.value) return
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
   autoSaveTimer = setTimeout(() => { void handleSave() }, delay)
 }
@@ -489,20 +504,24 @@ const editorCore = useStandardEditorCore({
   onUpdate: scheduleAutoSave,
   onSaveShortcut: () => { void handleSave() },
   getForewordMeta: () => store.currentDocument?.meta,
-  getUnavailable: () => documentUnavailable.value,
+  getUnavailable: () => documentUnavailable.value || writeLocked.value,
   getResourceKey: () => documentId.value,
 })
 const { editor, docRevision, hasUnappliedLandscapeEdits, setSuppressUpdate } = editorCore
 
+const validationUnavailable = computed(() => archiving.value || documentUnavailable.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value))
 const validation = useDocumentValidation({
   editor,
   documentId,
-  documentMeta: () => store.currentDocument?.meta,
+  documentMeta: () => committedArchive.value?.meta ?? store.currentDocument?.meta,
+  snapshot: () => parkedArchiveDraft.value && committedArchive.value ? { content: (committedArchive.value.content ?? createDefaultDocumentContent(committedArchive.value.meta)) as unknown as PMJsonNode, meta: committedArchive.value.meta } : null,
   contentReady,
-  documentUnavailable,
+  documentUnavailable: validationUnavailable,
 })
 const validationCanRun = computed(() => contentReady.value
   && !documentUnavailable.value
+  && !archiving.value
+  && (!(parkedArchiveDraft.value || pendingArchiveRead.value) || Boolean(committedArchive.value))
   && validation.state.value !== 'running')
 const validationRunLabel = computed(() => validation.state.value === 'running' ? '检查中…'
   : validation.state.value === 'current' || validation.state.value === 'stale' ? '重新检查'
@@ -609,9 +628,10 @@ function synchronizeEditorCover(meta: DocumentMeta, edited: { standardNo?: boole
 
 function getSynchronizedEditorDoc() {
   const currentEditor = editor.value
-  const currentDocument = store.currentDocument
+  const currentDocument = parkedArchiveDraft.value ? committedArchive.value : store.currentDocument
   if (!currentEditor || !currentDocument) return currentEditor?.state.doc ?? null
-  const synchronizedJson = synchronizeCoverMetadata(currentEditor.getJSON(), currentDocument.meta)
+  const sourceContent = parkedArchiveDraft.value ? (currentDocument.content ?? createDefaultDocumentContent(currentDocument.meta)) : currentEditor.getJSON()
+  const synchronizedJson = synchronizeCoverMetadata(sourceContent, currentDocument.meta)
   return currentEditor.schema.nodeFromJSON(synchronizedJson)
 }
 
@@ -623,7 +643,7 @@ function clearAutoSaveTimer() {
 }
 
 async function handleSettingsSave() {
-  if (documentUnavailable.value) return
+  if (documentUnavailable.value || writeLocked.value) return
   const currentDocument = store.currentDocument
   const draft = settingsDraft.value
   const currentEditor = editor.value
@@ -666,6 +686,8 @@ async function handleSettingsSave() {
       stage: draftSnapshot.stage,
       content,
     })
+    // An archive event can lock the editor while this request is in flight.
+    if (writeLocked.value || documentUnavailable.value) return
     // Apply metadata after persistence succeeds because the request may have overlapped body edits.
     synchronizeEditorCover(meta, edited)
     hydrateSettingsDraft(updated)
@@ -676,7 +698,7 @@ async function handleSettingsSave() {
   } catch (error) {
     settingsSaveError.value = true
     // 409：设置草稿与正文都保留，由冲突提示接管，不再弹出泛化的失败消息。
-    if (isRevisionConflict(error)) enterSaveConflict('settings-save')
+    if (isRevisionConflict(error)) { enterSaveConflict('settings-save'); void resyncArchivedConflict(error) }
     else ElMessage.error(`设置保存失败，草稿已保留${error instanceof Error ? `：${error.message}` : ''}`)
   } finally {
     persistenceOperation.value = null
@@ -700,6 +722,10 @@ let xmlCodeViewRequestId = 0
 
 async function refreshXmlCodeView() {
   const requestId = ++xmlCodeViewRequestId
+  if (archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)) {
+    xmlCodeView.value = { content: '', error: '', loading: true }
+    return
+  }
   if (!showXmlCode.value || codeViewFormat.value !== 'xml' || !editor.value) {
     if (!showXmlCode.value || codeViewFormat.value !== 'xml') {
       xmlCodeView.value = { content: '', error: '', loading: false }
@@ -718,7 +744,7 @@ async function refreshXmlCodeView() {
   try {
     const result = await buildXml46687Package({
       pmDoc: doc,
-      documentMeta: store.currentDocument?.meta,
+      documentMeta: committedArchive.value?.meta ?? store.currentDocument?.meta,
     })
     if (requestId !== xmlCodeViewRequestId) return
     const errorProblems = result.problems.filter((problem) => problem.severity === 'error')
@@ -742,14 +768,14 @@ async function refreshXmlCodeView() {
 }
 
 watch(
-  [showXmlCode, codeViewFormat, docRevision, () => store.currentDocument?.meta],
+  [showXmlCode, codeViewFormat, docRevision, () => store.currentDocument?.meta, committedArchive, pendingArchiveRead, parkedArchiveDraft, archiving],
   () => { void refreshXmlCodeView() },
   { immediate: true },
 )
 
 const syncCodeViewResult = computed(() => {
   void docRevision.value
-  if (!editor.value) return { content: '', error: '' }
+  if (!editor.value || archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)) return { content: '', error: '' }
   const format = codeViewFormat.value
   if (format === 'xml') return { content: '', error: '' }
   const doc = getSynchronizedEditorDoc() || editor.value.state.doc
@@ -767,7 +793,8 @@ const codeViewError = computed(() => (
   codeViewFormat.value === 'xml' ? xmlCodeView.value.error : syncCodeViewResult.value.error
 ))
 const codeViewActionDisabled = computed(() => (
-  Boolean(codeViewError.value) || (codeViewFormat.value === 'xml' && xmlCodeView.value.loading)
+  archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)
+  || Boolean(codeViewError.value) || (codeViewFormat.value === 'xml' && xmlCodeView.value.loading)
 ))
 const codeViewContent = computed(() => {
   if (codeViewFormat.value === 'xml') {
@@ -782,6 +809,8 @@ onMounted(async () => {
   const id = Number(route.params.id)
   try {
     await store.fetchDocument(id)
+    archiveTime.value = store.currentDocument?.archivedAt ?? null
+    editor.value?.setEditable(!writeLocked.value, false)
     documentLoaded.value = true
     const updatedAt = store.currentDocument?.updatedAt
     lastSaved.value = updatedAt ? new Date(updatedAt).toLocaleTimeString('zh-CN') : ''
@@ -813,7 +842,7 @@ onMounted(async () => {
     // 补上「读取文档」与「订阅生效」之间可能错过的修改。连接失败不影响编辑。
     startChangeSync()
     noteLegacyUntitledClauses(legacyUntitledClauses)
-    if (needsNodeIdPersistence) {
+    if (needsNodeIdPersistence && !writeLocked.value) {
       // The NodeId plugin has already normalized the live editor state. Persist
       // that exact document now so a cold reopen does not generate new anchors.
       scheduleAutoSave()
@@ -843,7 +872,7 @@ onBeforeUnmount(() => {
   releaseIdleWaiters()
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
   // 冲突状态下内容已无法写回服务端（会得到同样的 409），离开前已由路由守卫确认放弃。
-  if (dirty.value && !importingXml && !saveConflict.value && !documentUnavailable.value && editor.value && store.currentDocument) {
+  if (dirty.value && !importingXml && !saveConflict.value && !documentUnavailable.value && !writeLocked.value && editor.value && store.currentDocument) {
     const content = synchronizeCoverMetadata(editor.value.getJSON(), store.currentDocument.meta)
     const currentId = store.currentDocument.id
     const baseRevision = store.currentDocument.revision
@@ -942,7 +971,7 @@ async function saveDirtyBodyBeforeRouteLeave(): Promise<boolean> {
 }
 
 function handleSave(): Promise<boolean> {
-  if (!editor.value || !store.currentDocument || importingXml || documentUnavailable.value) return Promise.resolve(false)
+  if (!editor.value || !store.currentDocument || importingXml || documentUnavailable.value || writeLocked.value) return Promise.resolve(false)
   if (saveConflict.value) {
     // 冲突未解决：再保存只会得到同样的 409，改为重新弹出冲突提示。
     conflictDialogVisible.value = true
@@ -978,7 +1007,7 @@ function handleSave(): Promise<boolean> {
       return true
     } catch (error) {
       // 409：编辑器内容基于过期的修订号，暂停自动保存并让用户选择如何处理；内容仍保留在编辑器中。
-      if (isRevisionConflict(error)) enterSaveConflict('body-save')
+      if (isRevisionConflict(error)) { enterSaveConflict('body-save'); void resyncArchivedConflict(error) }
       else ElMessage.error('保存失败；正文仍保留在编辑器中')
       return false
     } finally {
@@ -1032,13 +1061,17 @@ async function handleConflictReload() {
     // 所以直接装入读到的文档（与原先 fetchDocument 的结果一致）。上面已确认仍是同一份文档，不会冲掉别的文档。
     if (!store.adoptDocument(latest)) store.currentDocument = latest
     hydrateSettingsDraft(latest)
+    parkedArchiveDraft.value = false
+    committedArchive.value = null
+    archiveTime.value = latest.archivedAt ?? null
+    currentEditor.setEditable(!writeLocked.value && !documentUnavailable.value, false)
     dirty.value = false
     lastSaved.value = latest.updatedAt ? new Date(latest.updatedAt).toLocaleTimeString('zh-CN') : ''
     saveConflict.value = null
     conflictDialogVisible.value = false
     ElMessage.success('已载入最新内容')
     // 与首次打开一致：规范化补出的 nodeId 需要立即持久化，冲突已解除，自动保存恢复。
-    if (needsNodeIdPersistence) scheduleAutoSave()
+    if (needsNodeIdPersistence && !writeLocked.value) scheduleAutoSave()
     noteLegacyUntitledClauses(legacyUntitledClauses)
   } catch (error) {
     ElMessage.error(`重新加载失败，本页内容保持不变${error instanceof Error ? `：${error.message}` : ''}`)
@@ -1094,8 +1127,8 @@ let changeSync: DocumentChangeSync | null = null
 let changeSyncStopped = false
 const idleWaiters: Array<() => void> = []
 
-watch(persistenceOperation, (operation) => {
-  if (operation === null) releaseIdleWaiters()
+watch([persistenceOperation, archiving], ([operation, transitioning]) => {
+  if (operation === null && !transitioning) releaseIdleWaiters()
 })
 
 function releaseIdleWaiters() {
@@ -1110,7 +1143,7 @@ async function waitForLocalWrites(): Promise<void> {
   const id = documentId.value
   while (!changeSyncStopped) {
     await store.waitForPendingUpdates(id)
-    if (persistenceOperation.value === null) return
+    if (persistenceOperation.value === null && !archiving.value) return
     await new Promise<void>((resolve) => { idleWaiters.push(resolve) })
   }
 }
@@ -1135,6 +1168,22 @@ function startChangeSync() {
     settle: waitForLocalWrites,
     onExternalChange: handleExternalChange,
     onEvent(event) {
+      if (event.lifecycle === 'archived' && event.revision > (store.currentDocument?.revision ?? -1)) {
+        archiveTime.value = event.at ?? new Date().toISOString()
+        pendingArchiveRead.value = true
+        committedArchive.value = null
+        clearAutoSaveTimer()
+        editor.value?.setEditable(false, false)
+        void waitForLocalWrites().then(() => {
+          const latest = store.currentDocument
+          if (changeSyncStopped || latest?.id !== id || latest.revision < event.revision) return
+          pendingArchiveRead.value = false
+          archiveTime.value = latest.archivedAt ?? null
+          if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) {
+            editor.value?.setEditable(true, false)
+          }
+        })
+      }
       // AI 与 SES 导入都会在同一事务里追加版本记录；版本面板开着时立即刷新列表。
       if ((event.source !== 'ai' && event.source !== 'import') || !showVersionPanel.value) return
       void useVersionStore().fetchVersions(id, { silent: true }).catch(() => undefined)
@@ -1152,6 +1201,22 @@ async function handleExternalChange(change: ExternalChange): Promise<boolean> {
     return true
   }
   if (change.revision <= current.revision) return true
+  if (change.lifecycle === 'archived' || change.lifecycle === 'unarchived' || change.source === 'unknown') {
+    let latest: DocumentData
+    try { latest = await store.readDocument(current.id) } catch (error) {
+      if (isNotFoundError(error)) { markDocumentUnavailable(); return true }
+      return false
+    }
+    if (changeSyncStopped || store.currentDocument?.id !== current.id || latest.revision < (store.currentDocument?.revision ?? 0)) return true
+    const wasLocked = writeLocked.value
+    if (latest.archivedAt || wasLocked) {
+      await adoptLifecycleResponse(latest, externalCauseOf(change))
+      return true
+    }
+    pendingArchiveRead.value = false
+    archiveTime.value = null
+    if (change.source !== 'system' && !hasUnsavedLocalChanges() && !saveConflict.value) return await loadExternalRevision(externalCauseOf(change), latest)
+  }
   const cause = externalCauseOf(change)
 
   if (saveConflict.value) {
@@ -1174,13 +1239,13 @@ async function handleExternalChange(change: ExternalChange): Promise<boolean> {
   return await loadExternalRevision(cause)
 }
 
-async function loadExternalRevision(cause: ExternalCause): Promise<boolean> {
+async function loadExternalRevision(cause: ExternalCause, alreadyRead?: DocumentData): Promise<boolean> {
   const currentEditor = editor.value
   const id = store.currentDocument?.id
   if (!currentEditor || !id) return false
   let latest: DocumentData
   try {
-    latest = await store.readDocument(id)
+    latest = alreadyRead ?? await store.readDocument(id)
   } catch (error) {
     if (isNotFoundError(error)) {
       markDocumentUnavailable()
@@ -1219,15 +1284,56 @@ async function loadExternalRevision(cause: ExternalCause): Promise<boolean> {
     return false
   }
   installRemoteDocument(currentEditor, content)
+  archiveTime.value = latest.archivedAt ?? null
+  parkedArchiveDraft.value = false
+  committedArchive.value = null
+  currentEditor.setEditable(!writeLocked.value && !documentUnavailable.value, false)
   store.adoptDocument(latest)
   hydrateSettingsDraft(latest)
   dirty.value = false
   lastSaved.value = latest.updatedAt ? new Date(latest.updatedAt).toLocaleTimeString('zh-CN') : ''
   ElMessage.info({ message: externalUpdateNotice(cause), grouping: true })
   // 与首次打开一致：规范化补出的 nodeId 需要持久化。
-  if (needsNodeIdPersistence) scheduleAutoSave()
+  if (needsNodeIdPersistence && !writeLocked.value) scheduleAutoSave()
   noteLegacyUntitledClauses(legacyUntitledClauses)
   return true
+}
+
+function handleVersionConflict(error?: unknown) {
+  const code = (error as { response?: { data?: { code?: string } } })?.response?.data?.code
+  enterSaveConflict(code === 'document-archived' ? 'external' : 'version-save')
+  if (error) void resyncArchivedConflict(error)
+}
+
+/** A parked snapshot is safe for read flows only when its content passes the editor schema. */
+function validatedParkedSnapshot(doc: DocumentData): DocumentData | null {
+  try {
+    const content = doc.content && Object.keys(doc.content).length > 0
+      ? doc.content : createDefaultDocumentContent(doc.meta)
+    const candidate = editor.value?.schema.nodeFromJSON(content)
+    if (!candidate) return null
+    candidate.check()
+    return doc
+  } catch {
+    return null
+  }
+}
+
+async function resyncArchivedConflict(error: unknown) {
+  const response = (error as { response?: { data?: { code?: string } } })?.response
+  if (response?.data?.code !== 'document-archived') return
+  const id = documentId.value
+  archiveTime.value = new Date().toISOString()
+  parkedArchiveDraft.value = true
+  clearAutoSaveTimer()
+  editor.value?.setEditable(false, false)
+  try {
+    const latest = await store.readDocument(id)
+    if (documentId.value === id && store.currentDocument?.id === id && latest.revision >= store.currentDocument.revision) {
+      archiveTime.value = latest.archivedAt ?? null
+      committedArchive.value = validatedParkedSnapshot(latest)
+    }
+  } catch { /* Keep draft locked for recovery. */ }
 }
 
 function isNotFoundError(error: unknown): boolean {
@@ -1261,6 +1367,81 @@ watch(documentUnavailable, (unavailable) => {
   stopChangeSync()
 })
 
+/** Install a lifecycle response only after the editor has accepted the same content and settings. */
+async function adoptLifecycleResponse(doc: DocumentData, cause = externalCauseOf({ source: 'unknown' })): Promise<void> {
+  const current = store.currentDocument
+  if (changeSyncStopped || documentUnavailable.value || !current || current.id !== documentId.value || current.id !== doc.id) return
+  if (doc.revision <= current.revision) {
+    // Another asynchronous path advanced the store without this installation.
+    // Do not assume the editor and its settings match that revision.
+    archiveTime.value = current.archivedAt ?? null
+    pendingArchiveRead.value = false
+    parkedArchiveDraft.value = true
+    committedArchive.value = null
+    enterSaveConflict('external', cause)
+    editor.value?.setEditable(false, false)
+    return
+  }
+
+  archiveTime.value = doc.archivedAt ?? null
+  pendingArchiveRead.value = true
+  clearAutoSaveTimer()
+  editor.value?.setEditable(false, false)
+  if (hasUnsavedLocalChanges() || saveConflict.value) {
+    pendingArchiveRead.value = false
+    parkedArchiveDraft.value = true
+    committedArchive.value = validatedParkedSnapshot(doc)
+    enterSaveConflict('external', cause)
+    return
+  }
+
+  const adopted = await loadExternalRevision(cause, doc)
+  if (changeSyncStopped || documentUnavailable.value || store.currentDocument?.id !== doc.id) return
+  if (!adopted || store.currentDocument.revision !== doc.revision) {
+    // A transition already committed, but its content could not be loaded. Do not
+    // expose the old body as the committed archive or advance its revision.
+    parkedArchiveDraft.value = true
+    committedArchive.value = null
+    enterSaveConflict('external', cause)
+  }
+  pendingArchiveRead.value = false
+  if (!writeLocked.value && !saveConflict.value) editor.value?.setEditable(true, false)
+}
+
+async function handleArchive() {
+  const id = store.currentDocument?.id
+  if (!id || writeLocked.value || documentUnavailable.value || exportingFormat.value !== null || sesScopeResolver) return
+  if (settingsDirty.value) { await handleSettingsSave(); if (settingsDirty.value) return }
+  if (dirty.value && !await handleSave()) return
+  await store.waitForPendingUpdates(id)
+  if (documentId.value !== id || store.currentDocument?.id !== id || dirty.value || settingsDirty.value || saveConflict.value || persistenceOperation.value !== null || writeLocked.value || documentUnavailable.value || exportingFormat.value !== null || sesScopeResolver) return
+  archiving.value = true
+  editor.value?.setEditable(false, false)
+  try {
+    const doc = await store.archiveDocument(id, false)
+    await adoptLifecycleResponse(doc)
+  } catch (error) {
+    ElMessage.error(`归档失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    archiving.value = false
+    if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) editor.value?.setEditable(true, false)
+  }
+}
+async function handleUnarchive() {
+  const id = store.currentDocument?.id
+  if (!id || archiving.value || pendingArchiveRead.value || documentUnavailable.value || !isArchived.value || exportingFormat.value !== null || sesScopeResolver) return
+  archiving.value = true
+  try {
+    const doc = await store.unarchiveDocument(id, false)
+    await adoptLifecycleResponse(doc)
+  } catch (error) {
+    ElMessage.error(`取消归档失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    archiving.value = false
+    if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) editor.value?.setEditable(true, false)
+  }
+}
+
 function goHome() {
   router.push('/')
 }
@@ -1290,7 +1471,7 @@ function getEditorDoc() {
 
 /** 设置编辑器内容（用于版本回滚） */
 function setEditorContent(content: Record<string, unknown>) {
-  if (editor.value) replaceEditorDocument(editor.value, content)
+  if (editor.value && !writeLocked.value && !documentUnavailable.value) replaceEditorDocument(editor.value, content)
 }
 
 // === 导出 ===
@@ -1304,11 +1485,13 @@ function clearExportError() {
 }
 
 function handleExport() {
+  if (archiving.value) return
+  if ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value) { ElMessage.warning('正在读取已归档正文，请稍后再导出。'); return }
   if (persistenceOperation.value !== null) {
     ElMessage.warning('文档保存或导入完成后再导出')
     return
   }
-  if (settingsDirty.value) {
+  if (settingsDirty.value && !committedArchive.value) {
     ElMessage.warning('文件设置有未保存修改，请先保存或重置')
     activeTab.value = 'settings'
     return
@@ -1319,7 +1502,7 @@ function handleExport() {
 
 /** 从文档元数据构建 IR 元数据覆盖项 */
 function buildDocMeta(): Partial<IRDocMeta> {
-  return irMetaFromDocumentMeta(store.currentDocument?.meta)
+  return irMetaFromDocumentMeta(committedArchive.value?.meta ?? store.currentDocument?.meta)
 }
 
 /** 读取上次选择的 SES 导出范围；localStorage 不可用或值不认识时回退为全部历史快照。 */
@@ -1356,6 +1539,8 @@ function finishSesScopeChoice(scope: SesVersionScope | null) {
 }
 
 async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'json' | 'ses') {
+  if (archiving.value) return
+  if ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value) return
   if (!editor.value) return
   if (exportingFormat.value !== null) return
   if (sesScopeResolver) return
@@ -1363,7 +1548,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     ElMessage.warning('文档保存或导入完成后再导出')
     return
   }
-  if (settingsDirty.value) {
+  if (settingsDirty.value && !committedArchive.value) {
     ElMessage.warning('文件设置有未保存修改，请先保存或重置')
     activeTab.value = 'settings'
     showExport.value = false
@@ -1383,7 +1568,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     exportingFormat.value = 'ses'
     clearExportError()
     try {
-      if (dirty.value) {
+      if (dirty.value && !committedArchive.value) {
         const saved = await handleSave()
         if (!saved) return
       }
@@ -1394,13 +1579,13 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
         documentId.value !== requestedDocumentId
         || currentDocument?.id !== requestedDocumentId
         || documentUnavailable.value
-        || saveConflict.value
+        || (saveConflict.value && !committedArchive.value)
       ) return
-      if (dirty.value) {
+      if (dirty.value && !committedArchive.value) {
         ElMessage.warning('正文仍有未保存修改，请保存后再导出')
         return
       }
-      if (settingsDirty.value) {
+      if (settingsDirty.value && !committedArchive.value) {
         ElMessage.warning('文件设置有未保存修改，请先保存或重置')
         activeTab.value = 'settings'
         return
@@ -1447,7 +1632,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     try {
       const exportEditor = editor.value
       const current = store.currentDocument
-      let documentMeta = current?.meta
+      let documentMeta = committedArchive.value?.meta ?? current?.meta
       const sourceUid = documentMeta?.sourceTemplateUid?.trim()
       if (documentMeta && sourceUid && !getBuiltinTemplate(sourceUid)) {
         const requestDocumentId = documentId.value
@@ -1467,7 +1652,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
         pmDoc: doc,
         editorView: exportEditor.view,
         documentMeta,
-        stage: current?.stage,
+        stage: committedArchive.value?.stage ?? current?.stage,
       })
 
       downloadBlob(blob, `${docTitle}.docx`)
@@ -1493,7 +1678,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     exportingFormat.value = 'pdf'
     clearExportError()
     try {
-      if (dirty.value) {
+      if (dirty.value && !committedArchive.value) {
         const saved = await handleSave()
         if (!saved) return
       }
@@ -1504,13 +1689,13 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
         documentId.value !== requestedDocumentId
         || currentDocument?.id !== requestedDocumentId
         || documentUnavailable.value
-        || saveConflict.value
+        || (saveConflict.value && !committedArchive.value)
       ) return
-      if (dirty.value) {
+      if (dirty.value && !committedArchive.value) {
         ElMessage.warning('正文仍有未保存修改，请保存后再导出')
         return
       }
-      if (settingsDirty.value) {
+      if (settingsDirty.value && !committedArchive.value) {
         ElMessage.warning('文件设置有未保存修改，请先保存或重置')
         activeTab.value = 'settings'
         return
@@ -1540,7 +1725,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     try {
       const result = await buildXml46687Package({
         pmDoc: doc,
-        documentMeta: store.currentDocument?.meta,
+        documentMeta: committedArchive.value?.meta ?? store.currentDocument?.meta,
       })
       const errorProblems = result.problems.filter((problem) => problem.severity === 'error')
       if (!result.xml || errorProblems.length > 0) {
@@ -1722,6 +1907,7 @@ function isZipImportFile(file: File, bytes: Uint8Array): boolean {
 
 // === 导入 XML ===
 function triggerXmlImport() {
+  if (writeLocked.value) return
   xmlFileInput.value?.click()
 }
 
@@ -1731,7 +1917,7 @@ function handleXmlFileImport(event: Event) {
   const currentEditor = editor.value
   const currentDocument = store.currentDocument
   if (!file || !currentEditor) return
-  if (documentUnavailable.value) {
+  if (documentUnavailable.value || writeLocked.value) {
     input.value = ''
     ElMessage.warning('文档已不可用，不能导入 XML')
     return
@@ -1772,7 +1958,7 @@ function handleXmlFileImport(event: Event) {
 
   let persisted = false
   const finishImport = () => {
-    if (!currentEditor.isDestroyed && !documentUnavailable.value) currentEditor.setEditable(wasEditable)
+    if (!currentEditor.isDestroyed && !documentUnavailable.value && !writeLocked.value) currentEditor.setEditable(wasEditable)
     importingXml = false
     persistenceOperation.value = null
     saving.value = false
@@ -1815,6 +2001,7 @@ function handleXmlFileImport(event: Event) {
       if (currentEditor.isDestroyed || store.currentDocument?.id !== currentDocumentId) {
         throw new Error('当前文档已切换，请重新导入')
       }
+      if (writeLocked.value || documentUnavailable.value) return
       const update = prepareXmlImportDocumentUpdate(validatedJson, currentDocument.meta)
       const meta = { ...currentDocument.meta, ...update.meta }
       const content = synchronizeCoverMetadata(validatedJson as unknown as Record<string, unknown>, meta)
@@ -1833,6 +2020,7 @@ function handleXmlFileImport(event: Event) {
       // The candidate has already passed the production schema and NodeId rules.
       // Install only after persistence succeeds so a failed request cannot alter
       // the live selection or undo history.
+      if (writeLocked.value || documentUnavailable.value) return
       replaceEditorDocument(currentEditor, normalizedContent, false)
       hydrateSettingsDraft(updated)
       dirty.value = false
@@ -1843,7 +2031,10 @@ function handleXmlFileImport(event: Event) {
       }
     } catch (err) {
       // 409：导入结果没有写入文档，编辑器内容保持不变；由冲突提示接管。
-      if (isRevisionConflict(err)) enterSaveConflict('xml-import')
+      if (isRevisionConflict(err)) {
+        enterSaveConflict('xml-import')
+        void resyncArchivedConflict(err)
+      }
       else ElMessage.error(`XML 导入失败: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       finishImport()

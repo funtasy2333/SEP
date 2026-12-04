@@ -9,11 +9,12 @@
       <!-- Page head -->
       <div class="home-head">
         <div>
-          <h1>{{ isTrashView ? '回收站' : isTemplatesView ? '模板库' : '标准库' }}</h1>
+          <h1>{{ isTrashView ? '回收站' : isTemplatesView ? '模板库' : isArchiveView ? '已归档' : '标准库' }}</h1>
           <p class="sub">
             <template v-if="isTrashView">{{ store.trashDocuments.length }} 份已移入回收站的文件；可恢复，或永久删除</template>
             <template v-else-if="isTemplatesView">{{ templateStore.customTemplates.length }} 个自定义模板 · {{ templateStore.builtinTemplates.length }} 个内置只读模板</template>
-            <template v-else>共 {{ store.documents.length }} 份文件<template v-if="lastSaved"> · 最近更新于 {{ lastSaved }}</template></template>
+            <template v-else-if="isArchiveView">共 {{ store.archivedDocuments.length }} 份已归档文件</template>
+            <template v-else>共 {{ store.allLibraryDocuments.length }} 份文件<template v-if="lastSaved"> · 最近更新于 {{ lastSaved }}</template></template>
           </p>
         </div>
         <div class="actions">
@@ -101,7 +102,7 @@
       />
 
       <!-- 标准库为空：直接给出按类型新建的入口 -->
-      <section v-else-if="libraryEmpty" class="welcome" aria-label="开始起草">
+      <section v-else-if="libraryEmpty && !isArchiveView" class="welcome" aria-label="开始起草">
         <h2>开始起草第一份标准</h2>
         <p>选择标准类型，系统按 GB/T 1.1—2020 生成封面、前言和章条骨架；编号与题名之后可在“文件设置”中修改。</p>
         <TemplateRail @pick="openNewDoc" />
@@ -109,7 +110,7 @@
 
       <template v-else>
         <!-- 编制阶段概览：真实数量，点击筛选 -->
-        <StageOverview :counts="stageCounts" :total="store.documents.length" :active="stageFilter" @select="stageFilter = $event" />
+        <StageOverview :counts="isArchiveView ? archiveStageCounts : stageCounts" :total="isArchiveView ? store.archivedDocuments.length : store.allLibraryDocuments.length" :active="stageFilter" @select="stageFilter = $event" />
 
         <!-- 查找、类型筛选与视图 -->
         <div class="list-toolbar">
@@ -137,6 +138,7 @@
           </div>
           <div class="list-toolbar-r">
             <el-select v-model="sort" size="default" class="sort-select" aria-label="排序">
+              <el-option v-if="isArchiveView" value="archived" label="最近归档" />
               <el-option value="updated" label="最近更新" />
               <el-option value="title" label="按题名" />
               <el-option value="stage" label="按编制阶段" />
@@ -153,19 +155,24 @@
         </div>
 
         <div v-if="filtersActive" class="filter-summary">
-          <span>显示 {{ filtered.length }} / {{ store.documents.length }} 份</span>
+          <span>显示 {{ filtered.length }} / {{ viewDocuments.length }} 份</span>
           <button type="button" class="link-btn" @click="clearFilters">清除筛选</button>
         </div>
 
+        <div v-if="!isArchiveView && archivedStageCount > 0" class="filter-summary">
+          另有 {{ archivedStageCount }} 份该阶段文件位于「已归档」
+          <button type="button" class="link-btn" @click="goToArchiveStage">前往已归档查看</button>
+        </div>
+        <p v-if="!isArchiveView && store.activeDocuments.length === 0 && store.archivedDocuments.length > 0 && !filtersActive">当前暂无在编标准文件，已有 {{ store.archivedDocuments.length }} 份文件位于「已归档」 <button type="button" class="link-btn" @click="selectTab('archived')">前往已归档查看</button></p>
         <!-- Content -->
-        <div v-if="filtered.length === 0" class="empty-state">
+        <div v-if="filtered.length === 0 && (isArchiveView || store.activeDocuments.length > 0 || filtersActive)" class="empty-state">
           <el-icon :size="36"><Document /></el-icon>
           <h3>没有匹配的文件</h3>
           <p>换个关键词或筛选条件试试。</p>
           <el-button @click="clearFilters">清除筛选</el-button>
         </div>
 
-        <div v-else-if="view === 'grid'" class="doc-grid">
+        <div v-else-if="filtered.length > 0 && view === 'grid'" class="doc-grid">
           <DocCard
             v-for="d in filtered"
             :key="d.id"
@@ -173,11 +180,12 @@
             @open="openDocument"
             @delete="handleDelete"
             @duplicate="handleDuplicate"
+            @archive="handleArchive"
           />
         </div>
 
         <el-table
-          v-else
+          v-else-if="filtered.length > 0"
           v-loading="store.loading"
           :data="filtered"
           :show-header="true"
@@ -218,6 +226,7 @@
           <el-table-column label="操作" width="190" fixed="right">
             <template #default="{ row }">
               <el-button text size="small" @click.stop="handleDuplicate(row)">复制</el-button>
+              <el-button text size="small" @click.stop="handleArchive(row)">{{ row.archivedAt ? '取消归档' : '归档' }}</el-button>
               <el-button type="danger" text size="small" @click.stop="handleDelete(row)">移入回收站</el-button>
             </template>
           </el-table-column>
@@ -243,7 +252,7 @@
 
     <el-dialog
       v-model="sesImportDialogVisible"
-      :title="sesImportPrompt?.kind === 'trash' ? '文档位于回收站' : '发现本地已有同一文档'"
+      :title="sesImportPrompt?.kind === 'archive' ? '文档已归档' : sesImportPrompt?.kind === 'trash' ? '文档位于回收站' : '发现本地已有同一文档'"
       width="520px"
       class="ses-import-dialog"
       :close-on-click-modal="true"
@@ -259,7 +268,7 @@
       </p>
       <p v-if="sesImportPrompt?.kind === 'match'" class="ses-import-recommendation">推荐操作：更新现有文档。</p>
       <template #footer>
-        <template v-if="sesImportPrompt?.kind === 'trash'">
+        <template v-if="sesImportPrompt?.kind === 'trash' || sesImportPrompt?.kind === 'archive'">
           <el-button :disabled="sesImportApplying" @click="finishSesImportChoice(null)">取消</el-button>
           <el-button ref="sesImportCopyButton" type="primary" autofocus :disabled="sesImportApplying" @click="finishSesImportChoice('new')">另存为新文档</el-button>
         </template>
@@ -306,14 +315,15 @@ function resolveInitialTab(): string {
   const routerTab = (router as { currentRoute?: { value?: { query?: Record<string, unknown> } } }).currentRoute?.value?.query?.tab
   const searchTab = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null
   const tab = typeof routerTab === 'string' ? routerTab : searchTab
-  if (tab === 'templates' || tab === 'trash') return tab
+  if (tab === 'templates' || tab === 'trash' || tab === 'archived') return tab
   return 'all'
 }
 
 const navTab = ref(resolveInitialTab())
 const typeFilter = ref('all')
-const stageFilter = ref<'all' | string>('all')
-const sort = ref<'updated' | 'title' | 'stage'>('updated')
+const initialStage = (router as { currentRoute?: { value?: { query?: Record<string, unknown> } } }).currentRoute?.value?.query?.stage
+const stageFilter = ref<'all' | string>(typeof initialStage === 'string' && (STAGES as readonly string[]).includes(initialStage) ? initialStage : 'all')
+const sort = ref<'updated' | 'title' | 'stage' | 'archived'>(navTab.value === 'archived' ? 'archived' : 'updated')
 const VIEW_STORAGE_KEY = 'ses.home.view'
 const view = ref<'grid' | 'list'>(readStoredView())
 const searchText = ref('')
@@ -324,6 +334,10 @@ const newDocTemplateId = ref<string | number | undefined>(undefined)
 const trashActionId = ref<number | null>(null)
 const trashAction = ref<'restore' | 'permanent' | null>(null)
 const emptyingTrash = ref(false)
+const isArchiveView = computed(() => navTab.value === 'archived')
+const viewDocuments = computed(() => isArchiveView.value ? store.archivedDocuments : store.activeDocuments)
+const archivedStageCount = computed(() => stageFilter.value === 'all' ? 0 : store.archivedDocuments.filter(d => d.stage === stageFilter.value).length)
+function goToArchiveStage() { typeFilter.value = 'all'; searchText.value = ''; void selectTab('archived', true) }
 const isTrashView = computed(() => navTab.value === 'trash')
 const isTemplatesView = computed(() => navTab.value === 'templates')
 const sesImportInput = ref<HTMLInputElement | null>(null)
@@ -358,21 +372,27 @@ const typeFilters = [
 ]
 
 const counts = computed(() => {
-  const r: Record<string, number> = { all: store.documents.length }
-  for (const d of store.documents) {
+  const r: Record<string, number> = { all: viewDocuments.value.length }
+  for (const d of viewDocuments.value) {
     const t = d.meta?.standardType || 'other'
     r[t] = (r[t] || 0) + 1
   }
   return r
 })
 
+const archiveStageCounts = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const d of store.archivedDocuments) counts[d.stage] = (counts[d.stage] || 0) + 1
+  return counts
+})
+
 const stageCounts = computed(() => {
   const r: Record<string, number> = {}
-  for (const d of store.documents) r[d.stage] = (r[d.stage] || 0) + 1
+  for (const d of store.allLibraryDocuments) r[d.stage] = (r[d.stage] || 0) + 1
   return r
 })
 
-const libraryEmpty = computed(() => !store.loading && store.documents.length === 0)
+const libraryEmpty = computed(() => !store.loading && store.allLibraryDocuments.length === 0)
 const filtersActive = computed(() => typeFilter.value !== 'all' || stageFilter.value !== 'all' || searchText.value.trim() !== '')
 
 const stageOrder = (stage: string) => {
@@ -381,7 +401,7 @@ const stageOrder = (stage: string) => {
 }
 
 const filtered = computed(() => {
-  let arr = [...store.documents]
+  let arr = [...viewDocuments.value]
   if (typeFilter.value !== 'all') {
     arr = arr.filter((d) => d.meta?.standardType === typeFilter.value)
   }
@@ -397,6 +417,8 @@ const filtered = computed(() => {
     arr.sort((a, b) => (a.meta?.titleCn || a.title).localeCompare(b.meta?.titleCn || b.title, 'zh-CN'))
   } else if (sort.value === 'stage') {
     arr.sort((a, b) => stageOrder(a.stage) - stageOrder(b.stage))
+  } else if (sort.value === 'archived') {
+    arr.sort((a, b) => (b.archivedAt || '').localeCompare(a.archivedAt || ''))
   } else {
     arr.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
   }
@@ -435,7 +457,8 @@ function focusSearchShortcut(event: KeyboardEvent) {
 }
 
 const navTabs = computed(() => [
-  { id: 'all', label: '标准库', count: store.documents.length },
+  { id: 'all', label: '标准库', count: store.activeDocuments.length },
+  { id: 'archived', label: '已归档', count: store.archivedDocuments.length },
   { id: 'templates', label: '模板库', count: templateStore.templates.length },
   { id: 'trash', label: '回收站', count: store.trashDocuments.length },
 ])
@@ -445,14 +468,33 @@ let stopTemplateSync: (() => void) | null = null
 watch(
   () => (router as { currentRoute?: { value?: { query?: Record<string, unknown> } } }).currentRoute?.value?.query?.tab,
   (tab) => {
-    if (tab === 'templates' || tab === 'trash' || tab === 'all') {
+    if (tab === 'templates' || tab === 'trash' || tab === 'all' || tab === 'archived') {
       navTab.value = tab
+      const stage = router.currentRoute?.value?.query?.stage
+      stageFilter.value = typeof stage === 'string' && (STAGES as readonly string[]).includes(stage) ? stage : 'all'
     }
   },
 )
 
+watch(
+  () => router.currentRoute?.value?.query?.stage,
+  (stage) => {
+    const next = typeof stage === 'string' && (STAGES as readonly string[]).includes(stage) ? stage : 'all'
+    if (next !== stageFilter.value) stageFilter.value = next
+  },
+)
+
+watch(stageFilter, (stage) => {
+  const current = router.currentRoute?.value?.query
+  if (!current || (navTab.value !== 'all' && navTab.value !== 'archived')) return
+  const query: Record<string, any> = { ...current, tab: navTab.value }
+  if (stage === 'all') delete query.stage
+  else query.stage = stage
+  void router.replace?.({ query })
+})
+
 const lastSaved = computed(() => {
-  const arr = store.documents
+  const arr = store.allLibraryDocuments
     .map((d) => d.updatedAt)
     .filter((s): s is string => Boolean(s))
     .sort((a, b) => b.localeCompare(a))
@@ -481,8 +523,13 @@ onBeforeUnmount(() => {
   if (sesImportResolver) finishSesImportChoice(null)
 })
 
-async function selectTab(tab: string) {
+async function selectTab(tab: string, preserveStage = false) {
   navTab.value = tab
+  if (tab === 'archived') sort.value = 'archived'
+  else if (tab === 'all' && sort.value === 'archived') sort.value = 'updated'
+  const query = { ...(router.currentRoute?.value?.query ?? {}), tab, ...(preserveStage && stageFilter.value !== 'all' ? { stage: stageFilter.value } : {}) }
+  if (!preserveStage) delete query.stage
+  void router.replace?.({ query })
   if (tab === 'templates') {
     void templateStore.fetchTemplates().catch(() => undefined)
     return
@@ -493,6 +540,15 @@ async function selectTab(tab: string) {
   } catch (error) {
     ElMessage.error(`回收站加载失败${error instanceof Error ? `：${error.message}` : ''}`)
   }
+}
+
+async function handleArchive(doc: DocumentData) {
+  if (!doc.id) return
+  try {
+    if (doc.archivedAt) await store.unarchiveDocument(doc.id)
+    else await store.archiveDocument(doc.id)
+    ElMessage.success(doc.archivedAt ? '已取消归档' : '已归档')
+  } catch (error) { ElMessage.error(`操作失败：${error instanceof Error ? error.message : String(error)}`) }
 }
 
 function openNewDoc(type?: string) {
@@ -644,7 +700,7 @@ function finishSesImportChoice(choice: 'update' | 'new' | null) {
 }
 
 function focusDefaultSesImportAction() {
-  const button = sesImportPrompt.value?.kind === 'trash'
+  const button = (sesImportPrompt.value?.kind === 'trash' || sesImportPrompt.value?.kind === 'archive')
     ? sesImportCopyButton.value
     : sesImportUpdateButton.value
   button?.$el?.focus?.()

@@ -226,7 +226,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   /** 保存版本时发现文档已被他处修改（409），编辑器内容没有写入文档 */
-  conflict: []
+  conflict: [error?: unknown]
 }>()
 
 const versionStore = useVersionStore()
@@ -485,7 +485,7 @@ async function handleCreateVersion() {
         suggestVersionNo()
         createForm.note = ''
         ElMessage.warning('版本已保存，但文档已在其他地方被修改，当前编辑内容未保存')
-        emit('conflict')
+        emit('conflict', error)
         return false
       }
       return true
@@ -497,7 +497,8 @@ async function handleCreateVersion() {
     createForm.note = ''
     ElMessage.success('版本保存成功')
   } catch (e) {
-    ElMessage.error(`版本保存失败: ${e instanceof Error ? e.message : String(e)}`)
+    if (isRevisionConflict(e)) emit('conflict', e)
+    else ElMessage.error(`版本保存失败: ${e instanceof Error ? e.message : String(e)}`)
   } finally {
     creating.value = false
   }

@@ -17,6 +17,7 @@
         </button>
         <template #dropdown>
           <el-dropdown-menu>
+            <el-dropdown-item command="archive">{{ doc.archivedAt ? '取消归档' : '归档' }}</el-dropdown-item>
             <el-dropdown-item command="duplicate">复制为新文件</el-dropdown-item>
             <el-dropdown-item divided command="delete" style="color: var(--ses-err)">移入回收站</el-dropdown-item>
           </el-dropdown-menu>
@@ -25,6 +26,7 @@
     </div>
 
     <div class="doc-card-body">
+      <div v-if="doc.archivedAt">已归档 · {{ new Date(doc.archivedAt).toLocaleString('zh-CN') }}</div>
       <div class="doc-card-stdno">{{ doc.meta?.standardNo || '— · 待编号' }}</div>
       <h3 class="doc-card-title">{{ doc.meta?.titleCn || doc.title }}</h3>
       <div v-if="doc.meta?.titleEn" class="doc-card-titleen">{{ doc.meta.titleEn }}</div>
@@ -71,6 +73,7 @@ const emit = defineEmits<{
   (e: 'open', doc: DocumentData): void
   (e: 'delete', doc: DocumentData): void
   (e: 'duplicate', doc: DocumentData): void
+  (e: 'archive', doc: DocumentData): void
 }>()
 
 function stageLabel(s: string) { return STAGE_LABELS[s] || s }
@@ -99,6 +102,7 @@ const formattedTime = computed(() => {
 const exactTime = computed(() => props.doc.updatedAt ? new Date(props.doc.updatedAt).toLocaleString('zh-CN') : '')
 
 function onAction(cmd: string) {
+  if (cmd === 'archive') emit('archive', props.doc)
   if (cmd === 'delete') emit('delete', props.doc)
   if (cmd === 'duplicate') emit('duplicate', props.doc)
 }

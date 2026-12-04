@@ -38,5 +38,5 @@ declare module '@client/editor-schema' {
   export function createEditorSchema(): EditorSchema;
 
   /** 补齐缺失的 nodeId、重新生成重复的 nodeId，返回新文档；无需修复时返回原对象。 */
-  export function normalizeNodeIds(doc: EditorNode): EditorNode;
+  export function normalizeNodeIds(doc: EditorNode, allocate?: () => string): EditorNode;
 }

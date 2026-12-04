@@ -17,7 +17,7 @@
           dragging: dragIndex === index,
         }"
         :style="{ paddingLeft: (item.level - 1) * 14 + 18 + 'px' }"
-        :draggable="item.level === 1"
+        :draggable="item.level === 1 && !readOnly"
         @click="scrollToHeading(item)"
         @dragstart="onDragStart(index, $event)"
         @dragover="onDragOver(index, $event)"
@@ -25,10 +25,10 @@
         @drop="onDrop(index, $event)"
         @dragend="onDragEnd"
       >
-        <el-icon v-if="item.level === 1" class="outline-item-drag"><Rank /></el-icon>
+        <el-icon v-if="item.level === 1 && !readOnly" class="outline-item-drag"><Rank /></el-icon>
         <span class="outline-item-text">{{ item.text || '(空标题)' }}</span>
         <el-icon
-          v-if="item.deletable"
+          v-if="item.deletable && !readOnly"
           class="outline-item-delete"
           title="删除此节及其全部内容"
           @click.stop="deleteSection(item)"
@@ -54,6 +54,7 @@ import { resolveEditorLabels } from '../../utils/semanticLabels'
 
 const props = defineProps<{
   editor: Editor | undefined
+  readOnly?: boolean
 }>()
 
 interface HeadingItem {
@@ -76,7 +77,12 @@ const dragIndex = ref<number | null>(null)
 const dragOverIndex = ref<number | null>(null)
 const dragPosition = ref<'above' | 'below'>('below')
 
+function canEdit(): boolean {
+  return !props.readOnly && Boolean(props.editor && !props.editor.isDestroyed && props.editor.isEditable)
+}
+
 function onDragStart(index: number, e: DragEvent) {
+  if (!canEdit()) { e.preventDefault(); return }
   const item = headings.value[index]
   if (item.level !== 1) {
     e.preventDefault()
@@ -90,7 +96,7 @@ function onDragStart(index: number, e: DragEvent) {
 }
 
 function onDragOver(index: number, e: DragEvent) {
-  if (dragIndex.value === null) return
+  if (!canEdit() || dragIndex.value === null) return
   const dragItem = headings.value[dragIndex.value]
   const overItem = headings.value[index]
   // 只允许同级（level 1）之间拖拽
@@ -115,7 +121,7 @@ function onDragEnd() {
 
 function onDrop(targetIndex: number, e: DragEvent) {
   e.preventDefault()
-  if (!props.editor || dragIndex.value === null) {
+  if (!canEdit() || !props.editor || dragIndex.value === null) {
     onDragEnd()
     return
   }
@@ -290,7 +296,7 @@ async function scrollToHeading(item: HeadingItem) {
 
 async function deleteSection(item: HeadingItem) {
   const editor = props.editor
-  if (!editor) return
+  if (!editor || !canEdit()) return
   const docBefore = editor.state.doc
   const target = docBefore.nodeAt(item.nodePos)
   if (!target) return
@@ -303,7 +309,7 @@ async function deleteSection(item: HeadingItem) {
   } catch {
     return
   }
-  if (props.editor !== editor || editor.isDestroyed) return
+  if (props.editor !== editor || !canEdit()) return
   // 确认期间文档可能已被外部修订替换：旧位置上可能已是另一节，改按 nodeId 找回对话框里点名的那一节
   const located = editor.state.doc === docBefore
     ? { node: target, pos: item.nodePos }

@@ -86,6 +86,63 @@ describe('文档回收站生命周期', () => {
     return response.body as VersionEntity;
   }
 
+  it('归档与取消归档递增修订并发布事件，删除后恢复到在编态', async () => {
+    const doc = await createDocument();
+    const events: unknown[] = [];
+    const subscription = t.events.events(doc.id).subscribe((event) => events.push(event));
+    const archived = await reply<any>(t.http.post(`/api/documents/${doc.id}/archive`), 200);
+    expect(archived).toMatchObject({ revision: 1, archivedAt: expect.any(String), deletedAt: null });
+    await t.http.post(`/api/documents/${doc.id}/archive`).expect(409);
+    const listed = await reply<any[]>(t.http.get('/api/documents'), 200);
+    expect(listed[0].archivedAt).toEqual(expect.any(String));
+    const unarchived = await reply<any>(t.http.post(`/api/documents/${doc.id}/unarchive`), 200);
+    expect(unarchived).toMatchObject({ revision: 2, archivedAt: null });
+    await t.http.post(`/api/documents/${doc.id}/unarchive`).expect(409);
+    await t.http.post(`/api/documents/${doc.id}/archive`).expect(200);
+    await t.http.delete(`/api/documents/${doc.id}`).expect(200);
+    const restored = await reply<any>(t.http.post(`/api/documents/${doc.id}/restore`), 200);
+    expect(restored).toMatchObject({ revision: 5, deletedAt: null, archivedAt: null });
+    subscription.unsubscribe();
+    expect(events).toMatchObject([
+      { lifecycle: 'archived', revision: 1 }, { lifecycle: 'unarchived', revision: 2 },
+      { lifecycle: 'archived', revision: 3 }, { lifecycle: 'deleted', revision: 4 },
+      { lifecycle: 'restored', revision: 5 },
+    ]);
+  });
+
+  it('并发归档只提交一次并只发布一次事件', async () => {
+    const doc = await createDocument();
+    const events: unknown[] = [];
+    const subscription = t.events.events(doc.id).subscribe(event => events.push(event));
+    const responses = await Promise.all([
+      t.http.post(`/api/documents/${doc.id}/archive`),
+      t.http.post(`/api/documents/${doc.id}/archive`),
+    ]);
+    subscription.unsubscribe();
+    expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
+    expect(events).toHaveLength(1);
+    expect((await reply<any>(t.http.get(`/api/documents/${doc.id}`), 200)).revision).toBe(1);
+  });
+
+  it('归档文档拒绝正文、元数据、operations 和版本写入，仍可读取历史', async () => {
+    const doc = await createDocument();
+    await createVersion(doc.id);
+    await t.http.post(`/api/documents/${doc.id}/archive`).expect(200);
+    const stale = await reply<any>(t.http.put(`/api/documents/${doc.id}`).send({ baseRevision: 0, title: 'stale' }), 409);
+    expect(stale.code).toBe('document-archived');
+    for (const fields of [{ title: 'changed' }, { meta }, { stage: 'published' }, { content }]) {
+      await t.http.put(`/api/documents/${doc.id}`).send({ baseRevision: 1, ...fields }).expect(409);
+    }
+    await t.http.post(`/api/documents/${doc.id}/operations`).send({
+      baseRevision: 1, source: 'human', operations: [{ op: 'delete', nodeId: 'p-extra' }],
+    }).expect(409);
+    await t.http.post('/api/versions').send({ documentId: doc.id, versionNo: '1.1', stage: doc.stage, content }).expect(409);
+    const versions = await reply<any[]>(t.http.get(`/api/versions/document/${doc.id}`), 200);
+    expect(versions).toHaveLength(1);
+    const current = await reply<any>(t.http.get(`/api/documents/${doc.id}`), 200);
+    expect(current).toMatchObject({ revision: 1, title: doc.title, content });
+  });
+
   it('普通删除移入回收站，活动列表隐藏且正文、元数据、版本都保留', async () => {
     const doc = await createDocument();
     const version = await createVersion(doc.id);

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { documentApi, type DocumentData, type DocumentUpdateData, type TrashDocumentData } from '@/api/document'
 
 /** {@link useDocumentStore} 的 runDocumentWrite 交给 task 的写文档函数：此刻读取 revision 直接请求，不排队。 */
@@ -8,6 +8,9 @@ export type DocumentPut = (doc: Omit<DocumentUpdateData, 'baseRevision'>) => Pro
 export const useDocumentStore = defineStore('document', () => {
   const documents = ref<DocumentData[]>([])
   const currentDocument = ref<DocumentData | null>(null)
+  const allLibraryDocuments = computed(() => documents.value)
+  const activeDocuments = computed(() => documents.value.filter(d => !d.archivedAt))
+  const archivedDocuments = computed(() => documents.value.filter(d => Boolean(d.archivedAt)))
   const loading = ref(false)
   const trashDocuments = ref<TrashDocumentData[]>([])
   const trashLoading = ref(false)
@@ -39,11 +42,15 @@ export const useDocumentStore = defineStore('document', () => {
       const { data } = await documentApi.get(id)
       // A read started before a delete/404 must not revive a stale editor when it resolves late.
       if ((documentAvailabilityGeneration.get(id) ?? 0) !== availabilityGeneration) return
-      currentDocument.value = data
-      unavailableDocuments.value.delete(id)
       const index = documents.value.findIndex((entry) => entry.id === id)
-      if (index < 0) documents.value.unshift(data)
-      else documents.value[index] = data
+      const listed = index < 0 ? undefined : documents.value[index]
+      const current = currentDocument.value?.id === id ? currentDocument.value : undefined
+      const newest = [data, listed, current].filter((entry): entry is DocumentData => Boolean(entry))
+        .reduce((a, b) => b.revision > a.revision ? b : a)
+      currentDocument.value = newest
+      unavailableDocuments.value.delete(id)
+      if (index < 0) documents.value.unshift(newest)
+      else documents.value[index] = newest
     } finally {
       loading.value = false
     }
@@ -212,6 +219,20 @@ export const useDocumentStore = defineStore('document', () => {
     }
   }
 
+  async function setArchive(id: number, archive: boolean, adoptCurrent = true): Promise<DocumentData> {
+    const generation = documentAvailabilityGeneration.get(id) ?? 0
+    const { data } = await (archive ? documentApi.archive(id) : documentApi.unarchive(id))
+    if ((documentAvailabilityGeneration.get(id) ?? 0) !== generation) return data
+    documentListEpoch += 1
+    const index = documents.value.findIndex(d => d.id === id)
+    if (index < 0) documents.value.unshift(data)
+    else if (documents.value[index].revision <= data.revision) documents.value[index] = data
+    if (adoptCurrent && currentDocument.value?.id === id && currentDocument.value.revision <= data.revision) currentDocument.value = data
+    return data
+  }
+  const archiveDocument = (id: number, adoptCurrent = true) => setArchive(id, true, adoptCurrent)
+  const unarchiveDocument = (id: number, adoptCurrent = true) => setArchive(id, false, adoptCurrent)
+
   async function deleteDocument(id: number) {
     await documentApi.delete(id)
     markDocumentUnavailable(id)
@@ -257,6 +278,11 @@ export const useDocumentStore = defineStore('document', () => {
 
   return {
     documents,
+    allLibraryDocuments,
+    activeDocuments,
+    archivedDocuments,
+    archiveDocument,
+    unarchiveDocument,
     currentDocument,
     loading,
     trashDocuments,

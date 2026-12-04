@@ -41,10 +41,14 @@ export function revisionConflict(
   });
 }
 
+export function archivedConflict(): ConflictException {
+  return new ConflictException({ statusCode: 409, error: 'Conflict', code: 'document-archived', message: '文档已归档，请先取消归档后再修改' });
+}
+
 /** 文档列表摘要：不含 meta 与 content。 */
 export type DocumentSummary = Pick<
   DocumentEntity,
-  'id' | 'title' | 'stage' | 'revision' | 'updatedAt'
+  'id' | 'title' | 'stage' | 'revision' | 'updatedAt' | 'archivedAt'
 >;
 
 /** 回收站只返回识别与恢复所需字段，不加载正文或版本。 */
@@ -105,6 +109,7 @@ export class DocumentService {
           stage: true,
           revision: true,
           updatedAt: true,
+          archivedAt: true,
         },
         where: { deletedAt: IsNull() },
         order: { updatedAt: 'DESC', id: 'DESC' },
@@ -248,6 +253,23 @@ export class DocumentService {
     });
   }
 
+  async setArchived(id: number, archive: boolean): Promise<DocumentEntity> {
+    const updated = await this.writes.run(async () => {
+      const current = await this.findOneIn(this.docRepo, id);
+      if (Boolean(current.archivedAt) === archive) {
+        throw new ConflictException(archive ? '文档已归档' : '文档未归档');
+      }
+      const result = await this.docRepo.createQueryBuilder().update(DocumentEntity)
+        .set({ archivedAt: archive ? new Date() : null, revision: () => 'revision + 1' } as DocumentSetValues)
+        .where(`id = :id AND revision = :revision AND deletedAt IS NULL AND archivedAt IS ${archive ? 'NULL' : 'NOT NULL'}`, { id, revision: current.revision })
+        .execute();
+      if (result.affected !== 1) throw new ConflictException('文档状态已变化');
+      return this.findOneIn(this.docRepo, id);
+    });
+    this.publishChange(updated, { source: 'human', lifecycle: archive ? 'archived' : 'unarchived' });
+    return updated;
+  }
+
   /** 将活动文档移入回收站；正文与版本均保留，deletedAt/revision 在同一持锁操作中更新。 */
   async remove(id: number): Promise<void> {
     const deleted = await this.writes.run(async () => {
@@ -256,7 +278,7 @@ export class DocumentService {
       const result = await this.docRepo
         .createQueryBuilder()
         .update(DocumentEntity)
-        .set({ deletedAt, revision: () => 'revision + 1' } as DocumentSetValues)
+        .set({ deletedAt, archivedAt: null, revision: () => 'revision + 1' } as DocumentSetValues)
         .where('id = :id AND revision = :revision AND deletedAt IS NULL', {
           id,
           revision: current.revision,
@@ -281,6 +303,7 @@ export class DocumentService {
         .update(DocumentEntity)
         .set({
           deletedAt: null,
+          archivedAt: null,
           revision: () => 'revision + 1',
         } as DocumentSetValues)
         .where('id = :id AND revision = :revision AND deletedAt IS NOT NULL', {
@@ -384,7 +407,9 @@ export class DocumentService {
   ): Promise<DocumentEntity> {
     let payload: DocumentUpdateFields = data;
     if (data.meta !== undefined) {
-      const current = await this.findOneIn(repo, id);
+      const current = await repo.findOne({ where: { id, deletedAt: IsNull() }, select: { id: true, meta: true, archivedAt: true } });
+      if (!current) throw new NotFoundException(`Document #${id} not found`);
+      if (current.archivedAt) throw archivedConflict();
       const currentMeta = (current.meta ?? {}) as Record<string, unknown>;
       const incomingMeta = data.meta as Record<string, unknown>;
       const effectiveStandardType =
@@ -425,7 +450,7 @@ export class DocumentService {
       .createQueryBuilder()
       .update(DocumentEntity)
       .set({ ...payload, revision: () => 'revision + 1' } as DocumentSetValues)
-      .where('id = :id AND revision = :baseRevision AND deletedAt IS NULL', {
+      .where('id = :id AND revision = :baseRevision AND deletedAt IS NULL AND archivedAt IS NULL', {
         id,
         baseRevision,
       })
@@ -435,9 +460,10 @@ export class DocumentService {
     // 没有匹配到行：区分「文档不存在」与「revision 已变化」。
     const current = await repo.findOne({
       where: { id, deletedAt: IsNull() },
-      select: { id: true, revision: true },
+      select: { id: true, revision: true, archivedAt: true },
     });
     if (!current) throw new NotFoundException(`Document #${id} not found`);
+    if (current.archivedAt) throw archivedConflict();
     throw revisionConflict(current.revision, baseRevision);
   }
 }

@@ -20,6 +20,7 @@ export interface UseDocumentValidationOptions {
   documentMeta: () => DocumentMeta | undefined
   contentReady: Ref<boolean>
   documentUnavailable: Ref<boolean>
+  snapshot?: () => { content: PMJsonNode; meta: DocumentMeta } | null
   workerFactory?: ValidationWorkerFactory
 }
 
@@ -123,6 +124,8 @@ export function useDocumentValidation(options: UseDocumentValidationOptions): Do
     if (documentId !== previous) resetForDocumentChange()
   }, { flush: 'sync' })
 
+  watch(() => options.snapshot?.(), () => invalidate(true), { flush: 'sync' })
+
   watch(() => metadataSignature(options.documentMeta()), (next, previous) => {
     if (previous !== undefined && next !== previous) invalidate(true)
   }, { flush: 'sync' })
@@ -159,8 +162,9 @@ export function useDocumentValidation(options: UseDocumentValidationOptions): Do
     try {
       // ProseMirror attrs and nested document metadata can both contain Vue proxies.
       // Serialize both snapshots to plain data before posting them to the Worker.
-      pmJson = JSON.parse(JSON.stringify(doc.toJSON())) as PMJsonNode
-      const rawMeta = options.documentMeta()
+      const external = options.snapshot?.()
+      pmJson = JSON.parse(JSON.stringify(external?.content ?? doc.toJSON())) as PMJsonNode
+      const rawMeta = external?.meta ?? options.documentMeta()
       documentMeta = rawMeta ? JSON.parse(JSON.stringify(rawMeta)) as DocumentMeta : undefined
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
@@ -191,7 +195,7 @@ export function useDocumentValidation(options: UseDocumentValidationOptions): Do
         if (state.value === 'running') state.value = 'stale'
         return 'stale'
       }
-      const resolvedAnchors = resolveValidationIssueAnchors(editor.state.doc, response.report.issues)
+      const resolvedAnchors = options.snapshot?.() ? [] : resolveValidationIssueAnchors(editor.state.doc, response.report.issues)
       result.value = response
       anchors.value = resolvedAnchors
       currentSnapshot = snapshot

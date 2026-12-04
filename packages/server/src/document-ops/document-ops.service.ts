@@ -24,6 +24,7 @@ import { schemaProblemDetails, unprocessable } from '../common/http-errors';
 import { isEmptyContent } from '../document/document-content';
 import {
   DocumentService,
+  archivedConflict,
   revisionConflict,
 } from '../document/document.service';
 import { EditorContentError } from '../editor-schema/editor-content-error';
@@ -269,13 +270,15 @@ export class DocumentOpsService {
   ): Promise<PreparedDocument> {
     for (let attempt = 1; ; attempt++) {
       const doc = await this.documents.findOne(id);
+      if (doc.archivedAt && action === '修改') throw archivedConflict();
       if (isEmptyContent(doc.content)) {
         throw unprocessable(`文档内容为空，无法${action}`);
       }
 
       let normalized: NormalizedContent;
       try {
-        normalized = normalizeContentDetailed(doc.content);
+        let sequence = 0;
+        normalized = normalizeContentDetailed(doc.content, doc.archivedAt ? () => `archive-${id}-${doc.revision}-${++sequence}` : undefined);
       } catch (error) {
         if (!(error instanceof EditorContentError)) throw error;
         // 只记录问题类别与 JSON Pointer，不记录节点类型、消息或正文。
@@ -289,6 +292,9 @@ export class DocumentOpsService {
       }
       const { content } = normalized;
 
+      if (doc.archivedAt) {
+        return { revision: doc.revision, stage: doc.stage, content };
+      }
       if (!normalized.nodeIdsRepaired) {
         return { revision: doc.revision, stage: doc.stage, content };
       }
@@ -305,6 +311,10 @@ export class DocumentOpsService {
         return { revision: saved.revision, stage: saved.stage, content };
       } catch (error) {
         if (!(error instanceof ConflictException)) throw error;
+        if ((error.getResponse() as { code?: string }).code === 'document-archived') {
+          if (action === '修改' || attempt >= MAX_NORMALIZE_ATTEMPTS) throw error;
+          continue;
+        }
         if (attempt >= MAX_NORMALIZE_ATTEMPTS) {
           const { revision } = error.getResponse() as { revision?: number };
           throw new ConflictException({

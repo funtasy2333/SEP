@@ -37,6 +37,7 @@ export interface SesPackageExportResult {
 export interface SesImportPreview {
   match: { id: number; title: string; revision: number } | null;
   inTrash: boolean;
+  inArchive: boolean;
   /** 包的版本范围；旧包没有标记时为 null。 */
   versionScope: SesVersionScope | null;
   newVersions: number;
@@ -234,6 +235,7 @@ export class SesPackageService {
         return {
           match: null,
           inTrash: false,
+          inArchive: false,
           versionScope,
           newVersions: pkg.versions.length,
           localOnlyVersions: 0,
@@ -278,6 +280,7 @@ export class SesPackageService {
           revision: match.revision,
         },
         inTrash: match.deletedAt !== null,
+        inArchive: match.deletedAt === null && match.archivedAt !== null,
         versionScope,
         newVersions: newVersions.length,
         localOnlyVersions,
@@ -319,6 +322,7 @@ export class SesPackageService {
         content: pkg.document.content,
         revision: 0,
         deletedAt: null,
+        archivedAt: null,
       });
       const savedDocument = await documentRepo.save(document);
       const versionRepo = manager.getRepository(VersionEntity);
@@ -366,6 +370,9 @@ export class SesPackageService {
       }
       if (current.deletedAt !== null) {
         throw new ConflictException('文档在回收站中，请先恢复后再导入更新');
+      }
+      if (current.archivedAt !== null) {
+        throw new ConflictException('文档已归档，请先取消归档后再导入更新，或另存为新文档');
       }
       if (
         current.uid === null ||

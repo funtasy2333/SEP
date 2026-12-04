@@ -84,9 +84,9 @@ export interface NormalizedContent {
  * 并报告是否真的修复了 nodeId——与编辑器打开文档时的 `hasNodeIdIssues` 等价：编辑器据此决定要不要立即保存，
  * 服务端据此决定读取前要不要持久化。校验失败的行为同 {@link validateContent}。
  */
-export function normalizeContentDetailed(content: unknown): NormalizedContent {
+export function normalizeContentDetailed(content: unknown, allocate?: () => string): NormalizedContent {
   const doc = validateContent(content);
-  const normalized = normalizeNodeIds(doc);
+  const normalized = normalizeNodeIds(doc, allocate);
   return {
     // ProseMirror can retain undefined defaults in attrs; return the exact JSON
     // representation that storage and HTTP will use, including omitted keys.

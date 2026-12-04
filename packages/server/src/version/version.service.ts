@@ -8,6 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Repository } from 'typeorm';
 import { WriteCoordinator } from '../common/write-coordinator';
 import { DocumentEntity } from '../document/document.entity';
+import { archivedConflict } from '../document/document.service';
 import { VERSION_SOURCES, VersionEntity } from './version.entity';
 
 /** client（写入方标识）的最大长度；operations 接口的 client 字段沿用同一上限。 */
@@ -141,11 +142,13 @@ export class VersionService {
       baseContent: data.baseContent,
     });
     return this.writes.run(async () => {
-      const active = await this.documentRepo.exist({
+      const active = await this.documentRepo.findOne({
         where: { id: data.documentId, deletedAt: IsNull() },
+        select: { id: true, archivedAt: true },
       });
       if (!active)
         throw new NotFoundException(`Document #${data.documentId} not found`);
+      if (active.archivedAt) throw archivedConflict();
       return this.versionRepo.save(version);
     });
   }
