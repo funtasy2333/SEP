@@ -42,7 +42,7 @@ vi.mock('vue-router', () => ({
 vi.mock('@tiptap/vue-3', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tiptap/vue-3')>()
   const vue = await import('vue')
-  const { Editor: ProductionEditor } = await import('@tiptap/core')
+  const ProductionEditor = actual.Editor
   return {
     ...actual,
     useEditor: (options: any) => {
@@ -321,6 +321,74 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   document.body.innerHTML = ''
+})
+
+function documentWithLegacyFormula() {
+  const document = serverDocument(4)
+  const content = document.content as any
+  content.content.push({
+    type: 'chapter', attrs: { nodeId: 'legacy-chapter' }, content: [
+      { type: 'chapterTitle', content: [{ type: 'text', text: '公式' }] },
+      { type: 'formula', attrs: { nodeId: 'legacy-formula' }, content: [
+        { type: 'formulaContent', content: [{ type: 'text', text: 'A=vt' }] },
+        { type: 'formulaDescription', content: [{ type: 'text', text: '式中：A——面积；v——流速。' }] },
+      ] },
+    ],
+  })
+  return document
+}
+
+async function openLegacyConversion(view: View) {
+  let formulaPos = -1
+  view.editor.state.doc.descendants((node: any, pos: number) => { if (node.attrs.nodeId === 'legacy-formula') formulaPos = pos })
+  expect(formulaPos).toBeGreaterThanOrEqual(0)
+  view.editor.commands.setTextSelection(formulaPos + 2)
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  await settle()
+  clickButton(view.root, '添加式中')
+  await settle()
+  const confirm = document.querySelector<HTMLButtonElement>('.where-conv-confirm')
+  expect(confirm).not.toBeNull()
+  return confirm!
+}
+
+it('converts legacy where descriptions while editing is enabled', async () => {
+  const view = await mountEditor(documentWithLegacyFormula())
+  try {
+    const confirm = await openLegacyConversion(view)
+    confirm.click()
+    await settle()
+    expect(JSON.stringify(view.editor.getJSON())).toContain('"type":"whereList"')
+  } finally { view.unmount() }
+})
+
+it('remote archive blocks a conversion already awaiting confirmation', async () => {
+  const initial = documentWithLegacyFormula()
+  const view = await mountEditor(initial)
+  try {
+    const confirm = await openLegacyConversion(view)
+    const before = JSON.stringify(view.editor.getJSON())
+    server.doc = { ...initial, content: structuredClone(view.editor.getJSON()), revision: 5, archivedAt: '2026-12-04T00:00:00Z' } as any
+    view.source.push(5, 'human', undefined, 'archived')
+    await settle()
+    expect(view.editor.isEditable).toBe(false)
+    expect(confirm.disabled).toBe(true)
+    confirm.click()
+    await settle()
+    expect(JSON.stringify(view.editor.getJSON())).toBe(before)
+    expect(view.store.currentDocument?.revision).toBe(5)
+    expect(mocks.api.update).not.toHaveBeenCalled()
+
+    mocks.api.unarchive.mockResolvedValue({ data: { ...server.doc, revision: 6, archivedAt: null } })
+    clickButton(view.root, '取消归档并编辑')
+    await settle()
+    expect(view.editor.isEditable).toBe(true)
+    confirm.click()
+    await settle()
+    expect(JSON.stringify(view.editor.getJSON())).toBe(before)
+    expect(view.store.currentDocument?.revision).toBe(6)
+    expect(mocks.api.update).not.toHaveBeenCalled()
+  } finally { view.unmount() }
 })
 
 it('opens archived documents read only and can unarchive to resume editing', async () => {

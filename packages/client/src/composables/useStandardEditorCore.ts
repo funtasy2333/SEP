@@ -568,7 +568,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
 
   function openLandscapeTableDialogAt(target: { nodeId?: string; pos?: number }): void {
     const ed = editor.value
-    if (!ed || isUnavailable()) return
+    if (!ed || !ed.isEditable || isUnavailable()) return
     const found = findStdTableByTarget(ed.state.doc, target)
     if (!found || !isEffectiveLandscapeStdTable(ed.state.doc, found.pos)) return
     const nodeId = typeof found.node.attrs.nodeId === 'string' && found.node.attrs.nodeId
@@ -959,7 +959,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     if (isUnavailable()) return
     const mode = footnoteDialogMode.value
     const currentEditor = mode && mode.startsWith('table-') ? activeEditor() : editor.value
-    if (!currentEditor || !mode) return
+    if (!currentEditor || !currentEditor.isEditable || !editor.value?.isEditable || !mode) return
 
     if (mode === 'table-reference') {
       if (!selectedTableFootnoteId.value || !currentEditor.commands.insertTableFootnoteRef({ targetId: selectedTableFootnoteId.value })) {
@@ -1001,7 +1001,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   async function deleteBodyFootnote() {
     if (isUnavailable()) return
     const currentEditor = editor.value
-    if (!currentEditor || !footnoteNodeId.value) return
+    if (!currentEditor || !currentEditor.isEditable || !footnoteNodeId.value) return
     const deleted = currentEditor.commands.deleteFootnoteRef({ nodeId: footnoteNodeId.value })
     if (!deleted) {
       ElMessage.warning('脚注已不存在，请重新打开脚注编辑框。')
@@ -1014,7 +1014,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   async function deleteTableFootnoteDefinition() {
     if (isUnavailable()) return
     const currentEditor = activeEditor()
-    if (!currentEditor || !footnoteNodeId.value) return
+    if (!currentEditor || !currentEditor.isEditable || !editor.value?.isEditable || !footnoteNodeId.value) return
     const deleted = currentEditor.commands.deleteTableFootnoteEntry({ nodeId: footnoteNodeId.value })
     if (!deleted) {
       ElMessage.warning('该表脚注仍有上标引用。请先删除对应上标引用，再删除定义。')
@@ -1068,6 +1068,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     const targetEditor = (request.mode === 'block-insert' || request.mode === 'block-edit' || request.mode === 'where')
       ? editor.value
       : activeEditor()
+    if (!targetEditor?.isEditable || isUnavailable()) return
     mathDialogRequest.value = request
     mathDialogDoc = targetEditor?.state.doc ?? null
     mathDialogLatex.value = request.latex
@@ -1103,7 +1104,9 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   const whereConversion = ref<{ pos: number; source: string; formula: PMJsonNode; rows: WhereConversionRow[] } | null>(null)
 
   function openWhereConversion(formulaPos: number) {
-    const node = editor.value?.state.doc.nodeAt(formulaPos)
+    const ed = editor.value
+    if (!ed?.isEditable || isUnavailable()) return
+    const node = ed.state.doc.nodeAt(formulaPos)
     if (!node || node.type.name !== 'formula') return
     const source = node.toJSON() as PMJsonNode
     const { formula, rows } = convertLegacyWhereDescription(source)
@@ -1112,11 +1115,15 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     showWhereConversion.value = true
   }
 
+  watch(showWhereConversion, (open) => {
+    if (!open) whereConversion.value = null
+  }, { flush: 'sync' })
+
   function applyWhereConversion() {
     const ed = editor.value
     const pending = whereConversion.value
     whereConversion.value = null
-    if (!ed || !pending) return
+    if (!ed?.isEditable || isUnavailable() || !pending) return
     const node = ed.state.doc.nodeAt(pending.pos)
     if (!node || JSON.stringify(node.toJSON()) !== pending.source) {
       ElMessage.warning('公式已被修改，请重新转换')
@@ -1130,7 +1137,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
 
   function handleAddWhereItem() {
     const ed = editor.value
-    if (!ed) return
+    if (!ed?.isEditable || isUnavailable()) return
     const formula = selectedFormula(ed.state)
     if (!formula) {
       ElMessage.info('请先把光标放在公式内')
@@ -1150,7 +1157,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
       ? editor.value
       : activeEditor()
     const openedDoc = mathDialogDoc
-    if (!ed?.isEditable || !request) return
+    if (!ed?.isEditable || isUnavailable() || !request) return
     const located = (pos: number) => !!openedDoc && sameInlineLocation(openedDoc, ed.state.doc, pos)
     let applied = false
     if (request.mode === 'block-insert') {
@@ -1179,7 +1186,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
 
   async function handleInsertFigure(pos?: number, slashPos?: number) {
     const ed = editor.value
-    if (!ed || !ed.isEditable) return
+    if (!ed || !ed.isEditable || isUnavailable()) return
     if (pos === undefined && !ed.can().insertFigure()) {
       ElMessage.info('此处无法插入图片，请将光标放在正文或表格单元格中')
       return
@@ -1189,7 +1196,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     try {
       const src = await selectLocalImage()
       if (!src) return
-      if (editor.value !== ed || options.getResourceKey?.() !== resourceKey || !applyImageTarget(ed, target, src)) {
+      if (editor.value !== ed || isUnavailable() || options.getResourceKey?.() !== resourceKey || !applyImageTarget(ed, target, src)) {
         ElMessage.warning('未能在原位置插入图片，请重新选择位置')
       }
     } catch (error) {

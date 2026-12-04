@@ -198,6 +198,7 @@
   <WhereConversionDialog
     v-model="showWhereConversion"
     :rows="whereConversion?.rows ?? []"
+    :disabled="disabled"
     @confirm="core.applyWhereConversion"
   />
 
@@ -222,6 +223,7 @@
 
 <script setup lang="ts">
 import { DArrowLeft, Plus } from '@element-plus/icons-vue'
+import { watch } from 'vue'
 import { BLOCK_FORMULA_EVENT } from '@/extensions/nodes/formula'
 import type { LandscapeDialogHandle, StandardEditorCore } from '@/composables/useStandardEditorCore'
 import SesEditorContent from '@/components/editor/EditorContent.vue'
@@ -267,6 +269,12 @@ const {
   tableFootnoteOptions,
   selectedTableFootnoteId,
 } = props.core
+
+watch(() => props.disabled, (disabled) => {
+  if (!disabled) return
+  showWhereConversion.value = false
+  whereConversion.value = null
+}, { immediate: true, flush: 'sync' })
 </script>
 
 <style scoped>

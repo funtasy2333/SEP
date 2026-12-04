@@ -29,7 +29,7 @@
     </p>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button type="primary" class="where-conv-confirm" @click="handleConfirm">转换</el-button>
+      <el-button type="primary" class="where-conv-confirm" :disabled="disabled" @click="handleConfirm">转换</el-button>
     </template>
   </el-dialog>
 </template>
@@ -39,7 +39,7 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import type { WhereConversionRow } from '@/utils/whereListConversion'
 
-defineProps<{ modelValue: boolean; rows: WhereConversionRow[] }>()
+const props = defineProps<{ modelValue: boolean; rows: WhereConversionRow[]; disabled?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; confirm: [] }>()
 
 function render(latex: string): string {
@@ -47,6 +47,7 @@ function render(latex: string): string {
 }
 
 function handleConfirm(): void {
+  if (props.disabled) return
   emit('confirm')
   emit('update:modelValue', false)
 }
