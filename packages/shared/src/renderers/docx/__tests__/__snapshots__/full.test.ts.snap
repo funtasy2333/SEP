@@ -77,7 +77,9 @@ SesTblCap │ 表1 │ 性能指标
 ┆SesTableNote │ 注： │ 表内的注。
 SesFigure │ — │ 〔图片缺失〕
 SesFigCap │ 图1 │ 系统架构图
-SesFormula │ — │ ⇥E = mc^2⇥（1）
+┆SesFormula │ — │
+┆SesFormula │ — │ E = mc^2
+┆SesFormula │ — │ ⇥（1）
 SesWhereLabel │ — │ 式中：
 SesWhereItem │ — │ E⇥——能量，单位为焦耳（J）
 SesWhereItem │ — │ m⇥——质量
@@ -96,7 +98,10 @@ SesAppFigCap │ 图A.1 │ 附录图
 SesAppTblCap │ 表A.1 │ 附录表
 ┆SesTableHeader │ — │ 列
 ┆SesTableText │ — │ 值
-SesFormula │ — │ ⇥x = y⇥（A.1）
+— │ — │
+┆SesFormula │ — │
+┆SesFormula │ — │ x = y
+┆SesFormula │ — │ ⇥（A.1）
 — │ — │
 § type=nextPage pgNumType=decimal start=— orient=— refs=4
 SesAppendix │ 附录B │

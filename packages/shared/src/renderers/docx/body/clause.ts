@@ -13,6 +13,7 @@ import { ABSTRACT_NUM_ID } from '../numbering'
 import { renderBlock, type BlockCtx } from './block'
 import { emitParagraph, formulaSink, warn, type RenderContext } from './context'
 import { renderInlines } from './inline'
+import { separateAdjacentTables } from './table'
 import { renderTermEntry } from './termEntry'
 
 /** 渲染一组「同一容器直属」的子节点（章/条/附录的 children）：条与术语条目的级别 = containerDepth + 1 */
@@ -24,7 +25,7 @@ function renderContainerChildren(ctx: RenderContext, children: readonly (IRClaus
     else if (child.kind === 'termEntry') out += renderTermEntry(ctx, child, bctx, childLevel, inTermsChapter)
     else out += renderBlock(ctx, child, bctx)
   }
-  return out
+  return separateAdjacentTables(out)
 }
 
 export function renderClause(ctx: RenderContext, clause: IRClause, bctx: BlockCtx, rawLevel: number, inTermsChapter = false): string {
