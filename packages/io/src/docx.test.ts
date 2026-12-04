@@ -125,4 +125,47 @@ describe('@ses/io DOCX 出件', () => {
     expect(zip.file('word/media/image1.png')).not.toBeNull()
     expect(warnings.filter((warning) => /^(?:image|formula)/.test(warning.code))).toEqual([])
   })
+
+  it('导出的块级分式公式写入 m:argSz="1" 防止被 Word 缩成行内小分式，正文行内分式保持紧凑', async () => {
+    const formulaDoc: PMJsonNode = {
+      type: 'standardDoc',
+      attrs: { standardType: 'national', titleCn: '公式样稿', standardNo: 'GB/T 12345—2026' },
+      content: [{
+        type: 'chapter',
+        attrs: { nodeId: 'ch1' },
+        content: [
+          { type: 'chapterTitle', content: [{ type: 'text', text: '评分方法' }] },
+          {
+            type: 'stdParagraph',
+            content: [
+              { type: 'text', text: '行内分式 ' },
+              { type: 'formulaInline', attrs: { latex: String.raw`\frac{a}{b}` } },
+              { type: 'text', text: '。' },
+            ],
+          },
+          {
+            type: 'formula',
+            attrs: { nodeId: 'f1' },
+            content: [
+              { type: 'formulaContent', content: [{ type: 'text', text: String.raw`S_i = \frac{2A_i + B_i}{N_i}` }] },
+            ],
+          },
+        ],
+      }],
+    }
+
+    const { bytes, warnings } = await buildDocx({ pmDoc: formulaDoc, createdAt: '2026-10-18T00:00:00Z' })
+    expect(warnings.filter((warning) => warning.code.startsWith('formula'))).toEqual([])
+    const zip = await JSZip.loadAsync(bytes)
+    const documentXml = await zip.file('word/document.xml')!.async('string')
+    const formulaPara = documentXml.match(/<w:p><w:pPr><w:pStyle w:val="SesFormula"\/>[\s\S]*?<\/w:p>/)?.[0]
+    const bodyPara = documentXml.match(/<w:p><w:pPr><w:pStyle w:val="SesPara"\/>[\s\S]*?行内分式[\s\S]*?<\/w:p>/)?.[0]
+
+    expect(formulaPara).toBeDefined()
+    expect(formulaPara).toMatch(/<m:num><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(formulaPara).toMatch(/<m:den><m:argPr><m:argSz m:val="1"\/><\/m:argPr>/)
+    expect(formulaPara).toContain('（1）')
+    expect(bodyPara).toBeDefined()
+    expect(bodyPara).not.toContain('<m:argSz m:val="1"/>')
+  })
 })
