@@ -27,6 +27,7 @@ import { LANDSCAPE_END, LANDSCAPE_START } from './body/block'
 import { renderChapter } from './body/clause'
 import { createRenderContext, emitParagraph, formulaSink, type NumberedParagraphTrace, type RenderContext } from './body/context'
 import { renderBodyTitle, renderForeword, renderIntroduction, renderTocTitle } from './body/front'
+import { separateAdjacentTables } from './body/table'
 import { primaryCoverStdCode, renderBackCover, renderCover } from './cover'
 import { buildStaticToc } from './toc'
 import { buildPackage, createRelationshipIdAllocator, type DocxRelatedPart } from './package'
@@ -268,9 +269,11 @@ export function renderDocxTraced(
     finalContentLandscape = rendered.endsLandscape
   }
 
-  // Word merges adjacent w:tbl elements, including their repeated header rows. Every table (and every
-  // continuation segment) is now preceded by its own caption / continuation-caption paragraph, so two
-  // w:tbl never touch and no separator paragraph is inserted here (tests assert `</w:tbl><w:tbl>` never occurs).
+  // Word merges adjacent w:tbl elements, including their properties. Data tables always have a caption
+  // paragraph before them, whereas numbered block formulas emit a 3-column borderless layout w:tbl
+  // without a preceding caption, so separateAdjacentTables prevents consecutive formula tables (or a
+  // data table followed by a numbered formula) from merging.
+  body = separateAdjacentTables(body)
   body = keepLastContentWithEndMark(body)
   body += emitParagraph(ctx, finalContentLandscape ? 'SesEndMarkLandscape' : 'SesEndMark')
   body += sectionManager.finalSectPr()
