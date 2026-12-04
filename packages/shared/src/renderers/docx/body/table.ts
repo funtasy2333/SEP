@@ -133,13 +133,17 @@ function cellXml(
     })
     if (contentXml.trim() === '') {
       contentXml = emitParagraph(ctx, isHeader ? 'SesTableHeader' : 'SesTableCenter')
-    } else if (!/<\/w:p>\s*$/.test(contentXml)) {
-      // Word requires a final paragraph in a cell after nested tables and other block-level content.
-      contentXml += '<w:p/>'
+    } else {
+      contentXml = ensureCellEndsWithParagraph(contentXml)
     }
   }
 
   return `<w:tc>${tcPr(tcPrChildren)}${contentXml}</w:tc>`
+}
+
+/** Word requires a final paragraph in every <w:tc> after nested tables and other block-level content. */
+function ensureCellEndsWithParagraph(contentXml: string): string {
+  return /(?:<\/w:p>|<w:p\/>)\s*$/.test(contentXml) ? contentXml : `${contentXml}<w:p/>`
 }
 
 function noteRowXml(widths: number[], columnCount: number, notesXml: string, kind: 'notes' | 'footnotes'): string {
@@ -154,7 +158,7 @@ function noteRowXml(widths: number[], columnCount: number, notesXml: string, kin
   ])
   return tr([
     ['trPr', trPr([['cantSplit', '<w:cantSplit/>']])],
-    ['tc', `<w:tc>${tcPrXml}${notesXml}</w:tc>`],
+    ['tc', `<w:tc>${tcPrXml}${ensureCellEndsWithParagraph(notesXml)}</w:tc>`],
   ])
 }
 

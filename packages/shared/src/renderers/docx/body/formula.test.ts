@@ -235,4 +235,74 @@ describe('DOCX 公式段', () => {
     expect(() => assertChildOrder(pkg)).not.toThrow()
     expect(() => assertNumberingIntegrity(pkg)).not.toThrow()
   })
+
+  it('表注末尾为无式中条目的编号公式时，表注单元格末尾补写空段落，不产生 </w:tbl></w:tc>', () => {
+    const tableWithFormulaNote: IRTable = {
+      kind: 'table',
+      id: 't-note',
+      caption: [{ text: '含公式表注的表格' }],
+      orientation: 'portrait',
+      headerRowCount: 1,
+      rows: [{
+        id: 'r1',
+        cells: [{
+          id: 'c1',
+          colspan: 1,
+          rowspan: 1,
+          header: true,
+          content: [{ kind: 'paragraph', id: 'p1', content: [{ text: '列' }] }],
+        }],
+      }],
+      notes: [{
+        kind: 'note',
+        id: 'n1',
+        content: [
+          { kind: 'paragraph', id: 'np1', content: [{ text: '计算公式见下：' }] },
+          { kind: 'formula', id: 'nf1', latex: String.raw`\frac{a}{b}`, numbered: true, whereList: [] },
+        ],
+      }],
+    }
+    const labels: Record<string, ResolvedLabel> = {
+      't-note': { label: '表1', xmlId: 'tbl_1', refText: '表1' },
+      n1: { label: '注：', xmlId: 'note_1', refText: '注' },
+      nf1: { label: '(1)', xmlId: 'formula_1', refText: '公式(1)' },
+    }
+    const ctx = createRenderContext(labels, new Map(), {
+      images: {},
+      formulaOmml: { nf1: '<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>' },
+    })
+
+    const xml = renderBlocks(ctx, [tableWithFormulaNote], { scopeKey: 'ch1' })
+    expect(xml).not.toContain('</w:tbl></w:tc>')
+    expect(xml).toContain('</w:tbl><w:p/></w:tc>')
+    expect(() => parseFragment(xml)).not.toThrow()
+
+    const doc: IRDoc = {
+      schemaVersion: 1,
+      meta: { standardType: 'gb', title: '表注公式测试', stdCode: 'GB/T 1—2026' },
+      front: { foreword: [], introduction: [] },
+      body: [{
+        kind: 'chapter',
+        id: 'ch1',
+        secType: 'general',
+        title: [{ text: '计算' }],
+        children: [tableWithFormulaNote],
+      }],
+      appendices: [],
+      bibliography: [],
+    }
+    const resolved = resolve(doc)
+    const { pkg } = renderDocxTraced(doc, resolved.labels, {
+      formulaOmml: { nf1: '<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>' },
+      images: {},
+      stage: 'approval_draft',
+      createdAt: '2026-10-18T00:00:00Z',
+    })
+    const documentXml = pkg.parts['word/document.xml']!
+    expect(documentXml).not.toContain('</w:tbl></w:tc>')
+    expect(documentXml).not.toContain('</w:tbl><w:tbl>')
+    expect(() => assertWellFormed(pkg)).not.toThrow()
+    expect(() => assertChildOrder(pkg)).not.toThrow()
+    expect(() => assertNumberingIntegrity(pkg)).not.toThrow()
+  })
 })
