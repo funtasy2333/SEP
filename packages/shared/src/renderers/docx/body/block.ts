@@ -12,7 +12,7 @@ import { ABSTRACT_NUM_ID, listAbstractNumId, RPR_SONG } from '../numbering'
 import { emitParagraph, formulaSink, warn, type RenderContext } from './context'
 import { plainRun, renderInlines, renderRun, superscriptRun, tabRun } from './inline'
 import { renderFigureImage } from './figure'
-import { renderTableGrid, separateAdjacentTables, type TableGridRenderOptions } from './table'
+import { renderTableGrid, type TableGridRenderOptions } from './table'
 import { resolveTableColumnWidths, TABLE_CELL_SIDE_MARGIN_TWIPS } from './tableColumnWidths'
 import type { TableFlowBudget } from './pageFlow'
 import { indentedWidthMm, listContentWidthMm } from './listWidth'
@@ -206,7 +206,7 @@ function renderContentBlocks(ctx: RenderContext, blocks: IRBlock[], bctx: BlockC
       out += renderBlock(ctx, block, bctx)
     }
   }
-  return separateAdjacentTables(out)
+  return out
 }
 
 function renderNote(ctx: RenderContext, note: IRNote, bctx: BlockCtx, inTable = false): string {
@@ -296,7 +296,7 @@ function tableGridContent(
   return {
     columnCount: columnLayout.widths.length,
     ...(columnLayout.custom ? { gridWidthsTwips: columnLayout.widths } : {}),
-    notesXml: () => separateAdjacentTables(table.notes.map((note) => renderNote(ctx, note, { ...tableBctx, maxWidthMm: noteMaxWidthMm, mixedTableCell: true }, true)).join('')),
+    notesXml: () => table.notes.map((note) => renderNote(ctx, note, { ...tableBctx, maxWidthMm: noteMaxWidthMm, mixedTableCell: true }, true)).join(''),
     footnotesXml: () => orderTableFootnotes(table.footnotes ?? [], ctx.labels).map((footnote) => {
       const resolved = ctx.labels[footnote.id]
       if (!resolved) throw new Error(`renderTable: 表脚注 "${footnote.id}" 在 labels 中没有编号`)
@@ -312,14 +312,14 @@ function tableGridContent(
       const cellMaxWidthMm = Math.max(5, ((cellWidthTwips - 2 * TABLE_CELL_SIDE_MARGIN_TWIPS) * 25.4) / 1440)
       const imageOnly = isImageOnlyCell(cell)
       const cellBctx: BlockCtx = { ...tableBctx, maxWidthMm: cellMaxWidthMm, mixedTableCell: !imageOnly }
-      return separateAdjacentTables(cell.content.map((block) => {
+      return cell.content.map((block) => {
         if (block.kind !== 'paragraph') return renderBlock(ctx, block, cellBctx)
         // 表头统一使用常规字重；源稿导入的直接粗体也要清除，但不能改写编辑器/IR 数据。
         const content = meta.header ? block.content.map(run => ({
           ...run, marks: run.marks?.filter(mark => mark.type !== 'bold'),
         })) : block.content
         return emitParagraph(ctx, imageOnly ? 'SesTableCenter' : styleId, { runsXml: renderInlines(content, ctx.labels, formulaSink(ctx, block.id, cellMaxWidthMm, imageOnly, !imageOnly)) })
-      }).join(''))
+      }).join('')
     },
   }
 }
@@ -469,7 +469,7 @@ function renderBlockContent(ctx: RenderContext, block: IRBlock, bctx: BlockCtx):
     case 'figure':
       return renderFigure(ctx, block, bctx)
     case 'formula':
-      return renderFormula(ctx, block, ctx.resources.formulaOmml[block.id], bctx.maxWidthMm)
+      return renderFormula(ctx, block, ctx.resources.formulaOmml[block.id])
     case 'defList':
       return renderDefList(ctx, block, bctx)
     case 'note':
@@ -489,5 +489,5 @@ function renderBlockContent(ctx: RenderContext, block: IRBlock, bctx: BlockCtx):
 }
 
 export function renderBlocks(ctx: RenderContext, blocks: IRBlock[], bctx: BlockCtx): string {
-  return separateAdjacentTables(blocks.map((b) => renderBlock(ctx, b, bctx)).join(''))
+  return blocks.map((b) => renderBlock(ctx, b, bctx)).join('')
 }

@@ -94,12 +94,6 @@ export interface EmitParagraphOptions {
   framePr?: { xMm: number; yMm: number; widthMm: number }
   /** 段落内容（一串 `<w:r>…</w:r>`），省略/空串 = 空段落（只有编号的段） */
   runsXml?: string
-  /** 段落级对齐覆盖（默认沿用样式定义）。 */
-  jc?: 'left' | 'center' | 'right' | 'both'
-  /** 段落级制表位 `<w:tabs>…</w:tabs>` 覆盖（用于覆盖/清除样式继承制表位）。 */
-  tabsXml?: string
-  /** 段落级段前后行距 `<w:spacing …/>` 覆盖。 */
-  spacingXml?: string
   /** 这段是否为「有效编号段落」（§4.7）：写了 numPr，或样式是属主样式时必须提供 */
   numbered?: { nodeId: NodeId; kind: NumberedParagraphTrace['kind'] }
   /** 无编号但仍需作为目次目标的段落（前言、引言、参考文献标题） */
@@ -140,10 +134,7 @@ export function emitParagraph(ctx: RenderContext, styleId: string, opts: EmitPar
     ['ilvl', `<w:ilvl w:val="${opts.numPr.ilvl}"/>`],
     ['numId', `<w:numId w:val="${opts.numPr.numId}"/>`],
   ])])
-  if (opts.tabsXml) pprChildren.push(['tabs', opts.tabsXml])
-  if (opts.spacingXml) pprChildren.push(['spacing', opts.spacingXml])
   if (opts.indent) pprChildren.push(['ind', `<w:ind w:left="${opts.indent.left}" w:hanging="${opts.indent.hanging}"/>`])
-  if (opts.jc) pprChildren.push(['jc', `<w:jc w:val="${opts.jc}"/>`])
   const bookmark = opts.bookmark ?? (opts.numbered ? ctx.bookmarksByNodeId.get(opts.numbered.nodeId) : undefined)
   const start = bookmark
     ? `<w:bookmarkStart w:id="${bookmark.id}" w:name="${escapeXmlAttr(bookmark.name)}"/>`

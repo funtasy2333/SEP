@@ -636,10 +636,8 @@ P(SesChapter, 标题)。`secType` 只影响内容，不影响版式。悬置段�
 
 ### 5.10 公式（10.4.3）
 
-- 块级公式按 Word 原生 **Display（显示）模式** 输出（不再把制表符或编号与公式放在同一个 `<w:p>` 内，否则 Word 会强制降为行内小字号）：
-  - **无编号公式（或缺 label）**：输出单个居中 `SesFormula` 段落，段落内仅含 `<m:oMathPara>` 包裹的 OMML（不含 `<w:tab/>` 或文本 run）。
-  - **有编号公式**：输出 1 行 3 列无边框固定布局表格（`tblLayout="fixed"`、四向 `tblCellMar` 为 `0`、单元格 `vAlign="center"`）：左列为空 `SesFormula` 占位段（段前后 `0`）；中列独占居中 `SesFormula` 段落且仅含 `<m:oMathPara>`；右列左对齐 `SesFormula` 段落，显式清除从 `SesFormula` 继承的制表位（4677/9355）并设置右列宽位置的右对齐点线制表位，输出 `<w:tab/>` + 宋体全角圆括号编号（见 §4.5）。三列宽度在公式可居中时保持左右列等宽，公式居中显示；若前有数据表或连续出现编号公式，通过 `separateAdjacentTables` 在相邻 `</w:tbl><w:tbl>` 之间插入 1pt 非隐藏极小分隔段（关闭网格吸附），防止 Word 合并相邻表格。
-- `formulaOmml` 缺该公式：按同样结构写 LaTeX 源码文字，记 `formula-missing-omml` warning。
+- 公式段：P(SesFormula, `<w:r><w:tab/></w:r>` + OMML + `<w:r><w:tab/></w:r>` + 编号文字)。编号沿用 Resolver 的数字/字母内容，把外层半角圆括号统一写为中文圆括号「（…）」，整段编号 run 的四类 `rFonts` 均指定宋体，避免英文字母和数字回退为 Times New Roman。`numbered=false` 时只有第一个制表符和 OMML。
+- `formulaOmml` 缺该公式：写 LaTeX 源码文字，记 `formula-missing-omml` warning。
 - 式中：`whereList` 非空时，先 P(SesWhereLabel, 「式中：」)，再每项一段 SesWhereItem：首行起于 420；符号后接一个制表位跳到破折号位置 `d`；「——」后接释义；回行对齐释义起点。`d` = 420 + 本组最长符号宽度 + 210（符号宽按汉字 1 字、ASCII 0.5 字估算）；段落 `tabs` 写 `d`，左缩进 = d + 420（「——」宽 2 字），悬挂 = 左缩进 − 420。
   - 式中符号可以是行内公式（`IRInline.formula`，见 docs/phase7-inline-formula.md）：符号位置直接输出宿主注入的 `<m:oMath>`（`formulaOmml[行内公式 id]`，KaTeX `displayMode:false` 转换），不包 `oMathPara`；缺失时回退为 LaTeX 源码文本并记 `formula-missing-omml`。Word 不测量 OMML，符号宽度由宿主估算并经 `formulaWidths` 传入：基线字符汉字 1、其余 0.5，上下标乘 0.7，`mover/munder` 取基线与标记的较大者，空白（`mspace`）按 em 计（1em 计 1、负宽度计 0），幻影（`mphantom`）按内容计，最后加 0.25 余量；未传入时按 LaTeX 源码保守估算（每个非格式命令计 1 个字符，脚标按全宽）。
 - 正文类位置的行内公式（段落、列项、注、示例、单元格、术语定义、表注、条文脚注、表脚注）同样直接输出 `formulaOmml[行内公式 id]`，位于文字之后、脚注引用之前（与 irToPm 顺序一致）；缺失时回退为 LaTeX 源码并记 `formula-missing-omml`。标题、图表题、术语名、参考文献中的行内公式在导出边界拒绝。
@@ -867,9 +865,9 @@ P(SesFrontTitle, 「前言」/「引言」：「前」「引」的 run 带 `w:sp
 
 KaTeX 报错或转换异常时不传该公式的 OMML，由渲染器按 §5.10 降级，并把错误信息放进 warning。
 
-### 8.4 已知限制（已通过分格原生显示模式解决）
+### 8.4 已知限制（记录在案，不在本系列解决）
 
-与点线编号在同一 `<w:p>` 内的 `<m:oMath>` / `<m:oMathPara>` 会被 Word 强制按**行内样式**排版（分式缩小、∑ 上下限挤到右侧）；且 `[MS-OE376]` §2.1.1800 中 Word 忽略 `<m:f>` 的 `<m:num>`/`<m:den>` 上的 `<m:argSz>`，因此不能依赖 `<m:argSz m:val="1"/>` 绕过。当前实现已于 §5.10 改为将无编号公式输出为纯 `<m:oMathPara>` 段落，将有编号公式拆分为 1×3 无边框固定布局表格，使 `<m:oMathPara>` 独占中列单元格以恢复 Word 原生显示模式，同时由右列点线制表位承载编号。
+与点线编号同一行的公式，Word 一律按**行内样式**排版：分式缩小，∑ 的上下限排在右侧；同段落改用 `m:oMathPara` 也会被降为行内（spike v5）。这是满足 10.4.3「公式与编号之间由『……』连接」的代价。V2 可评估用 `m:limLow`/`m:limUpp` 强制上下限。
 
 ### 8.5 LGPL 合规
 

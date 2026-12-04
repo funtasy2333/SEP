@@ -143,16 +143,9 @@ describe('renderFormula：编号标签', () => {
     { resolverLabel: '（1）', expected: '（1）' },
   ])('将 Resolver 的 $resolverLabel 输出为 $expected，并在编号 run 上显式指定宋体', ({ resolverLabel, expected }) => {
     const { xml, warnings } = renderFormula(resolverLabel)
-    const root = parseXml(`<w:root xmlns:w="${W_NS}" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${xml}</w:root>`)
-    const cells = descendants(root, 'w:tc')
-    expect(cells).toHaveLength(3)
-
-    const formulaPara = findChild(cells[1]!, 'w:p')!
-    expect(findChild(formulaPara, 'm:oMathPara')).toBeDefined()
-    expect(childElements(formulaPara, 'w:r')).toEqual([])
-
-    const labelPara = findChild(cells[2]!, 'w:p')!
-    const runs = childElements(labelPara, 'w:r')
+    const runs = paragraph(xml).children.filter(
+      (child): child is XmlElement => child.kind === 'element' && child.name === 'w:r',
+    )
     const numberRun = runs.find((run) => textContent(run) === expected)
 
     expect(numberRun).toBeDefined()
@@ -167,13 +160,11 @@ describe('renderFormula：编号标签', () => {
     const { xml, warnings } = renderFormula()
     const paragraphXml = paragraph(xml)
 
-    expect(xml).not.toContain('<w:tbl>')
     expect(warnings).toEqual([{
       code: 'label-missing',
       nodeId: 'formula-1',
       message: '公式 "formula-1" 需要编号但 labels 中没有 label，不写编号',
     }])
-    expect(findChild(paragraphXml, 'm:oMathPara')).toBeDefined()
     expect(textContent(paragraphXml)).toContain('x=1')
     expect(textContent(paragraphXml)).not.toContain('（')
   })

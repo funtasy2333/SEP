@@ -90,11 +90,8 @@ SesFigCap │ 图3 │ 交错示例图〔期望图3〕
 SesNoteN │ 注2： │ 条内次条注释〔期望注2：〕
 SesTblCap │ 表2 │ 总体要求示例表〔期望表2〕
 ┆SesTableHeader │ — │
-— │ — │
-┆SesFormula │ — │
-┆SesFormula │ — │ E=mc^2
-┆SesFormula │ — │ ⇥（1）
-SesFormula │ — │ x=y
+SesFormula │ — │ ⇥E=mc^2⇥（1）
+SesFormula │ — │ ⇥x=y
 SesClause2 │ 4.1.1 │ 深度不符样例〔期望4.1.1〕
 SesPara │ — │ 本条 level 字段故意写错。
 SesFigure │ — │ 〔图片缺失〕

@@ -12,18 +12,7 @@ import { buildTableGrid, type GridCell } from './tableGrid'
 import { resolveTableColumnWidths, TABLE_CELL_SIDE_MARGIN_TWIPS } from './tableColumnWidths'
 export { tableGridColumnCount } from './tableGrid'
 import { isImageOnlyCell } from '../../imageLayout'
-import { pPr, rPr, tcBorders, tcPr, tbl, tblBorders, tblPr, tr, trPr, type XmlChild } from '../xml'
-
-const ADJACENT_TABLE_SEPARATOR = `<w:p>${pPr([
-  ['snapToGrid', '<w:snapToGrid w:val="0"/>'],
-  ['spacing', '<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>'],
-  ['rPr', rPr([['sz', '<w:sz w:val="2"/>'], ['szCs', '<w:szCs w:val="2"/>']])],
-])}</w:p>`
-
-/** Word merges immediately adjacent w:tbl elements; insert a 1pt spacer paragraph only when they touch. */
-export function separateAdjacentTables(xml: string): string {
-  return xml.replace(/<\/w:tbl>(?=<w:tbl>)/g, `</w:tbl>${ADJACENT_TABLE_SEPARATOR}`)
-}
+import { tcBorders, tcPr, tbl, tblBorders, tblPr, tr, trPr, type XmlChild } from '../xml'
 
 export type IRTableCell = IRTableRow['cells'][number]
 export type TableCellParagraphStyle = 'SesTableText' | 'SesTableCenter' | 'SesTableHeader'
@@ -133,17 +122,13 @@ function cellXml(
     })
     if (contentXml.trim() === '') {
       contentXml = emitParagraph(ctx, isHeader ? 'SesTableHeader' : 'SesTableCenter')
-    } else {
-      contentXml = ensureCellEndsWithParagraph(contentXml)
+    } else if (!/<\/w:p>\s*$/.test(contentXml)) {
+      // Word requires a final paragraph in a cell after nested tables and other block-level content.
+      contentXml += '<w:p/>'
     }
   }
 
   return `<w:tc>${tcPr(tcPrChildren)}${contentXml}</w:tc>`
-}
-
-/** Word requires a final paragraph in every <w:tc> after nested tables and other block-level content. */
-function ensureCellEndsWithParagraph(contentXml: string): string {
-  return /(?:<\/w:p>|<w:p\/>)\s*$/.test(contentXml) ? contentXml : `${contentXml}<w:p/>`
 }
 
 function noteRowXml(widths: number[], columnCount: number, notesXml: string, kind: 'notes' | 'footnotes'): string {
@@ -158,7 +143,7 @@ function noteRowXml(widths: number[], columnCount: number, notesXml: string, kin
   ])
   return tr([
     ['trPr', trPr([['cantSplit', '<w:cantSplit/>']])],
-    ['tc', `<w:tc>${tcPrXml}${ensureCellEndsWithParagraph(notesXml)}</w:tc>`],
+    ['tc', `<w:tc>${tcPrXml}${notesXml}</w:tc>`],
   ])
 }
 
