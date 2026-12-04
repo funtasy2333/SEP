@@ -68,3 +68,45 @@ it('rejects pending math confirmation when the document becomes unavailable befo
     expect(JSON.stringify(editor.getJSON())).toBe(before)
   } finally { app.unmount(); root.remove() }
 })
+
+it('rejects editing menu commands immediately when unavailable, before editability changes', async () => {
+  const unavailable = ref(false)
+  let core!: StandardEditorCore
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ setup() { core = useStandardEditorCore({ getUnavailable: () => unavailable.value }); return () => h('div') } })
+  app.mount(root)
+  try {
+    await nextTick()
+    const editor = core.editor.value!
+    editor.commands.setContent({ type: 'doc', content: [{ type: 'chapter', attrs: { nodeId: 'chapter' }, content: [
+      { type: 'chapterTitle', content: [{ type: 'text', text: '测试章' }] },
+      { type: 'stdParagraph', attrs: { nodeId: 'paragraph' }, content: [{ type: 'text', text: '正文' }] },
+    ] }] })
+    let pos = -1
+    editor.state.doc.descendants((node, at) => { if (node.attrs.nodeId === 'paragraph') pos = at })
+    editor.commands.setTextSelection(pos + 1)
+    const before = JSON.stringify(editor.getJSON())
+    unavailable.value = true
+    expect(editor.isEditable).toBe(true)
+    const actions = [
+      () => core.handleInsertClause('1'),
+      () => core.handleInsertClauseNoTitle('1'),
+      () => core.handleInsertList('dash'),
+      () => core.handleInsertNote('note'),
+      () => core.handleInsertTermDef('1'),
+      () => core.handleTableCommand('insert'),
+      () => core.handleAddStructure('appendixNorm'),
+    ]
+    for (const apply of actions) {
+      apply()
+      expect(JSON.stringify(editor.getJSON())).toBe(before)
+    }
+    unavailable.value = false
+    editor.setEditable(false)
+    for (const apply of actions) {
+      apply()
+      expect(JSON.stringify(editor.getJSON())).toBe(before)
+    }
+  } finally { app.unmount(); root.remove() }
+})

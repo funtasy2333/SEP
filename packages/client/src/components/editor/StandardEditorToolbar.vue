@@ -35,7 +35,7 @@
     <div class="tbar-group" aria-label="将当前段落设为">
       <span class="tbar-label">设为</span>
       <button class="tbar-btn" title="将当前段落恢复为正文段落" @click="core.insertStdParagraph()">正文</button>
-      <el-dropdown trigger="click" @command="core.handleInsertClause">
+      <el-dropdown v-if="!disabled" trigger="click" @command="core.handleInsertClause">
         <button class="tbar-btn" title="将当前段落或条标题设为所选层级的条">条 <el-icon><ArrowDownIcon /></el-icon></button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -43,7 +43,7 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <el-dropdown trigger="click" @command="core.handleInsertClauseNoTitle">
+      <el-dropdown v-if="!disabled" trigger="click" @command="core.handleInsertClauseNoTitle">
         <button class="tbar-btn" title="将当前段落或条标题设为无题条">无题条 <el-icon><ArrowDownIcon /></el-icon></button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -51,7 +51,7 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <el-dropdown trigger="click" @command="core.handleInsertList">
+      <el-dropdown v-if="!disabled" trigger="click" @command="core.handleInsertList">
         <button class="tbar-btn" title="将当前段落设为列项">列项 <el-icon><ArrowDownIcon /></el-icon></button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -72,7 +72,7 @@
       <span class="tbar-label">插入</span>
       <ReferenceControl :editor="editor" />
       <SourceControl :editor="editor" />
-      <el-dropdown trigger="click" @command="core.handleInsertNote">
+      <el-dropdown v-if="!disabled" trigger="click" @command="core.handleInsertNote">
         <button class="tbar-btn" title="设置注或插入脚注">注 <el-icon><ArrowDownIcon /></el-icon></button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -82,7 +82,7 @@
         </template>
       </el-dropdown>
       <button class="tbar-btn" title="在当前段落后插入示例" @click="core.handleInsertExample('example')">示例</button>
-      <el-dropdown trigger="click" @command="core.handleInsertTermDef">
+      <el-dropdown v-if="!disabled" trigger="click" @command="core.handleInsertTermDef">
         <button class="tbar-btn" title="插入术语条目">术语 <el-icon><ArrowDownIcon /></el-icon></button>
         <template #dropdown>
           <el-dropdown-menu>

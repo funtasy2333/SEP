@@ -391,6 +391,57 @@ it('remote archive blocks a conversion already awaiting confirmation', async () 
   } finally { view.unmount() }
 })
 
+function documentWithToolbarParagraph() {
+  const initial = serverDocument(4)
+  const content = initial.content as any
+  content.content.push({ type: 'chapter', attrs: { nodeId: 'toolbar-chapter' }, content: [
+    { type: 'chapterTitle', content: [{ type: 'text', text: '测试章' }] },
+    { type: 'stdParagraph', attrs: { nodeId: 'toolbar-p' }, content: [{ type: 'text', text: '原有正文' }] },
+  ] })
+  return initial
+}
+
+async function openClauseDropdown(view: View) {
+  let pos = -1
+  view.editor.state.doc.descendants((node: any, at: number) => { if (node.attrs.nodeId === 'toolbar-p') pos = at })
+  expect(pos).toBeGreaterThanOrEqual(0)
+  view.editor.commands.setTextSelection(pos + 1)
+  await settle()
+  view.root.querySelector<HTMLButtonElement>('button[title="将当前段落或条标题设为所选层级的条"]')!.click()
+  await settle()
+  const item = [...document.querySelectorAll<HTMLElement>('.el-dropdown-menu__item')].find(el => el.textContent?.trim() === '一级条')
+  expect(item).toBeTruthy()
+  return item!
+}
+
+it('converts a paragraph from the clause menu while editing', async () => {
+  const view = await mountEditor(documentWithToolbarParagraph())
+  try {
+    const item = await openClauseDropdown(view)
+    item.click()
+    await settle()
+    expect(JSON.stringify(view.editor.getJSON())).toContain('"type":"clause"')
+  } finally { view.unmount() }
+})
+
+it('an open clause menu cannot mutate after a remote archive', async () => {
+  const initial = documentWithToolbarParagraph()
+  const view = await mountEditor(initial)
+  try {
+    const item = await openClauseDropdown(view)
+    const before = JSON.stringify(view.editor.getJSON())
+    server.doc = { ...initial, content: structuredClone(view.editor.getJSON()), revision: 5, archivedAt: '2026-12-04T00:00:00Z' } as any
+    view.source.push(5, 'human', undefined, 'archived')
+    await settle()
+    expect(view.editor.isEditable).toBe(false)
+    item.click()
+    await settle()
+    expect(JSON.stringify(view.editor.getJSON())).toBe(before)
+    expect(view.store.currentDocument?.revision).toBe(5)
+    expect(mocks.api.update).not.toHaveBeenCalled()
+  } finally { view.unmount() }
+})
+
 it('opens archived documents read only and can unarchive to resume editing', async () => {
   const initial = { ...serverDocument(4), archivedAt: '2026-01-01T00:00:00Z' }
   const view = await mountEditor(initial)

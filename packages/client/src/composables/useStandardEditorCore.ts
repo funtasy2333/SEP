@@ -362,7 +362,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   }
 
   function handleAddStructure(command: string) {
-    if (!editor.value) return
+    if (!editor.value?.isEditable || isUnavailable()) return
     const pos = findStructurePositions()
     if (!pos) return
 
@@ -490,10 +490,12 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   }
 
   function handleInsertClause(level: string) {
+    if (!editor.value?.isEditable || isUnavailable()) return
     if (editor.value) warnStructureFailure(setClauseFormat(editor.value, Number(level)))
   }
 
   function handleInsertClauseNoTitle(level: string) {
+    if (!editor.value?.isEditable || isUnavailable()) return
     if (editor.value) warnStructureFailure(setClauseFormat(editor.value, Number(level), false))
   }
 
@@ -663,7 +665,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   }
 
   function handleTableCommand(command: EditorTableCommand) {
-    if (!editor.value) return
+    if (!editor.value?.isEditable || isUnavailable()) return
     const chain = editor.value.chain().focus()
     switch (command) {
       case 'insert': {
@@ -750,6 +752,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   }
 
   function handleInsertList(listType: string) {
+    if (!editor.value?.isEditable || isUnavailable()) return
     if (listType.startsWith('numbering:')) {
       handleListNumbering(listType === 'numbering:continue' ? 'continue' : 'restart')
       return
@@ -772,6 +775,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   }
 
   function handleInsertNote(command: string) {
+    if (!editor.value?.isEditable || isUnavailable()) return
     if (command === 'note') {
       if (editor.value && !editor.value.chain().focus().insertNote().run()) {
         ElMessage.warning('请在段落或列项中设置注；当前选区的原文已保留')
@@ -1033,6 +1037,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
   }
 
   function handleInsertTermDef(level: string) {
+    if (!editor.value?.isEditable || isUnavailable()) return
     const range = getInsertRange()
     if (range === null) {
       ElMessage.warning('请先将光标置于章节内部再插入术语定义')
