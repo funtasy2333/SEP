@@ -455,13 +455,19 @@ it('opens archived documents read only and can unarchive to resume editing', asy
   view.unmount()
 })
 
+it('does not render an archive button in the editor header', async () => {
+  const view = await mountEditor()
+  try {
+    expect([...view.root.querySelectorAll('button')].find(b => b.textContent?.trim() === '归档')).toBeUndefined()
+  } finally { view.unmount() }
+})
+
 it('loads the authoritative archive response before advancing revision when an earlier save event is missing', async () => {
   const view = await mountEditor()
   try {
     const latest = { ...serverDocument(6, '另一页面的新正文', '另一页面的新标题'), archivedAt: '2026-01-01T00:00:00Z' }
-    mocks.api.archive.mockResolvedValue({ data: latest })
-    const button = [...view.root.querySelectorAll('button')].find(b => b.textContent?.trim() === '归档')!
-    button.click()
+    server.doc = latest as any
+    view.source.push(6, 'human', undefined, 'archived')
     await settle()
     expect(view.store.currentDocument?.revision).toBe(6)
     expect(foreword(view.editor)).toBe('另一页面的新正文')
@@ -576,35 +582,38 @@ it('does not expose an invalid committed snapshot after an archived save conflic
   } finally { view.unmount() }
 })
 
-it('disables source, export and validation while an archive response is pending', async () => {
-  const view = await mountEditor()
+it('disables source, export and validation while an unarchive response is pending', async () => {
+  const view = await mountEditor({ ...serverDocument(4), archivedAt: '2026-01-01T00:00:00Z' })
   try {
     const pending = deferred<{ data: unknown }>()
-    mocks.api.archive.mockReturnValue(pending.promise as never)
-    ;[...view.root.querySelectorAll('button')].find(b => b.textContent?.trim() === '归档')!.click()
+    mocks.api.unarchive.mockReturnValue(pending.promise as never)
+    ;[...view.root.querySelectorAll('button')].find(b => b.textContent?.includes('取消归档并编辑'))!.click()
     await flushMicrotasks()
     expect(view.root.querySelector<HTMLButtonElement>('[aria-label="导出"]')?.disabled).toBe(true)
     expect(view.root.querySelector<HTMLButtonElement>('button[title^="查看文档源码"]')?.disabled).toBe(true)
     expect(view.root.querySelector<HTMLButtonElement>('[data-testid="editor-validation-run"]')?.disabled).toBe(true)
-    pending.resolve({ data: { ...serverDocument(5), archivedAt: '2026-01-01T00:00:00Z' } })
+    pending.resolve({ data: { ...serverDocument(5), archivedAt: null } })
     await settle()
+    expect(view.editor.isEditable).toBe(true)
+    expect(view.root.querySelector<HTMLButtonElement>('[aria-label="导出"]')?.disabled).toBe(false)
+    expect(view.root.querySelector<HTMLButtonElement>('button[title^="查看文档源码"]')?.disabled).toBe(false)
   } finally { view.unmount() }
 })
 
-it('handles its own archive event before the transition response without deadlocking', async () => {
-  const view = await mountEditor()
+it('handles its own unarchive event before the transition response without deadlocking', async () => {
+  const view = await mountEditor({ ...serverDocument(4), archivedAt: '2026-01-01T00:00:00Z' })
   try {
-    const latest = { ...serverDocument(5, '服务端提交正文'), archivedAt: '2026-01-01T00:00:00Z' }
-    mocks.api.archive.mockImplementation(async () => {
+    const latest = { ...serverDocument(5, '服务端提交正文'), archivedAt: null }
+    mocks.api.unarchive.mockImplementation(async () => {
       server.doc = latest as any
-      view.source.push(5, 'human', undefined, 'archived')
+      view.source.push(5, 'human', undefined, 'unarchived')
       return { data: latest }
     })
-    ;[...view.root.querySelectorAll('button')].find(b => b.textContent?.trim() === '归档')!.click()
+    ;[...view.root.querySelectorAll('button')].find(b => b.textContent?.includes('取消归档并编辑'))!.click()
     await settle()
     expect(view.store.currentDocument?.revision).toBe(5)
     expect(foreword(view.editor)).toBe('服务端提交正文')
-    expect(view.editor.isEditable).toBe(false)
+    expect(view.editor.isEditable).toBe(true)
   } finally { view.unmount() }
 })
 
