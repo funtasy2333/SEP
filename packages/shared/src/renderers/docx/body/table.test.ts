@@ -309,3 +309,60 @@ describe('自定义列宽到Word网格', () => {
     expect(gridWidths(render(ir).xml)).toEqual([2381, 4762, 7144])
   })
 })
+
+describe('单元格垂直对齐（默认居中与优先级）', () => {
+  const vAlignOf = (tc: XmlElement) =>
+    findChild(findChild(tc, 'w:tcPr')!, 'w:vAlign')?.attrs['w:val']
+
+  it('未显式指定时，表头、普通数据格及补齐空占位格均输出垂直居中 w:vAlign="center"', () => {
+    const ir = table({
+      rows: [
+        { id: 'h', cells: [cell('h1', '表头1', { header: true }), cell('h2', '表头2', { header: true })] },
+        { id: 'd', cells: [cell('d1', '文本')] }, // 缺第 2 列由 filler 补齐
+      ],
+    })
+    const xml = render(ir).xml
+    const tbl = findChild(root(xml), 'w:tbl')!
+    const rows = childrenNamed(tbl, 'w:tr')
+    expect(rows.map((trEl) => childrenNamed(trEl, 'w:tc').map(vAlignOf))).toEqual([
+      ['center', 'center'],
+      ['center', 'center'],
+    ])
+    assertChildOrder({
+      parts: { 'word/document.xml': `<w:document xmlns:w="${W_NS}"><w:body>${xml}</w:body></w:document>` },
+      binaries: {},
+      warnings: [],
+    })
+  })
+
+  it('尊重显式 verticalAlign 优先级：cell > row > column > table', () => {
+    const ir = table({
+      headerRowCount: 0,
+      style: { verticalAlign: 'bottom' },
+      columns: [{ verticalAlign: 'top' }, {}],
+      rows: [
+        {
+          id: 'r1',
+          style: { verticalAlign: 'middle' },
+          cells: [
+            cell('c11', '单元格覆盖', { style: { verticalAlign: 'bottom' } }),
+            cell('c12', '继承行'),
+          ],
+        },
+        {
+          id: 'r2',
+          cells: [
+            cell('c21', '继承列'),
+            cell('c22', '继承表'),
+          ],
+        },
+      ],
+    })
+    const tbl = findChild(root(render(ir).xml), 'w:tbl')!
+    const rows = childrenNamed(tbl, 'w:tr')
+    expect(rows.map((trEl) => childrenNamed(trEl, 'w:tc').map(vAlignOf))).toEqual([
+      ['bottom', 'center'],
+      ['top', 'bottom'],
+    ])
+  })
+})

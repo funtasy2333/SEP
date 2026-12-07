@@ -46,9 +46,12 @@ try {
     await page.evaluate(() => { document.querySelector('.editor-content').style.width = '666px' })
     await page.screenshot({ path: process.env.SES_SCREENSHOT, fullPage: true })
   }
-  // A regular table with nominal widths keeps those widths, and resizing changes
-  // the editor's colwidth without changing the nominal column model.
+  // A regular table with nominal widths keeps those widths, and bounded resizing
+  // redistributes adjacent columns within the 624px page width without touching nominal columns.
   await page.evaluate(() => {
+    const el = document.querySelector('.editor-content')
+    el.style.width = ''
+    el.style.padding = ''
     const cell = text => ({ type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })
     window.editor.commands.setContent({ type: 'doc', content: [{ type: 'stdTable', attrs: { columns: [
       { width: 40, widthUnit: '%' }, { width: 60, widthUnit: '%' },
@@ -65,11 +68,28 @@ try {
   await page.mouse.down()
   await page.mouse.move(original.x + original.width + 48, original.y + original.height / 2, { steps: 5 })
   await page.mouse.up()
-  const after = await page.evaluate(() => ({ json: window.editor.getJSON(), width: document.querySelector('tr:first-child td:first-child').getBoundingClientRect().width }))
+  const after = await page.evaluate(() => ({
+    json: window.editor.getJSON(),
+    width: document.querySelector('tr:first-child td:first-child').getBoundingClientRect().width,
+    tableWidth: document.querySelector('.std-table-wrapper table').getBoundingClientRect().width,
+  }))
   assert.ok(after.width > original.width + 20, 'drag should increase the first column')
+  assert.ok(after.tableWidth <= 624 + 1, `bounded drag must stay within 624px page width, got ${after.tableWidth}`)
   assert.deepEqual(after.json.content[0].attrs.columns, [{ width: 40, widthUnit: '%' }, { width: 60, widthUnit: '%' }])
-  assert.ok(after.json.content[0].content[1].content[0].content[0].attrs.colwidth[0] > 0, 'drag stores a pixel width')
-  console.log('nominal and dragged widths', original.width, after.width)
+  const col0 = after.json.content[0].content[1].content[0].content[0].attrs.colwidth[0]
+  const col1 = after.json.content[0].content[1].content[0].content[1].attrs.colwidth[0]
+  assert.equal(col0 + col1, 624, 'bounded drag keeps portrait sum equal to 624px')
+
+  // Rightmost outer border drag must be a no-op
+  const rightCell = await page.locator('tr:first-child td:nth-child(2)').boundingBox()
+  await page.mouse.move(rightCell.x + rightCell.width - 2, rightCell.y + rightCell.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(rightCell.x + rightCell.width + 60, rightCell.y + rightCell.height / 2, { steps: 5 })
+  await page.mouse.up()
+  const afterRightEdgeDrag = await page.evaluate(() => window.editor.getJSON())
+  assert.deepEqual(afterRightEdgeDrag, after.json, 'dragging rightmost outer table border must not change column widths')
+  console.log('nominal and bounded dragged widths', original.width, after.width, [col0, col1])
+
   await page.evaluate(() => {
     const json = window.editor.getJSON()
     for (const row of json.content[0].content[1].content) {
@@ -83,6 +103,19 @@ try {
   assert.ok(wide.tableWrapperScroll > wide.tableWrapperClient, 'oversized table should scroll inside .tableWrapper')
   assert.ok(wide.editorScroll <= wide.editorClient + 1, 'paper .editor-content must not overflow horizontally')
   console.log('explicit oversized width', wide.table, 'in', wide.wrapper, 'scroll', wide.tableWrapperScroll)
+
+  // Dragging inner border of an oversized table converges total width back within 624px
+  await page.evaluate(() => {
+    const tw = document.querySelector('.std-table-wrapper > .tableWrapper')
+    if (tw) tw.scrollLeft = tw.scrollWidth
+  })
+  const oversizedFirst = await page.locator('tr:first-child td:first-child').boundingBox()
+  await page.mouse.move(oversizedFirst.x + oversizedFirst.width - 2, oversizedFirst.y + oversizedFirst.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(oversizedFirst.x + oversizedFirst.width - 40, oversizedFirst.y + oversizedFirst.height / 2, { steps: 5 })
+  await page.mouse.up()
+  const converged = await measure()
+  assert.ok(converged.table <= 624 + 1, `dragging oversized table should converge back <= 624px, got ${converged.table}`)
 
   async function assertPreviewCannotResizeColumns() {
     const cell = await page.locator('.tableWrapper[data-landscape-scale] tr:first-child td:first-child').boundingBox()

@@ -625,7 +625,7 @@ describe('EditorView 右侧表格浮窗与纵向列宽', () => {
     }
   })
 
-  it('在纵向表格中支持均分 662px 列宽、自动列宽（含清空 columns）及单步撤销，且框选多单元格合并时不丢选区', async () => {
+  it('在纵向表格中支持均分 624px 列宽、自动列宽（含清空 columns）及单步撤销，且框选多单元格合并时不丢选区', async () => {
     const view = await mountEditor()
     try {
       const { editor } = view
@@ -688,12 +688,12 @@ describe('EditorView 右侧表格浮窗与纵向列宽', () => {
         return found
       }
 
-      // 1. 点击「均分列宽」-> 662px 均分 3 列为 [220, 221, 221]
+      // 1. 点击「均分列宽」-> 624px 均分 3 列为 [208, 208, 208]
       const evenBtn = view.root.querySelector<HTMLButtonElement>('[data-testid="table-panel-even-width"]')!
       expect(evenBtn).not.toBeNull()
       evenBtn.click()
       await flush()
-      expect(getStdTableGridColwidths(findStdTable())!.widths).toEqual([220, 221, 221])
+      expect(getStdTableGridColwidths(findStdTable())!.widths).toEqual([208, 208, 208])
 
       // 2. 点击「自动列宽」-> 清空 colwidth 与 stdTable.attrs.columns
       const autoBtn = view.root.querySelector<HTMLButtonElement>('[data-testid="table-panel-auto-width"]')!
@@ -705,7 +705,7 @@ describe('EditorView 右侧表格浮窗与纵向列宽', () => {
       // 3. 单步撤销恢复 colwidth 与 columns
       editor.commands.undo()
       await flush()
-      expect(getStdTableGridColwidths(findStdTable())!.widths).toEqual([220, 221, 221])
+      expect(getStdTableGridColwidths(findStdTable())!.widths).toEqual([208, 208, 208])
       expect(findStdTable().attrs.columns).toEqual([
         { width: 20, widthUnit: '%' },
         { width: 30, widthUnit: '%' },

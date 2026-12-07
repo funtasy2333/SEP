@@ -49,7 +49,7 @@ defineProps<{
   background: var(--ses-paper);
   border: 1px solid var(--ses-paper-edge);
   border-radius: var(--ses-r-xl);
-  padding: 56px 72px;
+  padding: 56px 91px;
   box-shadow: var(--ses-shadow-paper);
   position: relative;
   overflow: hidden;
@@ -124,7 +124,7 @@ defineProps<{
 
 .editor-content :deep(.tiptap table) {
   border-collapse: collapse;
-  border: 2px solid #000;
+  border: 1.5px solid #000;
   width: 100%;
   margin: 16px 0;
 }
@@ -195,11 +195,13 @@ defineProps<{
 
 .editor-content :deep(.tiptap table td),
 .editor-content :deep(.tiptap table th) {
-  border: 1px solid #000;
-  padding: 8px 12px;
+  border: 0.75px solid #000;
+  padding: 5px 7px;
   min-width: 60px;
-  font-family: var(--ses-font-ui);
-  font-size: 13px;
+  font-family: var(--ses-font-zh-song);
+  font-size: 12px;
+  line-height: 1.5;
+  vertical-align: middle;
 }
 
 /* 合并单元格的最小宽度不能按每个可见单元格叠加：
@@ -208,19 +210,19 @@ defineProps<{
 .editor-content :deep(.tiptap .std-table-wrapper table td),
 .editor-content :deep(.tiptap .std-table-wrapper table th) {
   min-width: 0;
-  padding-inline: 4px;
   overflow-wrap: anywhere;
 }
 
-/* 表格内普通段落不继承正文首行两字缩进。 */
+/* 表格内普通段落不继承正文首行两字缩进，且移除垂直间距以对齐 DOCX。 */
 .editor-content :deep(.tiptap table td > p),
 .editor-content :deep(.tiptap table th > p),
 .editor-content :deep(.tiptap .std-table-cell-content > p) {
   text-indent: 0;
+  margin: 0;
 }
 
 .editor-content :deep(.tiptap table th) {
-  background: var(--ses-surface-2);
+  background: transparent;
   font-weight: 400;
   text-align: center;
 }

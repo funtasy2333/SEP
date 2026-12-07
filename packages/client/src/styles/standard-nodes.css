@@ -278,7 +278,20 @@
 
 /* 标准表格 */
 .tiptap tr.std-table-header-end {
-  border-bottom: 2px solid #000;
+  border-bottom: 1.5px solid #000;
+}
+
+.tiptap tr.std-table-header-end > th,
+.tiptap tr.std-table-header-end > td {
+  border-bottom: 1.5px solid #000;
+}
+
+.tiptap .std-table-wrapper table td {
+  text-align: left;
+}
+
+.tiptap .std-table-wrapper table td.ses-table-cell-numeric {
+  text-align: center;
 }
 
 .std-table-wrapper {

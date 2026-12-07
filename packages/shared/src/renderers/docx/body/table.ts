@@ -11,7 +11,6 @@ import { emitParagraph, type RenderContext } from './context'
 import { buildTableGrid, type GridCell } from './tableGrid'
 import { resolveTableColumnWidths, TABLE_CELL_SIDE_MARGIN_TWIPS } from './tableColumnWidths'
 export { tableGridColumnCount } from './tableGrid'
-import { isImageOnlyCell } from '../../imageLayout'
 import { pPr, rPr, tcBorders, tcPr, tbl, tblBorders, tblPr, tr, trPr, type XmlChild } from '../xml'
 
 const ADJACENT_TABLE_SEPARATOR = `<w:p>${pPr([
@@ -61,7 +60,30 @@ export interface TableGridRenderOptions {
 const STRONG_BORDER = 8
 const INNER_BORDER = 4
 
-const NUMERIC_CELL_TEXT = /^[\d\s.,±%~—-]+$/
+export const NUMERIC_CELL_TEXT = /^[\d\s.,±%~—-]+$/
+
+export function isNumericTableCellText(text: string): boolean {
+  return text.trim() !== '' && NUMERIC_CELL_TEXT.test(text)
+}
+
+function mapVerticalAlign(value: string | undefined): 'top' | 'center' | 'bottom' | undefined {
+  if (value === 'top' || value === 'bottom') return value
+  if (value === 'middle' || value === 'center') return 'center'
+  return undefined
+}
+
+export function resolveCellVerticalAlign(
+  table: IRTable,
+  row: IRTableRow | undefined,
+  cell: IRTableCell | undefined,
+  columnIndex: number,
+): 'top' | 'center' | 'bottom' {
+  return mapVerticalAlign(cell?.style?.verticalAlign)
+    ?? mapVerticalAlign(row?.style?.verticalAlign)
+    ?? mapVerticalAlign(table.columns?.[columnIndex]?.verticalAlign)
+    ?? mapVerticalAlign(table.style?.verticalAlign)
+    ?? 'center'
+}
 
 /**
  * Table cell text is deliberately narrow: composite content is left aligned unless the cell is a
@@ -99,6 +121,8 @@ function cellWidth(widths: number[], columnIndex: number, colspan: number): numb
 
 function cellXml(
   ctx: RenderContext,
+  table: IRTable,
+  tableRow: IRTableRow | undefined,
   gridCell: GridCell,
   widths: number[],
   rowIndex: number,
@@ -121,10 +145,13 @@ function cellXml(
   if (gridCell.kind === 'continuation') {
     contentXml = '<w:p/>'
   } else if (gridCell.kind === 'filler') {
+    const vAlign = resolveCellVerticalAlign(table, tableRow, undefined, gridCell.columnIndex)
+    tcPrChildren.push(['vAlign', `<w:vAlign w:val="${vAlign}"/>`])
     contentXml = emitParagraph(ctx, rowIndex < headerRowCount ? 'SesTableHeader' : 'SesTableCenter')
   } else {
     const origin = gridCell.origin!
-    if (isImageOnlyCell(origin.cell)) tcPrChildren.push(['vAlign', '<w:vAlign w:val="center"/>'])
+    const vAlign = resolveCellVerticalAlign(table, tableRow, origin.cell, origin.columnIndex)
+    tcPrChildren.push(['vAlign', `<w:vAlign w:val="${vAlign}"/>`])
     const isHeader = origin.cell.header || rowIndex < headerRowCount
     contentXml = options.renderCell(origin.cell, tableCellParagraphStyle(origin.cell, isHeader), {
       rowIndex,
@@ -203,7 +230,8 @@ export function renderTableGrid(ctx: RenderContext, table: IRTable, options: Tab
     ])
     const rowChildren = [] as Array<readonly [string, string]>
     rowChildren.push(['trPr', trPrXml])
-    for (const cell of cells) rowChildren.push(['tc', cellXml(ctx, cell, widths, rowIndex, headerRowCount, options)])
+    const tableRow = table.rows[rowIndex]
+    for (const cell of cells) rowChildren.push(['tc', cellXml(ctx, table, tableRow, cell, widths, rowIndex, headerRowCount, options)])
     return tr(rowChildren)
   })
   const notes = (typeof options.notesXml === 'function' ? options.notesXml() : options.notesXml)?.trim() ?? ''
