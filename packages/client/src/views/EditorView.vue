@@ -90,7 +90,6 @@
           </button>
         </div>
 
-        <el-button v-if="!isArchived" :disabled="documentUnavailable || writeLocked" @click="handleArchive">归档</el-button>
         <el-button type="primary" aria-label="导出" :disabled="archiving" @click="handleExport">
           <el-icon><Download /></el-icon>
           <span>导出</span>
@@ -1408,25 +1407,6 @@ async function adoptLifecycleResponse(doc: DocumentData, cause = externalCauseOf
   if (!writeLocked.value && !saveConflict.value) editor.value?.setEditable(true, false)
 }
 
-async function handleArchive() {
-  const id = store.currentDocument?.id
-  if (!id || writeLocked.value || documentUnavailable.value || exportingFormat.value !== null || sesScopeResolver) return
-  if (settingsDirty.value) { await handleSettingsSave(); if (settingsDirty.value) return }
-  if (dirty.value && !await handleSave()) return
-  await store.waitForPendingUpdates(id)
-  if (documentId.value !== id || store.currentDocument?.id !== id || dirty.value || settingsDirty.value || saveConflict.value || persistenceOperation.value !== null || writeLocked.value || documentUnavailable.value || exportingFormat.value !== null || sesScopeResolver) return
-  archiving.value = true
-  editor.value?.setEditable(false, false)
-  try {
-    const doc = await store.archiveDocument(id, false)
-    await adoptLifecycleResponse(doc)
-  } catch (error) {
-    ElMessage.error(`归档失败：${error instanceof Error ? error.message : String(error)}`)
-  } finally {
-    archiving.value = false
-    if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) editor.value?.setEditable(true, false)
-  }
-}
 async function handleUnarchive() {
   const id = store.currentDocument?.id
   if (!id || archiving.value || pendingArchiveRead.value || documentUnavailable.value || !isArchived.value || exportingFormat.value !== null || sesScopeResolver) return
