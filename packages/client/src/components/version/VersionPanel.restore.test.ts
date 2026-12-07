@@ -75,7 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('回滚确认取消不报错；确认后实际设置内容失败要显示失败并保留编辑器内容', async () => {
+it('回退确认取消不报错；确认后实际设置内容失败要显示失败并保留编辑器内容', async () => {
   const editor = new Editor({ extensions: createEditorExtensions(), content: createWp6Fixture() })
   editor.commands.insertContent('本地未保存正文')
   const beforeRestore = editor.getJSON()
@@ -87,7 +87,7 @@ it('回滚确认取消不报错；确认后实际设置内容失败要显示失�
   const messageError = vi.spyOn(ElMessage, 'error').mockImplementation(() => undefined as any)
   try {
     const restore = () => [...view.root.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent?.trim() === '回滚')!.click()
+      .find(button => button.textContent?.trim() === '回退')!.click()
 
     confirm.mockRejectedValueOnce('cancel')
     restore()
@@ -102,7 +102,7 @@ it('回滚确认取消不报错；确认后实际设置内容失败要显示失�
     await flushMicrotasks()
     expect(setContent).toHaveBeenCalledOnce()
     expect(messageError).toHaveBeenCalledOnce()
-    expect(String(messageError.mock.calls[0]?.[0])).toContain('回滚失败')
+    expect(String(messageError.mock.calls[0]?.[0])).toContain('回退失败')
     expect(editor.getJSON()).toEqual(beforeRestore)
     expect(editor.state).toBe(stateBeforeRestore)
     expect(editor.state.selection.from).toBe(beforeSelection)
@@ -116,14 +116,14 @@ it('回滚确认取消不报错；确认后实际设置内容失败要显示失�
   }
 })
 
-it('文档不可用时禁用版本保存与回滚，并由动作入口再次拒绝', async () => {
+it('文档不可用时禁用版本保存与回退，并由动作入口再次拒绝', async () => {
   const setContent = vi.fn()
   const view = await mountPanel(setContent, true)
   const confirm = vi.spyOn(ElMessageBox, 'confirm')
   try {
     const buttons = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
     const save = buttons.find(button => button.textContent?.trim() === '保存版本')!
-    const rollback = buttons.find(button => button.textContent?.trim() === '回滚')!
+    const rollback = buttons.find(button => button.textContent?.trim() === '回退')!
     expect(save.disabled).toBe(true)
     expect(rollback.disabled).toBe(true)
 
@@ -149,7 +149,7 @@ it('恢复确认等待期间文档变为不可用时，不再替换编辑器正�
   const confirm = vi.spyOn(ElMessageBox, 'confirm').mockImplementationOnce(() => confirmation as any)
   try {
     const rollback = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent?.trim() === '回滚')!
+      .find(button => button.textContent?.trim() === '回退')!
     rollback.click()
     await flushMicrotasks()
     expect(confirm).toHaveBeenCalledOnce()
@@ -173,7 +173,7 @@ it('版本详情读取期间文档变为不可用时，不再安装旧版本内�
   mocks.versionStore.sortedVersions[0]!.content = undefined
   try {
     const rollback = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent?.trim() === '回滚')!
+      .find(button => button.textContent?.trim() === '回退')!
     rollback.click()
     await flushMicrotasks()
     expect(confirm).toHaveBeenCalledOnce()

@@ -833,7 +833,7 @@ describe('SES 文档包 HTTP 服务端验收', () => {
         (version) => version.note === '导入 .ses 文档包',
       );
       expect(importRecord).toMatchObject({
-        versionNo: '1.3',
+        versionNo: '2.2',
         stage: 'send_for_review',
         content: contentB,
         baseContent: initialContent,
@@ -848,7 +848,7 @@ describe('SES 文档包 HTTP 服务端验收', () => {
         (version) => version.uid === B_VERSION_UID,
       );
       expect(importedBVersion).toMatchObject({
-        versionNo: '1.2',
+        versionNo: '2.1',
         note: '原版本号 1.1；B 端新增版本',
         stage: 'send_for_review',
         content: contentB,

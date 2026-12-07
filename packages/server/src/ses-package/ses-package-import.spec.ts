@@ -461,6 +461,7 @@ describe('POST /api/documents/import/ses', () => {
           note: '已有身份的内容不得覆盖',
         }),
         packageVersion(ADDED_VERSION_UID, '1.0', {
+          stage: 'review_draft',
           note: '新增版本备注',
         }),
         packageVersion('a0000000-0000-4000-8000-000000000013', '8.0'),
@@ -531,7 +532,7 @@ describe('POST /api/documents/import/ses', () => {
       (version) => version.note === '导入 .ses 文档包',
     );
     expect(importRecord).toMatchObject({
-      versionNo: '2.3',
+      versionNo: '3.1',
       stage: 'review_draft',
       content: pkg.document.content,
       baseContent: localContent,
@@ -546,7 +547,7 @@ describe('POST /api/documents/import/ses', () => {
     const importedCollision = versionsAfterFirst.find(
       (version) => version.uid === ADDED_VERSION_UID,
     );
-    expect(importedCollision?.versionNo).toBe('2.2');
+    expect(importedCollision?.versionNo).toBe('3.0');
     expect(importedCollision?.note).toContain('原版本号 1.0');
     expect(importedCollision?.note).toContain('新增版本备注');
     expect(

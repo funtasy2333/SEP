@@ -222,3 +222,36 @@ it('版本创建失败：不写文档，提示失败', async () => {
     view.unmount()
   }
 })
+
+it('打开时同步文档阶段，阶段变化更新自动建议但保留手动输入', async () => {
+  mocks.versionStore.getNextVersionNo.mockImplementation((stage?: string) => stage === 'review_draft' ? '2.0' : '1.3')
+  const view = await mountPanel()
+  try {
+    mocks.documentStore.currentDocument.stage = 'review_draft'
+    view.root.querySelector<HTMLButtonElement>('.header-actions button')!.click()
+    await flushMicrotasks()
+    const dialog = document.body.querySelector<HTMLElement>('.el-dialog')!
+    const input = dialog.querySelector<HTMLInputElement>('.el-input input')!
+    expect(input.value).toBe('2.0')
+    expect(mocks.versionStore.getNextVersionNo).toHaveBeenLastCalledWith('review_draft')
+    const selectStage = async (label: string) => {
+      dialog.querySelector<HTMLElement>('.el-select')!.click()
+      await flushMicrotasks()
+      const option = [...document.body.querySelectorAll<HTMLElement>('.el-select-dropdown__item')]
+        .find(item => item.textContent?.trim() === label)!
+      option.click()
+      await flushMicrotasks()
+    }
+    await selectStage('工作草案')
+    expect(input.value).toBe('1.3')
+    input.value = '7.7'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushMicrotasks()
+    await selectStage('送审稿')
+    expect(input.value).toBe('7.7')
+  } finally {
+    mocks.documentStore.currentDocument.stage = 'working_draft'
+    mocks.versionStore.getNextVersionNo.mockImplementation(() => '1.3')
+    view.unmount()
+  }
+})

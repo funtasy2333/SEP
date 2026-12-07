@@ -5,8 +5,13 @@ import request from 'supertest';
 import { DocumentEntity } from '../document/document.entity';
 import { DocumentModule } from '../document/document.module';
 import { VersionEntity } from './version.entity';
+import { DataSource } from 'typeorm';
 import { VersionModule } from './version.module';
-import { MAX_CLIENT_LENGTH, nextVersionNo } from './version.service';
+import {
+  MAX_CLIENT_LENGTH,
+  nextVersionNo,
+  VersionService,
+} from './version.service';
 
 interface VersionBody {
   id: number;
@@ -101,6 +106,41 @@ describe('版本来源字段', () => {
     },
   );
 
+  it('AI 按最新版本的阶段续编，手动创建保留显式版本号', async () => {
+    await reply<VersionBody>(
+      http
+        .post('/api/versions')
+        .send(versionBody({ versionNo: '9.9', stage: 'working_draft' })),
+      201,
+    );
+    await reply<VersionBody>(
+      http
+        .post('/api/versions')
+        .send(versionBody({ versionNo: '2.4', stage: 'working_draft' })),
+      201,
+    );
+    const service = app.get(VersionService);
+    const source = app.get(DataSource);
+    const created = await source.transaction((manager) =>
+      service.createForAiWrite(manager, {
+        documentId,
+        stage: 'review_draft',
+        content: { type: 'doc', content: [] },
+        baseContent: { type: 'doc', content: [] },
+        client: null,
+        note: 'AI',
+      }),
+    );
+    expect(created.versionNo).toBe('3.0');
+    const manual = await reply<{ versionNo: string }>(
+      http
+        .post('/api/versions')
+        .send(versionBody({ versionNo: 'custom', stage: 'published' })),
+      201,
+    );
+    expect(manual.versionNo).toBe('custom');
+  });
+
   it('非法 source 或 client 返回 400，且不创建版本', async () => {
     for (const source of ['AI', 'robot', '', 1, null, ['ai']]) {
       await http
@@ -127,24 +167,83 @@ describe('版本来源字段', () => {
 
 describe('nextVersionNo（与 client 的 getNextVersionNo 同一规则）', () => {
   it('还没有版本时为 1.0', () => {
-    expect(nextVersionNo(undefined)).toBe('1.0');
+    expect(nextVersionNo(undefined, 'working_draft')).toBe('1.0');
   });
 
   it('取最新一条的 major.minor，minor 加 1（按数值，不按字符串）', () => {
-    expect(nextVersionNo('1.0')).toBe('1.1');
-    expect(nextVersionNo('1.9')).toBe('1.10');
-    expect(nextVersionNo('2.15')).toBe('2.16');
-    expect(nextVersionNo('3.4')).toBe('3.5');
+    expect(
+      nextVersionNo(
+        { versionNo: '1.0', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('1.1');
+    expect(
+      nextVersionNo(
+        { versionNo: '1.9', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('1.10');
+    expect(
+      nextVersionNo(
+        { versionNo: '2.15', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('2.16');
+    expect(
+      nextVersionNo(
+        { versionNo: '3.4', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('3.5');
   });
 
   it('不规范的版本号与 client 的容错一致：major 取不到按 1，minor 取不到按 0', () => {
-    expect(nextVersionNo('3')).toBe('3.1');
-    expect(nextVersionNo('v2.3')).toBe('1.4');
-    expect(nextVersionNo('abc')).toBe('1.1');
-    expect(nextVersionNo('0.5')).toBe('1.6');
-    expect(nextVersionNo('2.x')).toBe('2.1');
+    expect(
+      nextVersionNo(
+        { versionNo: '3', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('3.1');
+    expect(
+      nextVersionNo(
+        { versionNo: 'v2.3', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('1.4');
+    expect(
+      nextVersionNo(
+        { versionNo: 'abc', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('1.1');
+    expect(
+      nextVersionNo(
+        { versionNo: '0.5', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('1.6');
+    expect(
+      nextVersionNo(
+        { versionNo: '2.x', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('2.1');
     // 多余的段被忽略。
-    expect(nextVersionNo('1.2.3')).toBe('1.3');
+    expect(
+      nextVersionNo(
+        { versionNo: '1.2.3', stage: 'working_draft' },
+        'working_draft',
+      ),
+    ).toBe('1.3');
+  });
+
+  it('阶段变化时递增主版本并重置次版本', () => {
+    expect(
+      nextVersionNo(
+        { versionNo: '2.9', stage: 'working_draft' },
+        'review_draft',
+      ),
+    ).toBe('3.0');
   });
 
   it('client 长度上限为 200（operations 接口沿用）', () => {

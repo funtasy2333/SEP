@@ -343,3 +343,19 @@ describe('createVersion 与进行中的刷新交错', () => {
     expect(ids(store.versions)).toEqual([3])
   })
 })
+
+describe('版本排序和编号', () => {
+  it('时间相同时按 id 倒序，编号取最新快照而非最大版本号', () => {
+    const store = useVersionStore()
+    expect(store.getNextVersionNo('working_draft')).toBe('1.0')
+    store.versions = [
+      version(1, 7, { versionNo: '9.8', createdAt: '2026-10-01T00:00:00Z' }),
+      version(2, 7, { versionNo: '1.4', createdAt: '2026-10-02T00:00:00Z' }),
+      version(3, 7, { versionNo: '2.6', createdAt: '2026-10-02T00:00:00Z', stage: 'review_draft' }),
+    ]
+    expect(ids(store.sortedVersions)).toEqual([3, 2, 1])
+    expect(store.getNextVersionNo('review_draft')).toBe('2.7')
+    expect(store.getNextVersionNo('working_draft')).toBe('3.0')
+    expect(store.getNextVersionNo()).toBe('2.7')
+  })
+})
