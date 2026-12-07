@@ -8,6 +8,7 @@
 
 import {
   DOCUMENT_OPERATION_NAMES,
+  TABLE_PATCH_ACTIONS,
   type DeleteOperation,
   type DocumentOperation,
   type DocumentOperationIssue,
@@ -16,7 +17,10 @@ import {
   type InsertOperation,
   type InsertPosition,
   type MoveOperation,
+  type PatchTableOperation,
   type ReplaceOperation,
+  type TablePatch,
+  type TablePatchAction,
 } from './types'
 
 type Obj = Record<string, unknown>
@@ -29,6 +33,22 @@ const OPERATION_FIELDS: Record<DocumentOperationName, readonly string[]> = {
   replace: ['op', 'nodeId', 'content', 'acceptLoss'],
   delete: ['op', 'nodeId'],
   move: ['op', 'nodeId', 'parent', 'position'],
+  patch_table: ['op', 'nodeId', 'patches'],
+}
+
+/** 各 TablePatch action 支持的字段（含 `action`）。 */
+const PATCH_ACTION_FIELDS: Record<TablePatchAction, readonly string[]> = {
+  set_cell: ['action', 'row', 'col', 'content'],
+  insert_row: ['action', 'at', 'cells', 'header'],
+  delete_row: ['action', 'row'],
+  add_note: ['action', 'content', 'at'],
+  update_note: ['action', 'index', 'content'],
+  delete_note: ['action', 'index'],
+  add_footnote: ['action', 'id', 'content'],
+  update_footnote: ['action', 'footnoteId', 'content'],
+  delete_footnote: ['action', 'footnoteId', 'removeRefs'],
+  set_caption: ['action', 'caption', 'captionEn'],
+  set_unit: ['action', 'unit'],
 }
 
 const POSITION_HINT = "'start'、'end'、{ \"before\": nodeId } 或 { \"after\": nodeId }"
@@ -89,6 +109,188 @@ function requiredString(
     return undefined
   }
   return value
+}
+
+function requiredInt(
+  obj: Obj, key: string, index: number, path: string, what: string, issues: DocumentOperationIssue[],
+): number | undefined {
+  const value = obj[key]
+  if (value === undefined) {
+    issues.push(issue(index, `${path}.${key}`, 'missing-field', `缺少「${key}」（${what}）`))
+    return undefined
+  }
+  if (typeof value !== 'number') {
+    issues.push(issue(index, `${path}.${key}`, 'invalid-type', `「${key}」必须是整数（${what}）`))
+    return undefined
+  }
+  if (!Number.isInteger(value)) {
+    issues.push(issue(index, `${path}.${key}`, 'invalid-value', `「${key}」必须是整数（${what}）`))
+    return undefined
+  }
+  return value
+}
+
+function parseAt(
+  value: unknown, index: number, path: string, required: boolean, issues: DocumentOperationIssue[],
+): number | 'end' | undefined {
+  if (value === undefined) {
+    if (required) issues.push(issue(index, path, 'missing-field', '缺少 at（非负整数或 "end"）'))
+    return undefined
+  }
+  if (value === 'end') return 'end'
+  if (typeof value === 'number' && Number.isInteger(value)) return value
+  issues.push(issue(index, path, 'invalid-value', 'at 必须是整数或 "end"'))
+  return undefined
+}
+
+function parseOnePatch(raw: unknown, opIndex: number, patchPath: string, issues: DocumentOperationIssue[]): TablePatch | undefined {
+  if (!isObj(raw)) {
+    issues.push(issue(opIndex, patchPath, 'invalid-type', `补丁项必须是对象（支持的 action：${TABLE_PATCH_ACTIONS.join('、')}）`))
+    return undefined
+  }
+  const action = raw.action
+  if (action === undefined) {
+    issues.push(issue(opIndex, `${patchPath}.action`, 'missing-field', `缺少 action（支持：${TABLE_PATCH_ACTIONS.join('、')}）`))
+    return undefined
+  }
+  if (typeof action !== 'string' || !(TABLE_PATCH_ACTIONS as readonly string[]).includes(action)) {
+    const shown = typeof action === 'string' ? `「${action}」` : '（非字符串）'
+    issues.push(issue(opIndex, `${patchPath}.action`, 'invalid-value', `未知的表格补丁 action${shown}（支持：${TABLE_PATCH_ACTIONS.join('、')}）`))
+    return undefined
+  }
+  const typedAction = action as TablePatchAction
+  const supported = PATCH_ACTION_FIELDS[typedAction]
+  const before = issues.length
+  for (const key of Object.keys(raw)) {
+    if (supported.includes(key) || raw[key] === undefined) continue
+    issues.push(issue(opIndex, `${patchPath}.${key}`, 'unknown-field',
+      `「${typedAction}」补丁没有字段「${key}」（支持：${supported.filter(field => field !== 'action').join('、')}）；请检查拼写`))
+  }
+
+  switch (typedAction) {
+    case 'set_cell': {
+      const row = requiredInt(raw, 'row', opIndex, patchPath, '0-based 行号', issues)
+      const col = requiredInt(raw, 'col', opIndex, patchPath, '0-based 列号', issues)
+      if (raw.content === undefined) issues.push(issue(opIndex, `${patchPath}.content`, 'missing-field', '缺少 content（单元格内容）'))
+      if (issues.length > before || row === undefined || col === undefined) return undefined
+      return { action: 'set_cell', row, col, content: raw.content }
+    }
+    case 'insert_row': {
+      const at = parseAt(raw.at, opIndex, `${patchPath}.at`, true, issues)
+      if (raw.cells === undefined) {
+        issues.push(issue(opIndex, `${patchPath}.cells`, 'missing-field', '缺少 cells（单元格数组）'))
+      } else if (!Array.isArray(raw.cells)) {
+        issues.push(issue(opIndex, `${patchPath}.cells`, 'invalid-type', 'cells 必须是数组'))
+      } else if (raw.cells.length === 0) {
+        issues.push(issue(opIndex, `${patchPath}.cells`, 'empty-value', 'cells 不能为空'))
+      }
+      if (raw.header !== undefined && typeof raw.header !== 'boolean') {
+        issues.push(issue(opIndex, `${patchPath}.header`, 'invalid-type', 'header 必须是 true 或 false'))
+      }
+      if (issues.length > before || at === undefined || !Array.isArray(raw.cells)) return undefined
+      return {
+        action: 'insert_row',
+        at,
+        cells: raw.cells,
+        ...(typeof raw.header === 'boolean' ? { header: raw.header } : {}),
+      }
+    }
+    case 'delete_row': {
+      const row = requiredInt(raw, 'row', opIndex, patchPath, '0-based 行号', issues)
+      if (issues.length > before || row === undefined) return undefined
+      return { action: 'delete_row', row }
+    }
+    case 'add_note': {
+      if (raw.content === undefined) issues.push(issue(opIndex, `${patchPath}.content`, 'missing-field', '缺少 content（表注内容）'))
+      const at = parseAt(raw.at, opIndex, `${patchPath}.at`, false, issues)
+      if (issues.length > before) return undefined
+      return { action: 'add_note', content: raw.content, ...(at !== undefined ? { at } : {}) }
+    }
+    case 'update_note': {
+      const index = requiredInt(raw, 'index', opIndex, patchPath, '0-based 表注序号', issues)
+      if (raw.content === undefined) issues.push(issue(opIndex, `${patchPath}.content`, 'missing-field', '缺少 content（表注内容）'))
+      if (issues.length > before || index === undefined) return undefined
+      return { action: 'update_note', index, content: raw.content }
+    }
+    case 'delete_note': {
+      const index = requiredInt(raw, 'index', opIndex, patchPath, '0-based 表注序号', issues)
+      if (issues.length > before || index === undefined) return undefined
+      return { action: 'delete_note', index }
+    }
+    case 'add_footnote': {
+      if (raw.id !== undefined && (typeof raw.id !== 'string' || raw.id.length === 0)) {
+        issues.push(issue(opIndex, `${patchPath}.id`, 'invalid-type', '「id」必须是非空字符串'))
+      }
+      if (raw.content === undefined) issues.push(issue(opIndex, `${patchPath}.content`, 'missing-field', '缺少 content（表脚注正文）'))
+      if (issues.length > before) return undefined
+      return {
+        action: 'add_footnote',
+        ...(typeof raw.id === 'string' ? { id: raw.id } : {}),
+        content: raw.content,
+      }
+    }
+    case 'update_footnote': {
+      const footnoteId = requiredString(raw, 'footnoteId', opIndex, patchPath, '表脚注 id', issues)
+      if (raw.content === undefined) issues.push(issue(opIndex, `${patchPath}.content`, 'missing-field', '缺少 content（表脚注正文）'))
+      if (issues.length > before || footnoteId === undefined) return undefined
+      return { action: 'update_footnote', footnoteId, content: raw.content }
+    }
+    case 'delete_footnote': {
+      const footnoteId = requiredString(raw, 'footnoteId', opIndex, patchPath, '表脚注 id', issues)
+      if (raw.removeRefs !== undefined && typeof raw.removeRefs !== 'boolean') {
+        issues.push(issue(opIndex, `${patchPath}.removeRefs`, 'invalid-type', 'removeRefs 必须是 true 或 false'))
+      }
+      if (issues.length > before || footnoteId === undefined) return undefined
+      return {
+        action: 'delete_footnote',
+        footnoteId,
+        ...(typeof raw.removeRefs === 'boolean' ? { removeRefs: raw.removeRefs } : {}),
+      }
+    }
+    case 'set_caption': {
+      if (raw.caption === undefined && raw.captionEn === undefined) {
+        issues.push(issue(opIndex, `${patchPath}.caption`, 'missing-field', 'set_caption 至少需要提供 caption 或 captionEn 之一'))
+      }
+      if (issues.length > before) return undefined
+      return {
+        action: 'set_caption',
+        ...(raw.caption !== undefined ? { caption: raw.caption } : {}),
+        ...(raw.captionEn !== undefined ? { captionEn: raw.captionEn } : {}),
+      }
+    }
+    case 'set_unit': {
+      if (raw.unit === undefined) {
+        issues.push(issue(opIndex, `${patchPath}.unit`, 'missing-field', '缺少 unit（字符串或 null）'))
+      } else if (raw.unit !== null && typeof raw.unit !== 'string') {
+        issues.push(issue(opIndex, `${patchPath}.unit`, 'invalid-type', 'unit 必须是字符串或 null'))
+      }
+      if (issues.length > before) return undefined
+      return { action: 'set_unit', unit: raw.unit as string | null }
+    }
+  }
+}
+
+function parseTablePatches(
+  raw: unknown, opIndex: number, path: string, issues: DocumentOperationIssue[],
+): TablePatch[] | undefined {
+  if (raw === undefined) {
+    issues.push(issue(opIndex, path, 'missing-field', '缺少 patches（至少包含一个表格补丁动作）'))
+    return undefined
+  }
+  if (!Array.isArray(raw)) {
+    issues.push(issue(opIndex, path, 'invalid-type', 'patches 必须是补丁对象数组'))
+    return undefined
+  }
+  if (raw.length === 0) {
+    issues.push(issue(opIndex, path, 'empty-value', 'patches 不能为空'))
+    return undefined
+  }
+  const patches: TablePatch[] = []
+  raw.forEach((item, patchIndex) => {
+    const parsed = parseOnePatch(item, opIndex, `${path}[${patchIndex}]`, issues)
+    if (parsed) patches.push(parsed)
+  })
+  return patches.length === raw.length ? patches : undefined
 }
 
 function parseOne(raw: unknown, index: number): ParsedOperation {
@@ -153,6 +355,13 @@ function parseOne(raw: unknown, index: number): ParsedOperation {
       const operation: MoveOperation = { op: 'move', nodeId, parent, position }
       return { index, operation, issues }
     }
+    case 'patch_table': {
+      const nodeId = requiredString(raw, 'nodeId', index, path, '目标表格（stdTable）的 nodeId', issues)
+      const patches = parseTablePatches(raw.patches, index, `${path}.patches`, issues)
+      if (issues.length > 0 || nodeId === undefined || patches === undefined) return { index, issues }
+      const operation: PatchTableOperation = { op: 'patch_table', nodeId, patches }
+      return { index, operation, issues }
+    }
   }
 }
 
@@ -171,7 +380,7 @@ export function parseOperations(input: unknown): ParsedOperations {
     return {
       batchIssues: [{
         path: 'operations', code: 'invalid-operations',
-        reason: 'operations 不能为空；至少给出一个 insert、replace、delete 或 move 操作',
+        reason: 'operations 不能为空；至少给出一个 insert、replace、delete、move 或 patch_table 操作',
       }],
       items: [],
     }

@@ -77,6 +77,7 @@ const OPERATION_LABELS = [
   ['replace', '替换'],
   ['delete', '删除'],
   ['move', '移动'],
+  ['patch_table', '局部更新表格'],
 ] as const;
 
 /** 请求没有给 note 时自动生成的中文摘要，如「AI 修改：插入 2 处、替换 1 处」。 */

@@ -606,6 +606,7 @@ describe('MCP 工具', () => {
         'replace',
         'delete',
         'move',
+        'patch_table',
       ]);
 
       const validate = schema('validate_document');
@@ -1843,6 +1844,143 @@ describe('MCP 工具', () => {
       expect(storedDoc.meta.standardType).toBe('group');
       expect(storedDoc.meta.standardNo).toBe('T/AGENT 008—2026');
       expect(storedDoc.meta.coverLayout?.logo?.position).toBe('replace_mark');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('patch_table 局部表格操作（issue #115）', () => {
+    it('get_node 返回 tableLayout，apply_operations 支持 patch_table 同批新增脚注/修改格子并保留 colwidth', async () => {
+      const withStyledTable = canonical(
+        doc(
+          chapter('ch-scope', '范围', para('p-scope', '范围正文。')),
+          {
+            type: 'chapter',
+            attrs: { nodeId: 'ch-req', secType: 'general' },
+            content: [
+              { type: 'chapterTitle', content: [{ type: 'text', text: '要求' }] },
+              {
+                type: 'stdTable',
+                attrs: { nodeId: 'tbl-mcp', orientation: 'portrait', headerRowCount: 1 },
+                content: [
+                  { type: 'tableCaption', content: [{ type: 'text', text: '限值表' }] },
+                  {
+                    type: 'table',
+                    content: [
+                      {
+                        type: 'tableRow',
+                        attrs: { nodeId: 'tr-0' },
+                        content: [
+                          {
+                            type: 'tableHeader',
+                            attrs: { nodeId: 'th-0', colspan: 1, rowspan: 1, colwidth: [210] },
+                            content: [para('th-0p', '参数')],
+                          },
+                          {
+                            type: 'tableHeader',
+                            attrs: { nodeId: 'th-1', colspan: 1, rowspan: 1, colwidth: [390] },
+                            content: [para('th-1p', '数值')],
+                          },
+                        ],
+                      },
+                      {
+                        type: 'tableRow',
+                        attrs: { nodeId: 'tr-1' },
+                        content: [
+                          {
+                            type: 'tableCell',
+                            attrs: { nodeId: 'td-0', colspan: 1, rowspan: 1, colwidth: [210] },
+                            content: [para('td-0p', '功耗')],
+                          },
+                          {
+                            type: 'tableCell',
+                            attrs: { nodeId: 'td-1', colspan: 1, rowspan: 1, colwidth: [390] },
+                            content: [para('td-1p', '5.0')],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ),
+      );
+      const created = await t.documents.create({
+        title: 'MCP 局部改表测试',
+        meta: { titleCn: 'MCP 局部改表测试', standardType: 'national' },
+        stage: 'working_draft',
+        content: withStyledTable,
+      });
+
+      const nodeRead = await mcp.call('get_node', {
+        documentId: created.id,
+        nodeId: 'tbl-mcp',
+      });
+      expect(nodeRead.isError).toBe(false);
+      expect(nodeRead.body.node).toMatchObject({
+        nodeId: 'tbl-mcp',
+        replaceable: false,
+        tableLayout: {
+          rowCount: 2,
+          colCount: 2,
+          headerRowCount: 1,
+        },
+      });
+
+      const bad = await mcp.call('apply_operations', {
+        documentId: created.id,
+        baseRevision: 0,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tbl-mcp',
+            patches: [{ action: 'delete_note', index: 0 }],
+          },
+        ],
+      });
+      expect(bad.isError).toBe(true);
+      expect(bad.body.status).toBe(422);
+
+      const applied = await mcp.call('apply_operations', {
+        documentId: created.id,
+        baseRevision: 0,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tbl-mcp',
+            patches: [
+              { action: 'add_footnote', id: 'fn-mcp', content: '仅适用于额定工况。' },
+              {
+                action: 'set_cell',
+                row: 1,
+                col: 1,
+                content: [
+                  { text: '4.5', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-mcp' }] },
+                ],
+              },
+              { action: 'add_note', content: '补充表注。' },
+            ],
+          },
+        ],
+      });
+      expect(applied.isError).toBe(false);
+      expect(applied.body.revision).toBe(1);
+      expect(applied.body.operations[0]).toMatchObject({
+        op: 'patch_table',
+        patched: ['tbl-mcp'],
+        addedFootnoteIds: ['fn-mcp'],
+      });
+
+      const afterRead = await mcp.call('get_node', {
+        documentId: created.id,
+        nodeId: 'tbl-mcp',
+      });
+      expect(afterRead.body.node.tableLayout).toMatchObject({
+        notes: [{ index: 0, text: '补充表注。' }],
+        footnotes: [{ footnoteId: 'fn-mcp', label: 'a', refCount: 1, text: '仅适用于额定工况。' }],
+      });
+      expect(afterRead.body.node.ir.rows[1].cells[1].columnWidths).toEqual([390]);
     });
   });
 });

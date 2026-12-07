@@ -1324,3 +1324,94 @@ export function normalizeAuthoringFragment(
   })
   return ctx.issues.length > 0 ? { ok: false, issues: ctx.issues } : { ok: true, nodes }
 }
+
+export interface AuthoringInlinesOptions extends AuthoringNormalizeOptions {
+  allowFormula?: boolean
+  nonBlank?: boolean
+  what?: string
+  tableFootnoteIds?: ReadonlySet<string>
+}
+
+export type AuthoringInlinesNormalizeResult =
+  | { ok: true; inlines: IRInline[] }
+  | { ok: false; issues: AuthoringIssue[] }
+
+/**
+ * 归一化单段行内内容（供表格局部更新的表题、表注、表脚注复用）。
+ */
+export function normalizeAuthoringInlines(
+  input: unknown,
+  options: AuthoringInlinesOptions = {},
+): AuthoringInlinesNormalizeResult {
+  const root = options.rootPath ?? 'content'
+  const ctx = new Ctx(input, options)
+  if (options.tableFootnoteIds) {
+    ctx.tableFootnotes = { ids: new Set(options.tableFootnoteIds), referenced: new Set() }
+  }
+  const inlines = parseInlines(input, root, ctx, options.allowFormula ?? false)
+  if (inlines !== undefined && options.nonBlank && isBlank(inlines)) {
+    ctx.issue(root, 'empty-value', `${options.what ?? root}不能为空`)
+  }
+  return ctx.issues.length > 0 || inlines === undefined
+    ? { ok: false, issues: ctx.issues }
+    : { ok: true, inlines }
+}
+
+export interface AuthoringTableCellContentOptions extends AuthoringNormalizeOptions {
+  tableFootnoteIds?: ReadonlySet<string>
+}
+
+export type AuthoringTableCellContentResult =
+  | { ok: true; blocks: IRBlock[] }
+  | { ok: false; issues: AuthoringIssue[] }
+
+/**
+ * 归一化表格单元格内部块内容（字符串、行内数组或段落/列项块数组），空内容规整为单个空段落。
+ */
+export function normalizeAuthoringTableCellContent(
+  input: unknown,
+  options: AuthoringTableCellContentOptions = {},
+): AuthoringTableCellContentResult {
+  const root = options.rootPath ?? 'content'
+  const ctx = new Ctx(input, options)
+  if (options.tableFootnoteIds) {
+    ctx.tableFootnotes = { ids: new Set(options.tableFootnoteIds), referenced: new Set() }
+  }
+  const blocks = parseBlocks(input, root, ['paragraph', 'list'], '单元格', ctx)
+  const normalized = ctx.issues.length === 0 && blocks.length === 0
+    ? [paragraphOf(ctx.fresh(), [])]
+    : blocks
+  return ctx.issues.length > 0 ? { ok: false, issues: ctx.issues } : { ok: true, blocks: normalized }
+}
+
+export type AuthoringTableRowCellResult =
+  | { ok: true; cell: IRTableRow['cells'][number] }
+  | { ok: false; issues: AuthoringIssue[] }
+
+/**
+ * 归一化表格插入行的单个单元格：支持单元格内容简写（字符串或块/行内数组）及单元格对象 `{ id?, content, colspan?, rowspan?, header? }`。
+ */
+export function normalizeAuthoringTableRowCell(
+  input: unknown,
+  options: AuthoringTableCellContentOptions & { defaultHeader: boolean },
+): AuthoringTableRowCellResult {
+  const root = options.rootPath ?? 'cell'
+  const ctx = new Ctx(input, options)
+  if (options.tableFootnoteIds) {
+    ctx.tableFootnotes = { ids: new Set(options.tableFootnoteIds), referenced: new Set() }
+  }
+  let cell: IRTableRow['cells'][number]
+  if (Array.isArray(input)) {
+    const blocks = parseBlocks(input, root, ['paragraph', 'list'], '单元格', ctx)
+    cell = {
+      id: ctx.fresh(),
+      colspan: 1,
+      rowspan: 1,
+      header: options.defaultHeader,
+      content: ctx.issues.length === 0 && blocks.length === 0 ? [paragraphOf(ctx.fresh(), [])] : blocks,
+    }
+  } else {
+    cell = parseCell(input, root, options.defaultHeader, ctx)
+  }
+  return ctx.issues.length > 0 ? { ok: false, issues: ctx.issues } : { ok: true, cell }
+}
