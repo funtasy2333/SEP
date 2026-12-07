@@ -234,7 +234,7 @@ describe('landscapeTable 工具函数', () => {
     }
   })
 
-  it('多表格文档下按激活表独立均分列宽（纵向 662px / 横向 952px），自动列宽同事务清空 colwidth 与 columns 且可单步撤销', () => {
+  it('多表格文档下按激活表独立均分列宽（纵向 624px / 横向 952px），自动列宽同事务清空 colwidth 与 columns 且可单步撤销', () => {
     const threeColTable = (nodeId: string, orientation: 'portrait' | 'landscape', label: string, withColumns = false): PMJsonNode => ({
       type: 'stdTable',
       attrs: {
@@ -312,7 +312,7 @@ describe('landscapeTable 工具函数', () => {
       expect(findActiveTableGrid(editor.state)).toBeNull()
       expect(buildActiveTableEvenWidthTransaction(editor.state)).toBeNull()
 
-      // 光标在纵表1的表注行时也能定位到纵表1，并按 662px 均分 3 列 -> [221, 221, 220]
+      // 光标在纵表1的表注行时也能定位到纵表1，并按 624px 均分 3 列 -> [208, 208, 208]
       editor.commands.setTextSelection(textPos('纵表1-注'))
       const activeP1 = findActiveTableGrid(editor.state)!
       expect(activeP1.stdTableNode?.attrs.nodeId).toBe('tbl-p1')
@@ -324,8 +324,8 @@ describe('landscapeTable 工具函数', () => {
 
       const tblP1AfterEven = findStdTableByTarget(editor.state.doc, { nodeId: 'tbl-p1' })!.node
       const tblP2Untouched = findStdTableByTarget(editor.state.doc, { nodeId: 'tbl-p2' })!.node
-      expect(getStdTableGridColwidths(tblP1AfterEven)!.widths).toEqual([220, 221, 221])
-      expect(tblP1AfterEven.child(1).child(0).child(0).attrs.colwidth).toEqual([220, 221])
+      expect(getStdTableGridColwidths(tblP1AfterEven)!.widths).toEqual([208, 208, 208])
+      expect(tblP1AfterEven.child(1).child(0).child(0).attrs.colwidth).toEqual([208, 208])
       expect(getStdTableGridColwidths(tblP1AfterEven)!.widths.reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBe(PORTRAIT_TARGET_WIDTH_PX)
       // 第二个表格完全不受影响
       expect(getStdTableGridColwidths(tblP2Untouched)!.widths).toEqual([null, null, null])
@@ -341,7 +341,7 @@ describe('landscapeTable 工具函数', () => {
 
       expect(editor.commands.undo()).toBe(true)
       const tblP1AfterUndo = findStdTableByTarget(editor.state.doc, { nodeId: 'tbl-p1' })!.node
-      expect(getStdTableGridColwidths(tblP1AfterUndo)!.widths).toEqual([220, 221, 221])
+      expect(getStdTableGridColwidths(tblP1AfterUndo)!.widths).toEqual([208, 208, 208])
       expect(tblP1AfterUndo.attrs.columns).toEqual([
         { width: 20, widthUnit: '%' },
         { width: 30, widthUnit: '%' },

@@ -13,8 +13,10 @@ export { readContainer, readNode } from './readNode'
 export { applyDocumentOperations } from './apply'
 export { parseDocumentOperations } from './operations'
 export type { ParseDocumentOperationsResult } from './operations'
-export { DOCUMENT_CONTAINERS, DOCUMENT_OPERATION_NAMES } from './types'
+export { DOCUMENT_CONTAINERS, DOCUMENT_OPERATION_NAMES, TABLE_PATCH_ACTIONS } from './types'
 export type {
+  AddFootnoteTablePatch,
+  AddNoteTablePatch,
   ApplyDocumentOperationsFailure,
   ApplyDocumentOperationsOptions,
   ApplyDocumentOperationsResult,
@@ -22,7 +24,10 @@ export type {
   ContentValidationFailure,
   ContentValidationResult,
   ContentValidator,
+  DeleteFootnoteTablePatch,
+  DeleteNoteTablePatch,
   DeleteOperation,
+  DeleteRowTablePatch,
   DocumentContainer,
   DocumentOperation,
   DocumentOperationIssue,
@@ -35,6 +40,7 @@ export type {
   FrontMatterOutline,
   InsertOperation,
   InsertPosition,
+  InsertRowTablePatch,
   MoveOperation,
   NodeKind,
   NotReplaceableReason,
@@ -42,9 +48,20 @@ export type {
   OutlineItem,
   OutlineKind,
   ParentRef,
+  PatchTableOperation,
   ReadContainerInfo,
   ReadContainerResult,
   ReadNodeInfo,
   ReadNodeResult,
+  ReadTableCellLayout,
+  ReadTableLayout,
+  ReadTableRowLayout,
   ReplaceOperation,
+  SetCaptionTablePatch,
+  SetCellTablePatch,
+  SetUnitTablePatch,
+  TablePatch,
+  TablePatchAction,
+  UpdateFootnoteTablePatch,
+  UpdateNoteTablePatch,
 } from './types'

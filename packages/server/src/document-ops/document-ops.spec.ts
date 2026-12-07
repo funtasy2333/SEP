@@ -914,6 +914,237 @@ describe('文档操作层', () => {
         nodeId: 't1',
       });
     });
+
+    it('patch_table（#115）局部更新单元格、行、表注与表脚注，保留列宽/名义列宽，支持版本记录、回滚与 DOCX 导出', async () => {
+      const styled = canonical(
+        doc(chapter('c1', '范围', para('p1', '正文')), {
+          type: 'chapter',
+          attrs: { nodeId: 'c2', secType: 'general' },
+          content: [
+            { type: 'chapterTitle', content: [{ type: 'text', text: '性能指标' }] },
+            {
+              type: 'stdTable',
+              attrs: {
+                nodeId: 'tbl-styled',
+                orientation: 'portrait',
+                headerRowCount: 1,
+                columns: [
+                  { width: 40, widthUnit: '%' },
+                  { width: 60, widthUnit: '%' },
+                ],
+              },
+              content: [
+                { type: 'tableCaption', content: [{ type: 'text', text: '旧表题' }] },
+                {
+                  type: 'table',
+                  content: [
+                    {
+                      type: 'tableRow',
+                      attrs: { nodeId: 'r-h' },
+                      content: [
+                        {
+                          type: 'tableHeader',
+                          attrs: { nodeId: 'h-1', colspan: 1, rowspan: 1, colwidth: [240] },
+                          content: [para('h-1p', '项目')],
+                        },
+                        {
+                          type: 'tableHeader',
+                          attrs: { nodeId: 'h-2', colspan: 1, rowspan: 1, colwidth: [360] },
+                          content: [para('h-2p', '指标')],
+                        },
+                      ],
+                    },
+                    {
+                      type: 'tableRow',
+                      attrs: { nodeId: 'r-1' },
+                      content: [
+                        {
+                          type: 'tableCell',
+                          attrs: { nodeId: 'c-1', colspan: 1, rowspan: 1, colwidth: [240] },
+                          content: [para('c-1p', '耐压')],
+                        },
+                        {
+                          type: 'tableCell',
+                          attrs: { nodeId: 'c-2', colspan: 1, rowspan: 1, colwidth: [360] },
+                          content: [para('c-2p', '100')],
+                        },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  type: 'tableNoteRow',
+                  content: [
+                    { type: 'note', attrs: { nodeId: 'n-0' }, content: [{ type: 'text', text: '原注' }] },
+                  ],
+                },
+                {
+                  type: 'tableFootnoteRow',
+                  content: [
+                    { type: 'tableFootnoteEntry', attrs: { nodeId: 'fn-0' }, content: [{ type: 'text', text: '原脚注' }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      const docId = await createDoc(styled);
+      const before = (await getDoc(docId)).content;
+
+      // 1. GET node 返回 tableLayout
+      const nodeRes = await reply<
+        NodeBody & { node: { tableLayout?: { rowCount: number; colCount: number; notes: unknown[]; footnotes: unknown[] } } }
+      >(t.http.get(`/api/documents/${docId}/nodes/tbl-styled`), 200);
+      expect(nodeRes.node.tableLayout).toMatchObject({
+        rowCount: 2,
+        colCount: 2,
+        notes: [{ index: 0, id: 'n-0', text: '原注' }],
+        footnotes: [{ footnoteId: 'fn-0', refCount: 0, text: '原脚注' }],
+      });
+
+      // 2. 非法 patch 返回 422 且不改数据库
+      const badRes = await reply<ErrorBody>(
+        postOps(docId, {
+          baseRevision: 0,
+          source: 'ai',
+          operations: [
+            {
+              op: 'patch_table',
+              nodeId: 'tbl-styled',
+              patches: [{ action: 'set_cell', row: 9, col: 0, content: '越界' }],
+            },
+          ],
+        }),
+        422,
+      );
+      expect(badRes.issues?.[0]?.code).toBe('row-out-of-range');
+      expect((await getDoc(docId)).revision).toBe(0);
+
+      // 3. 合法局部更新（改格、增行、增注、删脚注、改题设单位）
+      const patched = await reply<OpsBody>(
+        postOps(docId, {
+          baseRevision: 0,
+          source: 'ai',
+          operations: [
+            {
+              op: 'patch_table',
+              nodeId: 'tbl-styled',
+              patches: [
+                { action: 'set_cell', row: 1, col: 1, content: '250' },
+                { action: 'insert_row', at: 'end', cells: ['温升', '30'] },
+                { action: 'update_note', index: 0, content: '更新后的表注' },
+                { action: 'delete_footnote', footnoteId: 'fn-0' },
+                { action: 'set_caption', caption: '新表题' },
+                { action: 'set_unit', unit: 'kV' },
+              ],
+            },
+          ],
+        }),
+        200,
+      );
+      expect(patched.revision).toBe(1);
+      expect(patched.operations[0]).toMatchObject({
+        op: 'patch_table',
+        patched: ['tbl-styled'],
+      });
+
+      // 验证版本记录摘要、baseContent 与列宽保留
+      const versions = await getVersions(docId);
+      expect(versions[0]?.note).toBe('AI 修改：局部更新表格 1 处');
+      const versionDetail = await reply<VersionBody>(
+        t.http.get(`/api/versions/${patched.versionId}`),
+        200,
+      );
+      expect(versionDetail.baseContent).toEqual(before);
+
+      const afterRead = await reply<
+        NodeBody & { node: { ir: { caption: Array<{ text: string }>; unit?: string; columns?: unknown; rows: Array<{ cells: Array<{ columnWidths?: number[] }> }> }; tableLayout?: { rowCount: number; notes: Array<{ text: string }>; footnotes: unknown[] } } }
+      >(t.http.get(`/api/documents/${docId}/nodes/tbl-styled`), 200);
+      expect(afterRead.node.tableLayout?.rowCount).toBe(3);
+      expect(afterRead.node.tableLayout?.notes.map((n) => n.text)).toEqual(['更新后的表注']);
+      expect(afterRead.node.tableLayout?.footnotes).toEqual([]);
+      expect(afterRead.node.ir.unit).toBe('kV');
+      expect(afterRead.node.ir.columns).toEqual([
+        { width: { value: 40, unit: '%' } },
+        { width: { value: 60, unit: '%' } },
+      ]);
+      expect(afterRead.node.ir.rows[2]?.cells.map((c) => c.columnWidths)).toEqual([[240], [360]]);
+
+      // 带 columns / unit 的表格可无损导出 XML46687；清除表注与表脚注后的标准列宽表可导出 DOCX
+      await t.http.get(`/api/documents/${docId}/export/xml`).expect(200);
+
+      // 按 baseContent 回滚恢复原文档
+      await reply<DocBody>(
+        t.http.put(`/api/documents/${docId}`).send({
+          baseRevision: patched.revision,
+          content: versionDetail.baseContent,
+        }),
+        200,
+      );
+      expect((await getDoc(docId)).content).toEqual(before);
+
+      // 另测：带 colwidth + 表注/表脚注的表在 patch_table 清空表注/表脚注后可通过 DOCX 导出
+      const docxDoc = canonical(
+        doc(chapter('c1', '范围', para('p1', '正文')), {
+          type: 'chapter',
+          attrs: { nodeId: 'c2', secType: 'general' },
+          content: [
+            { type: 'chapterTitle', content: [{ type: 'text', text: '常规表' }] },
+            {
+              type: 'stdTable',
+              attrs: { nodeId: 'tbl-docx', orientation: 'portrait', headerRowCount: 1 },
+              content: [
+                { type: 'tableCaption', content: [{ type: 'text', text: '普通表' }] },
+                {
+                  type: 'table',
+                  content: [
+                    {
+                      type: 'tableRow',
+                      attrs: { nodeId: 'dr-0' },
+                      content: [
+                        { type: 'tableHeader', attrs: { nodeId: 'dh-1', colspan: 1, rowspan: 1, colwidth: [200] }, content: [para('dh-1p', '项')] },
+                        { type: 'tableHeader', attrs: { nodeId: 'dh-2', colspan: 1, rowspan: 1, colwidth: [424] }, content: [para('dh-2p', '值')] },
+                      ],
+                    },
+                    {
+                      type: 'tableRow',
+                      attrs: { nodeId: 'dr-1' },
+                      content: [
+                        { type: 'tableCell', attrs: { nodeId: 'dc-1', colspan: 1, rowspan: 1, colwidth: [200] }, content: [para('dc-1p', '指标')] },
+                        { type: 'tableCell', attrs: { nodeId: 'dc-2', colspan: 1, rowspan: 1, colwidth: [424] }, content: [para('dc-2p', '10')] },
+                      ],
+                    },
+                  ],
+                },
+                { type: 'tableNoteRow', content: [{ type: 'note', attrs: { nodeId: 'dn-0' }, content: [{ type: 'text', text: '注' }] }] },
+                { type: 'tableFootnoteRow', content: [{ type: 'tableFootnoteEntry', attrs: { nodeId: 'dfn-0' }, content: [{ type: 'text', text: '脚注' }] }] },
+              ],
+            },
+          ],
+        }),
+      );
+      const docxId = await createDoc(docxDoc);
+      await reply<OpsBody>(
+        postOps(docxId, {
+          baseRevision: 0,
+          source: 'ai',
+          operations: [
+            {
+              op: 'patch_table',
+              nodeId: 'tbl-docx',
+              patches: [
+                { action: 'set_cell', row: 1, col: 1, content: '20' },
+                { action: 'delete_note', index: 0 },
+                { action: 'delete_footnote', footnoteId: 'dfn-0' },
+              ],
+            },
+          ],
+        }),
+        200,
+      );
+      await t.http.get(`/api/documents/${docxId}/export/docx`).expect(200);
+    });
   });
 
   // ---------------------------------------------------------------------------

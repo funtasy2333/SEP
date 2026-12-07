@@ -605,7 +605,7 @@ defineExpose({
 }
 
 .lt-landscape-paper {
-  width: 1032px;
+  width: 1034px;
   margin: 0 auto;
   padding: 24px 40px;
   background: var(--ses-paper);
@@ -640,14 +640,14 @@ defineExpose({
 .lt-editor-content :deep(.tiptap .std-table-wrapper > .tableWrapper) {
   width: 952px;
   max-width: none;
-  overflow-x: visible;
+  overflow-x: auto;
   margin: 0;
   padding: 0;
 }
 
 .lt-editor-content :deep(.tiptap table) {
   border-collapse: collapse;
-  border: 2px solid #000;
+  border: 1.5px solid #000;
   width: 100%;
   margin: 0;
 }
@@ -659,23 +659,25 @@ defineExpose({
 
 .lt-editor-content :deep(.tiptap table td),
 .lt-editor-content :deep(.tiptap table th) {
-  border: 1px solid #000;
-  padding: 8px 4px;
+  border: 0.75px solid #000;
+  padding: 5px 7px;
   min-width: 0;
   overflow-wrap: anywhere;
-  font-family: var(--ses-font-ui);
-  font-size: 13px;
+  font-family: var(--ses-font-zh-song);
+  font-size: 12px;
+  line-height: 1.5;
+  vertical-align: middle;
 }
 
 .lt-editor-content :deep(.tiptap table td > p),
 .lt-editor-content :deep(.tiptap table th > p),
 .lt-editor-content :deep(.tiptap .std-table-cell-content > p) {
   text-indent: 0;
-  margin: 4px 0;
+  margin: 0;
 }
 
 .lt-editor-content :deep(.tiptap table th) {
-  background: var(--ses-surface-2);
+  background: transparent;
   font-weight: 400;
   text-align: center;
 }

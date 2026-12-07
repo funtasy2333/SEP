@@ -49,7 +49,9 @@ import {
   TableExit,
   ClipboardPolicy,
   LandscapeTablePreview,
+  TableCellAlignment,
 } from './index' // 相对路径：服务端打包也会加载本文件，不认识 '@/' 别名（见 editorSchema.ts）
+import { MIN_COL_WIDTH_PX } from '../utils/landscapeTable'
 
 export interface EditorExtensionsOptions {
   /** 是否启用主编辑器横页表缩放预览与「展开编辑」按钮插件（默认 true；弹窗编辑器关闭以按 1:1 编辑）。 */
@@ -68,7 +70,12 @@ export function createEditorExtensions(options: EditorExtensionsOptions = {}): E
           : extension)
       },
     }).configure({ heading: false, blockquote: false, codeBlock: false, horizontalRule: false, gapcursor: false }),
-    EditorTable.configure({ resizable: true, allowTableNodeSelection: true }),
+    EditorTable.configure({
+      resizable: true,
+      lastColumnResizable: false,
+      cellMinWidth: MIN_COL_WIDTH_PX,
+      allowTableNodeSelection: true,
+    }),
     StandardTableRow, StandardTableCell, StandardTableHeader,
     GuardedImage,
     Placeholder.configure({ placeholder: '开始编写标准内容...' }),
@@ -112,7 +119,7 @@ export function createEditorExtensions(options: EditorExtensionsOptions = {}): E
     // G1：规范性引用文件清单（M-4.4.2.3-02/-03/-04）与正文标准引用 mark（M-10.2-01/-02、M-10.1.7-01）。
     NormRefList, NormRefStd, NormRefStdRef, NormRefStdTitle, NormRefMixed, StdRef, MixedCitation,
     // G8：列数变化时清空 stdTable.columns（M-6.1-03，D-M-11）。纯插件，不新增节点。
-    TableColumnsSync, ImageLayout,
+    TableColumnsSync, ImageLayout, TableCellAlignment,
     // G3：图例（M-8.5-01～06）与行内图（M-8.3-02）；图注、图中示例复用 figure 内的 note / example，无新节点。
     FigureLegend, FigureLegendTitle, InlineImage, StdListBlockItem, FormulaGroup, FigureSet, AlignedArray, SharedFootnoteRef, SharedFootnoteDefinition, GraphicPreviews,
     // #71：章条容器只作上下文 defining，粘贴不重建左侧打开的章条外壳；拒绝把章/附录嵌进章条内部。不新增节点。
@@ -157,6 +164,17 @@ export function createLandscapeTableModalExtensions(): Extensions {
             })
           },
         }).configure({ heading: false, blockquote: false, codeBlock: false, horizontalRule: false, gapcursor: false, trailingNode: false }),
+      ]
+    }
+    if (extension.name === 'table') {
+      return [
+        EditorTable.configure({
+          resizable: true,
+          lastColumnResizable: false,
+          cellMinWidth: MIN_COL_WIDTH_PX,
+          allowTableNodeSelection: true,
+          forceLandscapeTargetWidth: true,
+        }),
       ]
     }
     if (extension.name === 'stdTable') return [modalStdTable]

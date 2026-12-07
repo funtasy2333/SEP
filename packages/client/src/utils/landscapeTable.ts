@@ -7,9 +7,11 @@ import { TableMap } from '@tiptap/pm/tables'
 export const LANDSCAPE_PAGE_MM = 252
 export const LANDSCAPE_PAGE_PX = (LANDSCAPE_PAGE_MM * 96) / 25.4 // ≈ 952.4409
 export const LANDSCAPE_TARGET_WIDTH_PX = 952
-/** 纵向主编辑纸面内 .tableWrapper 可用宽度（810px - 72px*2 padding - 2px border - 2px wrapper padding = 662px）；
- *  662 * 15 = 9930 twips >= 9355 twips (165mm)，DOCX 导出会自动按比例等分占满 165mm 版心。 */
-export const PORTRAIT_TARGET_WIDTH_PX = 662
+/** 纵向正文版心宽度：165 mm（96 dpi 下 1 in = 25.4 mm = 96 px → 165 * 96 / 25.4 ≈ 623.62px，与 DOCX mmToTwips(165) = 9355 twips、1px ≈ 15 twips 1:1 对齐）。
+ *  对应主编辑器 .editor-content（810px - 91px*2 padding - 2px wrapper padding - 2px border = 624px）。 */
+export const PORTRAIT_PAGE_MM = 165
+export const PORTRAIT_PAGE_PX = (PORTRAIT_PAGE_MM * 96) / 25.4 // ≈ 623.622
+export const PORTRAIT_TARGET_WIDTH_PX = 624
 export const LANDSCAPE_PX_PER_MM = 96 / 25.4 // ≈ 3.779527559
 export const MIN_COL_WIDTH_PX = 25
 
@@ -475,7 +477,7 @@ export function buildColwidthTransaction(
   return tr.docChanged ? tr : null
 }
 
-/** 按当前激活表格的生效版面方向（横页 952px / 纵向 662px）均分列宽，返回单步事务。 */
+/** 按当前激活表格的生效版面方向（横页 952px / 纵向 624px）均分列宽，返回单步事务。 */
 export function buildActiveTableEvenWidthTransaction(state: EditorState): Transaction | null {
   const active = findActiveTableGrid(state)
   if (!active) return null

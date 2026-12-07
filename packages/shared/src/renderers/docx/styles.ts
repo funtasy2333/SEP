@@ -293,7 +293,7 @@ const STYLE_SPECS: readonly StyleSpec[] = [
   { id: 'SesAppTblCap', name: 'SES_附录表题', rFonts: 'hei', jc: 'center', keepNext: true, spacing: SPACING_HALF_LINE },
   { id: 'SesTblCapCont', name: 'SES_续表题', rFonts: 'hei', jc: 'center', keepNext: true, spacing: SPACING_HALF_LINE },
   { id: 'SesAppTblCapCont', name: 'SES_附录续表题', rFonts: 'hei', jc: 'center', keepNext: true, spacing: SPACING_HALF_LINE },
-  { id: 'SesTableText', name: 'SES_表格文字', sz: 18, ind: IND_ZERO, snapToGridOff: true },
+  { id: 'SesTableText', name: 'SES_表格文字', sz: 18, jc: 'left', ind: IND_ZERO, snapToGridOff: true },
   { id: 'SesTableCenter', name: 'SES_表格居中', sz: 18, jc: 'center', ind: IND_ZERO, snapToGridOff: true },
   { id: 'SesTableHeader', name: 'SES_表头', sz: 18, jc: 'center', ind: IND_ZERO, snapToGridOff: true },
   { id: 'SesTableNote', name: 'SES_表注', sz: 18, snapToGridOff: true },

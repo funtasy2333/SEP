@@ -636,11 +636,23 @@ export function cellBorderCss(attrs: Record<string, unknown>): string {
   return declarations.join('; ')
 }
 
+const VALID_VERTICAL_ALIGNS = new Set(['top', 'middle', 'bottom'])
+const VALID_TEXT_ALIGNS = new Set(['left', 'center', 'right', 'justify'])
+
 function renderCell(node: { attrs: Record<string, unknown> }, tag: 'td' | 'th', HTMLAttributes: Record<string, unknown>): DOMOutputSpec {
   const attributes = { ...HTMLAttributes }
   delete attributes.unit
+  const styleParts: string[] = []
+  if (typeof attributes.style === 'string' && attributes.style.trim()) styleParts.push(attributes.style.trim())
   const borderCss = cellBorderCss(node.attrs)
-  if (borderCss) attributes.style = typeof attributes.style === 'string' && attributes.style ? `${attributes.style}; ${borderCss}` : borderCss
+  if (borderCss) styleParts.push(borderCss)
+  if (typeof node.attrs.verticalAlign === 'string' && VALID_VERTICAL_ALIGNS.has(node.attrs.verticalAlign)) {
+    styleParts.push(`vertical-align: ${node.attrs.verticalAlign}`)
+  }
+  if (typeof node.attrs.textAlign === 'string' && VALID_TEXT_ALIGNS.has(node.attrs.textAlign)) {
+    styleParts.push(`text-align: ${node.attrs.textAlign}`)
+  }
+  if (styleParts.length > 0) attributes.style = styleParts.join('; ')
   if (typeof node.attrs.unit === 'string' && node.attrs.unit.length > 0) attributes['data-unit'] = node.attrs.unit
   const cellChildren: DOMOutputSpec[] = []
   if (typeof node.attrs.unit === 'string' && node.attrs.unit.length > 0) {

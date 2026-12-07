@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   AUTHORING_ISSUE_CODES, AUTHORING_NODE_KINDS, normalizeAuthoringFragment,
+  normalizeAuthoringInlines, normalizeAuthoringTableCellContent, normalizeAuthoringTableRowCell,
   type AuthoringIssue, type AuthoringNormalizeOptions,
 } from '../authoring'
 import type { AuthoringContext, IRFragmentNode } from '../fragmentContext'
@@ -1004,5 +1005,85 @@ describe('table footnote authoring', () => {
     expect(normalizeFail([{ ...table, footnotes: [] }]).length).toBeGreaterThan(0)
     expect(normalizeFail([{ ...table, rows: [['无引用']] }]).length).toBeGreaterThan(0)
     expect(normalizeFail([{ kind: 'paragraph', content: [ref('r')] }]).length).toBeGreaterThan(0)
+  })
+})
+
+describe('table patch authoring helpers', () => {
+  it('normalizeAuthoringInlines：支持行内文本、公式开关、非空校验与表脚注作用域', () => {
+    const okInline = normalizeAuthoringInlines([{ text: 'a', marks: [{ type: 'bold' }] }, { formula: { latex: 'x^2' } }], {
+      allowFormula: true,
+      generateId: seqIds(),
+    })
+    expect(okInline).toEqual({
+      ok: true,
+      inlines: [{ text: 'a', marks: [{ type: 'bold' }] }, { text: '', formula: { id: 'g1', latex: 'x^2' } }],
+    })
+
+    const noFormula = normalizeAuthoringInlines([{ formula: { latex: 'x' } }], { allowFormula: false, generateId: seqIds() })
+    expect(noFormula.ok).toBe(false)
+    if (!noFormula.ok) expect(noFormula.issues[0]!.code).toBe('unsupported-field')
+
+    const blank = normalizeAuthoringInlines('   ', { nonBlank: true, what: '表注', generateId: seqIds() })
+    expect(blank).toEqual({
+      ok: false,
+      issues: [{ path: 'content', code: 'empty-value', reason: '表注不能为空' }],
+    })
+
+    const refOk = normalizeAuthoringInlines([{ text: '甲', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-1', id: 'ref-1' }] }], {
+      tableFootnoteIds: new Set(['fn-1']),
+      generateId: seqIds(),
+    })
+    expect(refOk.ok).toBe(true)
+    const refBad = normalizeAuthoringInlines([{ text: '甲', marks: [{ type: 'tableFootnoteRef', targetId: 'missing', id: 'ref-1' }] }], {
+      tableFootnoteIds: new Set(['fn-1']),
+      generateId: seqIds(),
+    })
+    expect(refBad.ok).toBe(false)
+  })
+
+  it('normalizeAuthoringTableCellContent：支持字符串、空数组、块数组及表脚注引用', () => {
+    const empty = normalizeAuthoringTableCellContent([], { generateId: seqIds() })
+    expect(empty).toEqual({
+      ok: true,
+      blocks: [{ kind: 'paragraph', id: 'g1', content: [] }],
+    })
+
+    const withList = normalizeAuthoringTableCellContent([
+      '第一段',
+      { kind: 'list', listType: 'dash', items: ['甲'] },
+    ], { generateId: seqIds() })
+    expect(withList.ok).toBe(true)
+    if (withList.ok) {
+      expect(withList.blocks.map(b => b.kind)).toEqual(['paragraph', 'list'])
+    }
+
+    const withRef = normalizeAuthoringTableCellContent([
+      { text: '数值', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-1', id: 'ref-a' }] },
+    ], { tableFootnoteIds: new Set(['fn-1']), generateId: seqIds() })
+    expect(withRef.ok).toBe(true)
+  })
+
+  it('normalizeAuthoringTableRowCell：支持字符串、行内/块数组简写与对象形式', () => {
+    const strCell = normalizeAuthoringTableRowCell('项目', { defaultHeader: true, generateId: seqIds() })
+    expect(strCell.ok && strCell.cell.header).toBe(true)
+
+    const inlineArrCell = normalizeAuthoringTableRowCell(
+      [{ text: '值', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-1', id: 'ref-b' }] }],
+      { defaultHeader: false, tableFootnoteIds: new Set(['fn-1']), generateId: seqIds() },
+    )
+    expect(inlineArrCell.ok).toBe(true)
+    if (inlineArrCell.ok) {
+      expect(inlineArrCell.cell).toMatchObject({ colspan: 1, rowspan: 1, header: false })
+      expect(inlineArrCell.cell.content[0]?.kind).toBe('paragraph')
+    }
+
+    const objCell = normalizeAuthoringTableRowCell(
+      { id: 'c-1', content: '跨两列', colspan: 2, header: false },
+      { defaultHeader: true, generateId: seqIds() },
+    )
+    expect(objCell.ok).toBe(true)
+    if (objCell.ok) {
+      expect(objCell.cell).toMatchObject({ id: 'c-1', colspan: 2, rowspan: 1, header: false })
+    }
   })
 })
