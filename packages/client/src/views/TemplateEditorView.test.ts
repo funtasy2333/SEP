@@ -451,14 +451,15 @@ describe('TemplateEditorView UI 与无障碍交互', () => {
 
       const pick = async (testId: string, query: string, expectedCode: string) => {
         const field = root.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!
-        field.querySelector<HTMLElement>('.el-select__wrapper')!.click()
-        await settle()
-        const input = field.querySelector<HTMLInputElement>('input')!
+        const input = field.querySelector<HTMLInputElement>(`[data-testid="${testId}-input"] input, input`)!
+        input.focus()
         input.value = query
         input.dispatchEvent(new Event('input', { bubbles: true }))
         await settle()
-        const option = [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')]
-          .find((el) => el.textContent?.includes(expectedCode))!
+        const searchList = document.querySelector<HTMLElement>(`[data-testid="${testId}-search-list"]`)!
+        expect(searchList).not.toBeNull()
+        const option = [...searchList.querySelectorAll<HTMLElement>('.cascader-search-item')]
+          .find((el) => el.dataset.code === expectedCode || el.textContent?.includes(expectedCode))!
         expect(option).not.toBeNull()
         option.click()
         await settle()

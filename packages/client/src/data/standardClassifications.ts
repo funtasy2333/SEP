@@ -18,6 +18,14 @@ export interface ClassificationEntry {
   level: 1 | 2 | 3
 }
 
+export interface ClassificationTreeNode {
+  code: string
+  name: string
+  level: 1 | 2 | 3
+  selectable: boolean
+  children?: ClassificationTreeNode[]
+}
+
 interface IndexedEntry {
   entry: ClassificationEntry
   codeLower: string
@@ -32,6 +40,8 @@ interface CatalogIndex {
   majors: readonly ClassificationMajor[]
   entries: readonly IndexedEntry[]
   byCode: ReadonlyMap<string, ClassificationEntry>
+  tree: readonly ClassificationTreeNode[]
+  pathByCode: ReadonlyMap<string, readonly ClassificationTreeNode[]>
 }
 
 function assertNeverScheme(scheme: never): never {
@@ -86,7 +96,52 @@ function buildIcsIndex(): CatalogIndex {
     })
   })
 
-  return { majors, entries, byCode }
+  const tree: ClassificationTreeNode[] = []
+  const nodeByCode = new Map<string, ClassificationTreeNode>()
+  const pathByCode = new Map<string, readonly ClassificationTreeNode[]>()
+
+  for (const [code, name] of ICS_CATALOG_ROWS) {
+    const level = code.split('.').length as 1 | 2 | 3
+    nodeByCode.set(code, {
+      code,
+      name,
+      level,
+      selectable: true,
+    })
+  }
+
+  for (const [code] of ICS_CATALOG_ROWS) {
+    const node = nodeByCode.get(code)!
+    const parts = code.split('.')
+    if (node.level === 1) {
+      tree.push(node)
+      pathByCode.set(code, [node])
+    } else if (node.level === 2) {
+      const l1 = nodeByCode.get(parts[0]!)
+      if (l1) {
+        ;(l1.children ??= []).push(node)
+        pathByCode.set(code, [l1, node])
+      } else {
+        tree.push(node)
+        pathByCode.set(code, [node])
+      }
+    } else {
+      const l1 = nodeByCode.get(parts[0]!)
+      const l2 = nodeByCode.get(`${parts[0]!}.${parts[1]!}`)
+      if (l2) {
+        ;(l2.children ??= []).push(node)
+      }
+      if (l1 && l2) {
+        pathByCode.set(code, [l1, l2, node])
+      } else if (l2) {
+        pathByCode.set(code, [l2, node])
+      } else {
+        pathByCode.set(code, [node])
+      }
+    }
+  }
+
+  return { majors, entries, byCode, tree, pathByCode }
 }
 
 function buildCcsIndex(): CatalogIndex {
@@ -126,7 +181,60 @@ function buildCcsIndex(): CatalogIndex {
     })
   })
 
-  return { majors, entries, byCode }
+  const tree: ClassificationTreeNode[] = []
+  const l1ByCode = new Map<string, ClassificationTreeNode>()
+  const l2ByCode = new Map<string, ClassificationTreeNode>()
+  const pathByCode = new Map<string, readonly ClassificationTreeNode[]>()
+
+  for (const [code, name] of CCS_MAJORS) {
+    const node: ClassificationTreeNode = {
+      code,
+      name,
+      level: 1,
+      selectable: false,
+    }
+    tree.push(node)
+    l1ByCode.set(code, node)
+  }
+
+  for (const [groupCode, name, majorCode] of CCS_GROUPS) {
+    const l1 = l1ByCode.get(majorCode)
+    const node: ClassificationTreeNode = {
+      code: groupCode,
+      name,
+      level: 2,
+      selectable: false,
+    }
+    if (l1) {
+      ;(l1.children ??= []).push(node)
+    }
+    l2ByCode.set(groupCode, node)
+  }
+
+  for (const [code, name, groupCode] of CCS_ITEMS) {
+    const l2 = l2ByCode.get(groupCode)
+    const group = groupMap.get(groupCode)
+    const majorCode = group?.majorCode ?? code[0]!
+    const l1 = l1ByCode.get(majorCode)
+    const node: ClassificationTreeNode = {
+      code,
+      name,
+      level: 3,
+      selectable: true,
+    }
+    if (l2) {
+      ;(l2.children ??= []).push(node)
+    }
+    if (l1 && l2) {
+      pathByCode.set(code, [l1, l2, node])
+    } else if (l2) {
+      pathByCode.set(code, [l2, node])
+    } else {
+      pathByCode.set(code, [node])
+    }
+  }
+
+  return { majors, entries, byCode, tree, pathByCode }
 }
 
 const ICS_INDEX = buildIcsIndex()
@@ -165,6 +273,25 @@ export function findClassificationByNormalized(scheme: ClassificationScheme, cod
     if (normalized) return getIndex(scheme).byCode.get(normalized)
   }
   return undefined
+}
+
+export function getClassificationTree(scheme: ClassificationScheme): readonly ClassificationTreeNode[] {
+  return getIndex(scheme).tree
+}
+
+export function findClassificationPath(scheme: ClassificationScheme, code: string): readonly ClassificationTreeNode[] {
+  const trimmed = code.trim()
+  if (!trimmed) return []
+  const index = getIndex(scheme)
+  const direct = index.pathByCode.get(trimmed)
+  if (direct) return direct
+  if (scheme === 'ccs') {
+    const normalized = normalizeCcsCode(trimmed)
+    if (normalized) {
+      return index.pathByCode.get(normalized) ?? []
+    }
+  }
+  return []
 }
 
 export interface SearchClassificationOptions {

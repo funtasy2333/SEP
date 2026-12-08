@@ -4,14 +4,14 @@ import ElementPlus from 'element-plus'
 import { describe, expect, it } from 'vitest'
 import StandardClassificationSelect from './StandardClassificationSelect.vue'
 
-describe('StandardClassificationSelect 分类号选择组件', () => {
+describe('StandardClassificationSelect 三级级联分类选择组件', () => {
   const settle = async () => {
     await nextTick()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await new Promise((resolve) => setTimeout(resolve, 25))
     await nextTick()
   }
 
-  it('支持按分类号与中文名称检索、大类筛选、选中回写与一键清空', async () => {
+  it('ICS 支持三级目录逐级展开、末级直选与二/一级左侧单选圆圈选中', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const value = ref('')
@@ -27,44 +27,110 @@ describe('StandardClassificationSelect 分类号选择组件', () => {
     await settle()
 
     try {
-      const wrapper = root.querySelector<HTMLElement>('[data-testid="test-ics"] .el-select__wrapper')!
-      expect(wrapper).not.toBeNull()
-      wrapper.click()
+      const toggle = root.querySelector<HTMLButtonElement>('[data-testid="test-ics-toggle"]')!
+      expect(toggle).not.toBeNull()
+      toggle.click()
       await settle()
 
-      // 按大类筛选：切换到 35 信息技术
-      const majorSelect = document.querySelector<HTMLSelectElement>('[data-testid="test-ics-major-filter"]')!
-      expect(majorSelect).not.toBeNull()
-      majorSelect.value = '35'
-      majorSelect.dispatchEvent(new Event('change', { bubbles: true }))
-      await settle()
+      // 初始仅展开第 1 列（40 个大类）
+      const col1 = document.querySelector<HTMLElement>('[data-testid="test-ics-col-1"]')!
+      expect(col1).not.toBeNull()
+      expect(document.querySelector('[data-testid="test-ics-col-2"]')).toBeNull()
+      expect(document.querySelector('[data-testid="test-ics-col-3"]')).toBeNull()
 
-      // 按中文关键词检索
-      const input = root.querySelector<HTMLInputElement>('[data-testid="test-ics"] input')!
-      input.value = '其他领域中的应用'
-      input.dispatchEvent(new Event('input', { bubbles: true }))
+      // 点击大类 01 展开第 2 列
+      col1.querySelector<HTMLElement>('[data-code="01"]')!.click()
       await settle()
+      const col2 = document.querySelector<HTMLElement>('[data-testid="test-ics-col-2"]')!
+      expect(col2).not.toBeNull()
+      expect(document.querySelector('[data-testid="test-ics-col-3"]')).toBeNull()
 
-      const option = [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')]
-        .find((el) => el.textContent?.includes('35.240.99'))!
-      expect(option).not.toBeNull()
-      option.click()
+      // 点击二级 01.040 展开第 3 列
+      col2.querySelector<HTMLElement>('[data-code="01.040"]')!.click()
       await settle()
+      const col3 = document.querySelector<HTMLElement>('[data-testid="test-ics-col-3"]')!
+      expect(col3).not.toBeNull()
 
-      expect(value.value).toBe('35.240.99')
-      expect(root.querySelector('[data-testid="test-ics-hint"]')?.textContent).toContain('信息技术在其他领域中的应用')
-
-      // 清空
-      value.value = ''
+      // 点击三级末级节点 01.040.01 完成选中并收起弹窗
+      col3.querySelector<HTMLElement>('[data-code="01.040.01"]')!.click()
       await settle()
-      expect(root.querySelector('[data-testid="test-ics-hint"]')?.textContent).toContain('国际标准分类号')
+      expect(value.value).toBe('01.040.01')
+      expect(root.querySelector('[data-testid="test-ics-hint"]')?.textContent).toContain('01.040 词汇')
+
+      // 再次打开应自动回显并展开对应的三级路径
+      toggle.click()
+      await settle()
+      expect(document.querySelector('[data-testid="test-ics-col-3"]')).not.toBeNull()
+
+      // 点击二级 01.040 的单选圆圈可直接选中二级分类本身
+      const radio01040 = document.querySelector<HTMLButtonElement>('[data-testid="test-ics-radio-01.040"]')!
+      expect(radio01040).not.toBeNull()
+      radio01040.click()
+      await settle()
+      expect(value.value).toBe('01.040')
+
+      // 点击无下级子类的二级叶子 01.120 可直接选中
+      toggle.click()
+      await settle()
+      document.querySelector<HTMLElement>('[data-testid="test-ics-col-1"] [data-code="01"]')!.click()
+      await settle()
+      document.querySelector<HTMLElement>('[data-testid="test-ics-col-2"] [data-code="01.120"]')!.click()
+      await settle()
+      expect(value.value).toBe('01.120')
+      expect(root.querySelector('[data-testid="test-ics-hint"]')?.textContent).toContain('标准化总则')
     } finally {
       app.unmount()
       root.remove()
     }
   })
 
-  it('保留历史非标准 CCS 分类号并支持一键规范化，自定义新号格式有效时不误报', async () => {
+  it('CCS 支持三级逐级展开且一/二级不可直选，仅三级类目带单选圆圈可选中', async () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const value = ref('L 70')
+    const app = createApp({
+      setup: () => () => h(StandardClassificationSelect, {
+        modelValue: value.value,
+        scheme: 'ccs',
+        testId: 'test-ccs-tree',
+        'onUpdate:modelValue': (v: string) => { value.value = v },
+      }),
+    })
+    app.use(ElementPlus).mount(root)
+    await settle()
+
+    try {
+      // 带初始值打开应自动展开至三级列
+      root.querySelector<HTMLButtonElement>('[data-testid="test-ccs-tree-toggle"]')!.click()
+      await settle()
+      const col1 = document.querySelector<HTMLElement>('[data-testid="test-ccs-tree-col-1"]')!
+      const col2 = document.querySelector<HTMLElement>('[data-testid="test-ccs-tree-col-2"]')!
+      const col3 = document.querySelector<HTMLElement>('[data-testid="test-ccs-tree-col-3"]')!
+      expect(col1).not.toBeNull()
+      expect(col2).not.toBeNull()
+      expect(col3).not.toBeNull()
+      expect(document.querySelector('[data-testid="test-ccs-tree-radio-L"]')).toBeNull()
+      expect(document.querySelector('[data-testid="test-ccs-tree-radio-L 70/84"]')).toBeNull()
+      expect(document.querySelector('[data-testid="test-ccs-tree-radio-L 70"]')).not.toBeNull()
+
+      // 切换大类 A -> 二级 A 00/09 -> 选中 A 00
+      col1.querySelector<HTMLElement>('[data-code="A"]')!.click()
+      await settle()
+      expect(document.querySelector('[data-testid="test-ccs-tree-col-3"]')).toBeNull()
+      document.querySelector<HTMLElement>('[data-testid="test-ccs-tree-col-2"] [data-code="A 00/09"]')!.click()
+      await settle()
+      document.querySelector<HTMLElement>('[data-testid="test-ccs-tree-col-3"] [data-code="A 00"]')!.click()
+      await settle()
+
+      expect(value.value).toBe('A 00')
+      expect(root.querySelector('[data-testid="test-ccs-tree-hint"]')?.textContent).toContain('标准化、质量管理')
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('支持关键词检索、Esc 还原未提交搜索词、手动输入与历史 CCS 一键规范化', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const value = ref('L70')
@@ -80,24 +146,50 @@ describe('StandardClassificationSelect 分类号选择组件', () => {
     await settle()
 
     try {
-      // 未主动编辑时不静默改写旧值
+      // 保留历史非标准 CCS 分类号并支持一键规范化
       expect(value.value).toBe('L70')
       const hint = root.querySelector('[data-testid="test-ccs-hint"]')!
       expect(hint.textContent).toContain('L 70')
       expect(hint.textContent).toContain('信息处理技术综合')
 
-      const normalizeBtn = root.querySelector<HTMLButtonElement>('[data-testid="test-ccs-normalize"]')!
-      expect(normalizeBtn).not.toBeNull()
-      normalizeBtn.click()
+      root.querySelector<HTMLButtonElement>('[data-testid="test-ccs-normalize"]')!.click()
       await settle()
-
       expect(value.value).toBe('L 70')
       expect(root.querySelector('[data-testid="test-ccs-normalize"]')).toBeNull()
-      expect(root.querySelector('[data-testid="test-ccs-hint"]')?.textContent).toContain('信息处理技术综合')
 
-      // 未收录但符合格式的新增分类号应保留且提示格式合法
-      value.value = 'Z 98'
+      // 输入关键词检索，按 Esc 取消应还原原值
+      const input = root.querySelector<HTMLInputElement>('[data-testid="test-ccs-input"] input, [data-testid="test-ccs"] input')!
+      input.focus()
+      input.value = '软件工程'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
       await settle()
+
+      const searchList = document.querySelector<HTMLElement>('[data-testid="test-ccs-search-list"]')!
+      expect(searchList).not.toBeNull()
+      expect(searchList.textContent).toContain('L 77')
+
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await settle()
+      expect(value.value).toBe('L 70')
+      expect(input.value).toBe('L 70')
+
+      // 支持从检索结果点击选中与保留合规新号
+      input.focus()
+      input.value = '软件工程'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      document.querySelector<HTMLElement>('[data-testid="test-ccs-search-list"] [data-code="L 77"]')!.click()
+      await settle()
+      expect(value.value).toBe('L 77')
+
+      // 手动输入未收录但合规的新增分类号
+      input.focus()
+      input.value = 'Z 98'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      document.querySelector<HTMLButtonElement>('[data-testid="test-ccs-use-custom"]')!.click()
+      await settle()
+      expect(value.value).toBe('Z 98')
       expect(root.querySelector('[data-testid="test-ccs-hint"]')?.textContent).toContain('格式符合规范')
     } finally {
       app.unmount()
