@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createApp, h, nextTick, ref } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import { expect, it, vi } from 'vitest'
 import DocumentSettingsPanel from './DocumentSettingsPanel.vue'
 import type { DocumentSettingsDraft } from '@/utils/documentSettings'
@@ -345,6 +345,136 @@ it('文件设置在横屏容器（1200x600）下按容器高度计算像素 root
     clientHeightSpy.mockRestore()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+    root.remove()
+  }
+})
+
+it('支持 ICS/CCS 列表选择与 [年]-[月]-[日] 日期分段录入、非法日期拦截、先后顺序提醒及历史值保留', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const warnSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: vi.fn() }) as never)
+  const onSave = vi.fn()
+  const draft = ref<DocumentSettingsDraft>({
+    standardType: 'national',
+    stage: 'working_draft',
+    titleCn: '分类与日期测试标准',
+    titleEn: '',
+    standardNo: 'GB/T 99999—2026',
+    icsCode: '',
+    ccsCode: '',
+    issuer: '',
+    applicant: '',
+    proposer: '',
+    technicalCommittee: '',
+    replaces: '',
+    consistency: '',
+    publishDate: '2026/10/1',
+    implementDate: '',
+    filingNo: '',
+    industryName: '',
+    regionName: '',
+    coverDesignation: '',
+  })
+  const app = createApp({
+    setup: () => () => h(DocumentSettingsPanel, {
+      draft: draft.value,
+      dirty: true,
+      saving: false,
+      saveError: false,
+      onSave,
+    }),
+  })
+  app.use(ElementPlus).mount(root)
+  const settle = async () => {
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    await nextTick()
+  }
+  const selectClassification = async (testId: string, query: string, optionCode: string) => {
+    const field = root.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!
+    field.querySelector<HTMLElement>('.el-select__wrapper')!.click()
+    await settle()
+    const input = field.querySelector<HTMLInputElement>('input')!
+    input.value = query
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    const option = [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')]
+      .find((item) => item.textContent?.includes(optionCode))!
+    expect(option).not.toBeNull()
+    option.click()
+    await settle()
+  }
+
+  try {
+    // 1. 历史非标准日期应原样保留且不阻塞其他字段保存
+    expect(root.querySelector('[data-testid="publish-date-legacy"]')?.textContent).toContain('2026/10/1')
+    const saveBtn = [...root.querySelectorAll<HTMLButtonElement>('button')].find((btn) => btn.textContent?.includes('保存设置'))!
+    expect(saveBtn.disabled).toBe(false)
+
+    // 2. ICS / CCS 列表检索选择并更新封面预览
+    await selectClassification('settings-ics-select', '35.240.99', '35.240.99')
+    await selectClassification('settings-ccs-select', '信息处理技术综合', 'L 70')
+    expect(draft.value.icsCode).toBe('35.240.99')
+    expect(draft.value.ccsCode).toBe('L 70')
+    expect(root.querySelector('.preview-classification')?.textContent).toContain('35.240.99')
+    expect(root.querySelector('.preview-classification')?.textContent).toContain('L 70')
+
+    // 3. 分段录入发布日期（2 月 30 日应拦截保存）
+    const pubY = root.querySelector<HTMLInputElement>('[data-testid="publish-date-year"]')!
+    const pubM = root.querySelector<HTMLInputElement>('[data-testid="publish-date-month"]')!
+    const pubD = root.querySelector<HTMLInputElement>('[data-testid="publish-date-day"]')!
+    for (const [el, val] of [[pubY, '2026'], [pubM, '2'], [pubD, '30']] as const) {
+      el.value = val
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    await settle()
+    expect(saveBtn.disabled).toBe(true)
+    expect(root.querySelector('[data-testid="publish-date-error"]')?.textContent).toContain('有效日期为 1–28 日')
+
+    // 修正为合法日期 2026-03-05（自动补零）
+    pubM.value = '3'
+    pubM.dispatchEvent(new Event('input', { bubbles: true }))
+    pubD.value = '5'
+    pubD.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    expect(draft.value.publishDate).toBe('2026-03-05')
+    expect(saveBtn.disabled).toBe(false)
+
+    // 4. 实施日期早于发布日期时给出警告提示
+    const implY = root.querySelector<HTMLInputElement>('[data-testid="implement-date-year"]')!
+    const implM = root.querySelector<HTMLInputElement>('[data-testid="implement-date-month"]')!
+    const implD = root.querySelector<HTMLInputElement>('[data-testid="implement-date-day"]')!
+    for (const [el, val] of [[implY, '2026'], [implM, '1'], [implD, '1']] as const) {
+      el.value = val
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    await settle()
+    expect(draft.value.implementDate).toBe('2026-01-01')
+    expect(root.querySelector('[data-testid="date-order-warning"]')?.textContent).toContain('晚于实施日期')
+
+    // 修正为晚于发布日期并允许清空留空
+    implY.value = '2026'
+    implY.dispatchEvent(new Event('input', { bubbles: true }))
+    implM.value = '10'
+    implM.dispatchEvent(new Event('input', { bubbles: true }))
+    implD.value = '1'
+    implD.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    expect(root.querySelector('[data-testid="date-order-warning"]')).toBeNull()
+    expect(draft.value.implementDate).toBe('2026-10-01')
+
+    saveBtn.click()
+    await settle()
+    expect(onSave).toHaveBeenCalledTimes(1)
+
+    root.querySelector<HTMLButtonElement>('[data-testid="implement-date-clear"]')!.click()
+    await settle()
+    expect(draft.value.implementDate).toBe('')
+    expect(warnSpy).not.toHaveBeenCalled()
+  } finally {
+    warnSpy.mockRestore()
+    await nextTick()
+    app.unmount()
     root.remove()
   }
 })

@@ -412,4 +412,77 @@ describe('TemplateEditorView UI 与无障碍交互', () => {
       app.unmount()
     }
   })
+
+  it('支持在模板编辑页通过列表选择 ICS/CCS 分类号并写入 defaultMeta 与封面预览', async () => {
+    setActivePinia(createPinia())
+    vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }) as never)
+    const baseTpl = {
+      id: 42,
+      uid: 'tpl-cls-1',
+      name: '分类预设模板',
+      description: '',
+      baseType: 'national' as const,
+      defaultStage: 'working_draft' as const,
+      defaultMeta: {},
+      content: { type: 'doc', content: [] },
+      source: 'human' as const,
+      readonly: false,
+      revision: 1,
+    }
+    mocks.fetchTemplate.mockResolvedValue(baseTpl)
+    mocks.updateTemplate.mockImplementation(async (_id, payload) => ({
+      ...baseTpl,
+      ...payload,
+      revision: 2,
+      updatedAt: '2026-12-08T08:00:00.000Z',
+    }))
+
+    const root = document.createElement('div')
+    document.body.append(root)
+    roots.push(root)
+    const app = createApp(TemplateEditorView)
+    app.use(ElementPlus).mount(root)
+    const settle = async () => { await nextTick(); await new Promise((r) => setTimeout(r, 25)); await nextTick() }
+    await settle()
+
+    try {
+      root.querySelector<HTMLButtonElement>('[data-testid="template-tab-meta"]')!.click()
+      await settle()
+
+      const pick = async (testId: string, query: string, expectedCode: string) => {
+        const field = root.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!
+        field.querySelector<HTMLElement>('.el-select__wrapper')!.click()
+        await settle()
+        const input = field.querySelector<HTMLInputElement>('input')!
+        input.value = query
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        await settle()
+        const option = [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')]
+          .find((el) => el.textContent?.includes(expectedCode))!
+        expect(option).not.toBeNull()
+        option.click()
+        await settle()
+      }
+
+      await pick('template-ics-select', '01.120', '01.120')
+      await pick('template-ccs-select', 'A 00', 'A 00')
+
+      const metaTab = root.querySelector<HTMLButtonElement>('[data-testid="template-tab-meta"]')!
+      expect(metaTab.querySelector('.tab-dirty-mark')).not.toBeNull()
+
+      const srcdoc = root.querySelector<HTMLIFrameElement>('[data-testid="template-cover-preview-iframe"]')!.srcdoc
+      expect(srcdoc).toContain('ICS 01.120')
+      expect(srcdoc).toContain('CCS A 00')
+
+      root.querySelector<HTMLButtonElement>('[data-testid="template-save-btn"]')!.click()
+      await vi.waitFor(() => expect(mocks.updateTemplate).toHaveBeenCalledTimes(1))
+      const payload = mocks.updateTemplate.mock.calls[0]![1] as { defaultMeta: Record<string, unknown> }
+      expect(payload.defaultMeta).toMatchObject({
+        icsCode: '01.120',
+        ccsCode: 'A 00',
+      })
+    } finally {
+      app.unmount()
+    }
+  })
 })
