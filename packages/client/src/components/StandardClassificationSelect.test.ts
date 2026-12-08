@@ -196,4 +196,97 @@ describe('StandardClassificationSelect 三级级联分类选择组件', () => {
       root.remove()
     }
   })
+
+  it('中文检索按 Enter 优先选中目录匹配项，支持方向键切换，禁止将非编码检索词写入分类号', async () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const scheme = ref<'ics' | 'ccs'>('ics')
+    const value = ref('')
+    const app = createApp({
+      setup: () => () => h(StandardClassificationSelect, {
+        modelValue: value.value,
+        scheme: scheme.value,
+        testId: 'test-kbd',
+        'onUpdate:modelValue': (v: string) => { value.value = v },
+      }),
+    })
+    app.use(ElementPlus).mount(root)
+    await settle()
+
+    try {
+      const input = root.querySelector<HTMLInputElement>('[data-testid="test-kbd-input"] input, [data-testid="test-kbd"] input')!
+
+      // 1. 输入中文检索并按 Enter（Codex 评审复现场景）应选中 35.240.99 而非中文文本
+      input.focus()
+      input.value = '信息技术在其他领域中的应用'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      expect(document.querySelector('[data-testid="test-kbd-use-custom"]')).toBeNull()
+
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await settle()
+      expect(value.value).toBe('35.240.99')
+
+      // 2. 多条匹配结果时支持 ArrowDown + Enter 选中第二项
+      input.focus()
+      input.value = '信息技术在'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      const items = [...document.querySelectorAll<HTMLElement>('[data-testid="test-kbd-search-list"] .cascader-search-item')]
+      expect(items.length).toBeGreaterThan(1)
+      const secondCode = items[1]!.dataset.code!
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      await settle()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await settle()
+      expect(value.value).toBe(secondCode)
+
+      // 3. 输入无匹配的非编码中文词后按 Enter 不应覆盖现有值，也不显示手动编码按钮
+      input.focus()
+      input.value = '不存在的分类关键词'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      expect(document.querySelector('[data-testid="test-kbd-use-custom"]')).toBeNull()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await settle()
+      expect(value.value).toBe(secondCode)
+
+      // 4. 输入未收录但符合 ICS 格式的编码按 Enter 应允许提交
+      input.focus()
+      input.value = '99.999'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      expect(document.querySelector('[data-testid="test-kbd-use-custom"]')).not.toBeNull()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await settle()
+      expect(value.value).toBe('99.999')
+
+      // 5. 切换为 CCS：中文搜索回车选中 L 77，无空格新编码 Z98 回车规范为 Z 98
+      scheme.value = 'ccs'
+      value.value = ''
+      await settle()
+
+      const ccsInput = root.querySelector<HTMLInputElement>('[data-testid="test-kbd-input"] input, [data-testid="test-kbd"] input')!
+      ccsInput.focus()
+      ccsInput.value = '软件工程'
+      ccsInput.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      expect(document.querySelector('[data-testid="test-kbd-use-custom"]')).toBeNull()
+      ccsInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await settle()
+      expect(value.value).toBe('L 77')
+
+      ccsInput.focus()
+      ccsInput.value = 'Z98'
+      ccsInput.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      expect(document.querySelector('[data-testid="test-kbd-use-custom"]')).not.toBeNull()
+      ccsInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await settle()
+      expect(value.value).toBe('Z 98')
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
 })

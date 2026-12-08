@@ -22,6 +22,8 @@
             @click="handleInputClick"
             @input="handleSearchInput"
             @clear="handleClear"
+            @keydown.down.prevent="moveSearchHighlight(1)"
+            @keydown.up.prevent="moveSearchHighlight(-1)"
             @keydown.enter.prevent="handleEnter"
             @keydown.esc.stop="closePopover(true)"
           >
@@ -75,12 +77,16 @@
             :data-testid="testId ? `${testId}-search-list` : undefined"
           >
             <button
-              v-for="item in searchResult.items"
+              v-for="(item, index) in searchResult.items"
               :key="item.code"
               type="button"
               class="cascader-search-item"
-              :class="{ 'is-selected': canonicalSelectedCode === item.code }"
+              :class="{
+                'is-highlighted': index === activeSearchIndex,
+                'is-selected': canonicalSelectedCode === item.code,
+              }"
               :data-code="item.code"
+              @mouseenter="activeSearchIndex = index"
               @click="commitCode(item.code)"
             >
               <span class="cascader-search-code">{{ item.code }}</span>
@@ -94,14 +100,14 @@
             </div>
           </div>
 
-          <div v-if="trimmedInputText" class="cascader-search-footer">
+          <div v-if="canUseCustomInput" class="cascader-search-footer">
             <button
               type="button"
               class="cascader-custom-btn"
               :data-testid="testId ? `${testId}-use-custom` : undefined"
               @click="commitCode(trimmedInputText)"
             >
-              直接使用输入值：<code>{{ trimmedInputText }}</code>
+              直接使用手动编码：<code>{{ customPreviewCode }}</code>
             </button>
           </div>
         </div>
@@ -281,6 +287,7 @@ const isSearching = ref(false)
 const inputText = ref(props.modelValue)
 const activeL1Code = ref('')
 const activeL2Code = ref('')
+const activeSearchIndex = ref(0)
 
 const schemeLabel = computed(() => (props.scheme === 'ics' ? 'ICS 分类号' : 'CCS 分类号'))
 const resolvedPlaceholder = computed(() => props.placeholder
@@ -318,6 +325,26 @@ const canonicalSelectedCode = computed(() => {
 })
 
 const trimmedInputText = computed(() => inputText.value.trim())
+
+function isCodeShapedInput(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (props.scheme === 'ics') {
+    return checkIcsCodeFormat(trimmed).valid
+  }
+  const check = checkCcsCodeFormat(trimmed)
+  return check.valid || Boolean(check.needsSpacing && check.normalized)
+}
+
+const exactCatalogMatch = computed(() => (
+  trimmedInputText.value ? findClassificationByNormalized(props.scheme, trimmedInputText.value) : undefined
+))
+
+const canUseCustomInput = computed(() => (
+  Boolean(trimmedInputText.value) && !exactCatalogMatch.value && isCodeShapedInput(trimmedInputText.value)
+))
+
+const customPreviewCode = computed(() => normalizeForEmit(trimmedInputText.value))
 
 const searchResult = computed(() => {
   if (!isSearching.value) {
@@ -425,6 +452,7 @@ function closePopover(revertSearch = true) {
   popoverVisible.value = false
   if (revertSearch && isSearching.value) {
     isSearching.value = false
+    activeSearchIndex.value = 0
     inputText.value = props.modelValue
   }
 }
@@ -449,6 +477,7 @@ function handleInputClick() {
 function handleSearchInput(val: string | number) {
   const next = String(val ?? '')
   inputText.value = next
+  activeSearchIndex.value = 0
   if (!next.trim()) {
     isSearching.value = false
     activeL1Code.value = ''
@@ -467,6 +496,7 @@ function handleSearchInput(val: string | number) {
 
 function handleClear() {
   isSearching.value = false
+  activeSearchIndex.value = 0
   inputText.value = ''
   activeL1Code.value = ''
   activeL2Code.value = ''
@@ -475,6 +505,7 @@ function handleClear() {
 
 function exitSearchMode() {
   isSearching.value = false
+  activeSearchIndex.value = 0
   inputText.value = props.modelValue
   syncTreePathFromCode(props.modelValue)
 }
@@ -514,10 +545,20 @@ function normalizeForEmit(raw: string): string {
 function commitCode(raw: string) {
   const normalized = normalizeForEmit(raw)
   isSearching.value = false
+  activeSearchIndex.value = 0
   inputText.value = normalized
   syncTreePathFromCode(normalized)
   popoverVisible.value = false
   emit('update:modelValue', normalized)
+}
+
+function moveSearchHighlight(delta: 1 | -1) {
+  if (!isSearching.value || searchResult.value.items.length === 0) return
+  if (!popoverVisible.value) {
+    popoverVisible.value = true
+  }
+  const len = searchResult.value.items.length
+  activeSearchIndex.value = (activeSearchIndex.value + delta + len) % len
 }
 
 function handleEnter() {
@@ -525,12 +566,20 @@ function handleEnter() {
     closePopover(false)
     return
   }
-  const exact = findClassificationByNormalized(props.scheme, trimmedInputText.value)
-  if (exact) {
-    commitCode(exact.code)
+  if (exactCatalogMatch.value) {
+    commitCode(exactCatalogMatch.value.code)
     return
   }
-  commitCode(trimmedInputText.value)
+  if (isSearching.value && searchResult.value.items.length > 0) {
+    const target = searchResult.value.items[activeSearchIndex.value] ?? searchResult.value.items[0]
+    if (target) {
+      commitCode(target.code)
+      return
+    }
+  }
+  if (canUseCustomInput.value) {
+    commitCode(trimmedInputText.value)
+  }
 }
 
 function applyNormalized(target: string) {
@@ -566,6 +615,7 @@ watch(
   () => {
     popoverVisible.value = false
     isSearching.value = false
+    activeSearchIndex.value = 0
     inputText.value = props.modelValue
     activeL1Code.value = ''
     activeL2Code.value = ''
@@ -862,6 +912,11 @@ onBeforeUnmount(() => {
 
 .cascader-search-item:hover {
   background: var(--ses-surface-2);
+}
+
+.cascader-search-item.is-highlighted {
+  background: var(--ses-surface-2);
+  box-shadow: inset 2px 0 0 var(--ses-accent);
 }
 
 .cascader-search-item.is-selected {
