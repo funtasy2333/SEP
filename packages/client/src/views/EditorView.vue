@@ -387,7 +387,7 @@ import {
   exportSemanticJson, exportSemanticHtml,
   buildDocxBlob,
 } from '@/serializer'
-import { PDF_EXPORT_ENABLED, downgradeCoverLayoutForStandardType, getBuiltinTemplate, irMetaFromDocumentMeta, metadataLines, type DocumentMeta, type IRDocMeta, type PMJsonNode } from '@ses/shared'
+import { PDF_EXPORT_ENABLED, downgradeCoverLayoutForStandardType, getBuiltinTemplate, irMetaFromDocumentMeta, isRealDate, metadataLines, type DocumentMeta, type IRDocMeta, type PMJsonNode } from '@ses/shared'
 import {
   buildXml46687Package,
   checkExportGuard,
@@ -660,6 +660,15 @@ async function handleSettingsSave() {
   if (!title) {
     ElMessage.warning('标准中文名称不能为空')
     return
+  }
+
+  for (const [field, label] of [['publishDate', '发布日期'], ['implementDate', '实施日期']] as const) {
+    const val = draft[field].trim()
+    const baseVal = (settingsBaseline.value?.[field] ?? '').trim()
+    if (val !== '' && val !== baseVal && !isRealDate(val)) {
+      ElMessage.warning(`${label}「${val}」不是有效的日历日期（YYYY-MM-DD），请修正或留空后再保存`)
+      return
+    }
   }
 
   const draftSnapshot = { ...draft, titleCn: title }

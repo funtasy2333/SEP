@@ -209,3 +209,60 @@ it('支持 initialTemplateId 预填自定义模板元信息、mini-cover 版式�
   await nextTick()
   expect(submitted).toHaveLength(1)
 })
+
+it('支持在新建标准弹窗中通过列表检索并选择 ICS 与 CCS 分类号并同步预览与创建结果', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const visible = ref(false)
+  const submitted: NewDocForm[] = []
+  const app = createApp({
+    setup: () => () => h(NewDocDialog, {
+      modelValue: visible.value,
+      'onUpdate:modelValue': (v: boolean) => { visible.value = v },
+      onCreate: (form: NewDocForm) => { submitted.push({ ...form }) },
+    }),
+  })
+  app.use(ElementPlus).mount(root)
+  const settle = async () => { await nextTick(); await new Promise((r) => setTimeout(r, 25)); await nextTick() }
+  const selectCode = async (testId: string, query: string, expectedCode: string) => {
+    const field = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!
+    const input = field.querySelector<HTMLInputElement>(`[data-testid="${testId}-input"] input, input`)!
+    input.focus()
+    input.value = query
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    const searchList = document.querySelector<HTMLElement>(`[data-testid="${testId}-search-list"]`)!
+    expect(searchList).not.toBeNull()
+    const option = [...searchList.querySelectorAll<HTMLElement>('.cascader-search-item')]
+      .find((el) => el.dataset.code === expectedCode || el.textContent?.includes(expectedCode))!
+    expect(option).not.toBeNull()
+    option.click()
+    await settle()
+  }
+
+  try {
+    visible.value = true
+    await settle()
+    const titleInput = document.querySelector<HTMLInputElement>('input[placeholder="例：信息技术 标准化文件编辑系统 通用要求"]')!
+    titleInput.value = '新建标准分类测试'
+    titleInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+
+    await selectCode('new-doc-ics-select', '35.240.99', '35.240.99')
+    await selectCode('new-doc-ccs-select', 'L 70', 'L 70')
+    expect(document.querySelector('.mc-meta')?.textContent).toContain('35.240.99')
+    expect(document.querySelector('.mc-meta')?.textContent).toContain('L 70')
+
+    const createBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('创建草案'))!
+    createBtn.click()
+    await settle()
+
+    expect(submitted).toHaveLength(1)
+    const saved = createNewDocument(submitted[0]!)
+    expect(saved.meta.icsCode).toBe('35.240.99')
+    expect(saved.meta.ccsCode).toBe('L 70')
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+})

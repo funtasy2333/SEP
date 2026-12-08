@@ -253,10 +253,22 @@
                 />
               </el-form-item>
               <el-form-item label="ICS 分类号">
-                <el-input v-model="draft.icsCode" :disabled="isReadonly || saving" placeholder="如 35.240.99" />
+                <StandardClassificationSelect
+                  v-model="draft.icsCode"
+                  scheme="ics"
+                  :disabled="isReadonly || saving"
+                  aria-label="ICS 分类号"
+                  test-id="template-ics-select"
+                />
               </el-form-item>
               <el-form-item label="CCS 分类号">
-                <el-input v-model="draft.ccsCode" :disabled="isReadonly || saving" placeholder="如 L 70" />
+                <StandardClassificationSelect
+                  v-model="draft.ccsCode"
+                  scheme="ccs"
+                  :disabled="isReadonly || saving"
+                  aria-label="CCS 分类号"
+                  test-id="template-ccs-select"
+                />
               </el-form-item>
               <el-form-item label="提出单位">
                 <el-input v-model="draft.proposer" :disabled="isReadonly || saving" />
@@ -386,6 +398,7 @@ import { useStandardEditorCore } from '@/composables/useStandardEditorCore'
 import { useCoverDesignationDraft } from '@/composables/useCoverDesignationDraft'
 import { replaceEditorDocument } from '@/utils/editorDocument'
 import { sameCoverLayout } from '@/utils/documentSettings'
+import StandardClassificationSelect from '@/components/StandardClassificationSelect.vue'
 import StandardEditorToolbar from '@/components/editor/StandardEditorToolbar.vue'
 import StandardEditorCanvas from '@/components/editor/StandardEditorCanvas.vue'
 import StandardTypeNameInput from '@/components/StandardTypeNameInput.vue'

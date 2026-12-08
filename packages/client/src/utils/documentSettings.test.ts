@@ -2,7 +2,7 @@
 import { getSchema } from '@tiptap/core'
 import { describe, expect, it } from 'vitest'
 import { buildXml46687Package } from '@ses/io'
-import { getCoverDesignation, pmToIr, type DocumentMeta, type PMJsonNode } from '@ses/shared'
+import { getCoverDesignation, irMetaFromDocumentMeta, pmToIr, renderCoverHtml, type DocumentMeta, type PMJsonNode } from '@ses/shared'
 import { createEditorExtensions } from '../extensions/editorExtensions'
 import { exportSemanticJson } from '../serializer'
 import { prepareDocxInput } from '../serializer/docxExporter'
@@ -261,5 +261,52 @@ describe('文件设置草稿与封面同步', () => {
         { notice: { text: 'a', position: 'above_dates' }, watermark: { enabled: true, kind: 'text', frequency: 'alternate' } },
       ),
     ).toBe(true)
+  })
+
+  it('规范 ICS/CCS 与 YYYY-MM-DD 日期在封面 HTML、DOCX 及 GB/T 46687.2 XML 导出中生效，留空日期显示 XXXX-XX-XX', async () => {
+    const content = legacyContent()
+    const draft = documentSettingsDraftFromDocument({
+      title: '规范导出验证',
+      meta: { standardType: 'national', titleCn: '规范导出验证' },
+      stage: 'published',
+      content,
+    })
+    draft.icsCode = '35.240.99'
+    draft.ccsCode = 'L 70'
+    draft.publishDate = '2026-03-05'
+    draft.implementDate = '2026-10-01'
+
+    const meta = documentMetaFromSettingsDraft({ standardType: 'national', titleCn: '规范导出验证' }, draft)
+    const synced = synchronizeCoverMetadata(content, meta)
+    const saved = schema.nodeFromJSON(synced).toJSON()
+
+    const irMeta = { standardType: 'gb' as const, ...irMetaFromDocumentMeta(meta) }
+    const coverHtml = renderCoverHtml(irMeta, 'published')
+    expect(coverHtml).toContain('ICS 35.240.99')
+    expect(coverHtml).toContain('CCS L 70')
+    expect(coverHtml).toContain('2026-03-05 发布')
+    expect(coverHtml).toContain('2026-10-01 实施')
+
+    const docxMeta = prepareDocxInput(saved, meta).doc.meta
+    expect(docxMeta).toMatchObject({
+      icsCode: '35.240.99',
+      ccsCode: 'L 70',
+      publishDate: '2026-03-05',
+      implementDate: '2026-10-01',
+    })
+
+    const exported = await buildXml46687Package({ pmDoc: saved as PMJsonNode, documentMeta: meta })
+    expect(exported.problems.filter((p) => p.code === 'xml-date-invalid')).toEqual([])
+    expect(exported.xml).toContain('<ics>35.240.99</ics>')
+    expect(exported.xml).toContain('<ccs>L 70</ccs>')
+    expect(exported.xml).toContain('<release-date>2026-03-05</release-date>')
+    expect(exported.xml).toContain('<implementation-date>2026-10-01</implementation-date>')
+
+    // 日期留空时封面渲染占位 XXXX-XX-XX
+    const blankDraft = { ...draft, publishDate: '', implementDate: '' }
+    const blankMeta = documentMetaFromSettingsDraft({ standardType: 'national', titleCn: '留空日期验证' }, blankDraft)
+    const blankCover = renderCoverHtml({ standardType: 'gb', ...irMetaFromDocumentMeta(blankMeta) }, 'working_draft')
+    expect(blankCover).toContain('XXXX-XX-XX 发布')
+    expect(blankCover).toContain('XXXX-XX-XX 实施')
   })
 })

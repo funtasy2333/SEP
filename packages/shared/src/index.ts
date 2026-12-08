@@ -3,6 +3,7 @@ export * from './formulaTextStyle';
 export * from './exportAvailability';
 export * from './coverDesignation';
 export * from './coverLayoutValidation';
+export * from './standardMetadata';
 export * from './templateInstantiation';
 export * from './ir';
 export * from './validation';
