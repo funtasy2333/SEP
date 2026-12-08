@@ -1,10 +1,13 @@
-SES 标准化文件编辑系统 0.3.2 预览版。
+SES 标准化文件编辑系统 0.3.3 预览版。
 
-## 本版更新（相对 0.3.1 Preview）
+## 本版更新（相对 0.3.2 Preview）
 
-- **重新导出采用最新模板版式**。已有文档重新导出 Word 时会读取来源模板保存的封面徽标、声明、版权页和水印设置。读取模板失败时，仍可用文档保存的版式导出编辑器中的正文，并显示提示。
-- **水印从正文开始**。水印覆盖正文、附录和参考文献，封面、版权页、目次、前言和引言均无水印。选择隔页时，按正文页码在奇数页显示。
-- **macOS 后台服务**。退出 SES.app 后，已启动的网页和 MCP 服务继续运行。可在应用内选择「退出 SES」或双击 `退出SES.command` 停止服务。
+- **文档归档**。可从标准库首页归档文档，在「已归档」中查找或恢复。归档后正文和设置只读，仍可查看版本、运行质量检查、导出和复制。[#117](https://github.com/funtasy2333/SEP/pull/117) · [#123](https://github.com/funtasy2333/SEP/pull/123)
+- **版本历史**。除首版外，可查看每个版本的修改并折叠未变内容。自动编号在同阶段递增次版本，阶段变化时递增主版本并将次版本归零。人工保存仍可自定义版本号。[#125](https://github.com/funtasy2333/SEP/pull/125)
+- **标准分类与日期**。新建标准、文件设置和模板编辑支持搜索和选择 ICS、CCS 分类号。发布日期和实施日期按年、月、日分段输入，保存时校验日历日期。[#126](https://github.com/funtasy2333/SEP/pull/126)
+- **表格编辑与 MCP**。拖动列分隔线时调整相邻列，表格总宽仍在版心内，单元格对齐与 DOCX 导出保持一致。MCP 可读取表格布局，并用 `patch_table` 局部修改单元格、行、表注、表脚注、表题和单位。[#124](https://github.com/funtasy2333/SEP/pull/124)
+- **Word 公式排版**。块级公式使用 Word 原生显示模式，修复分式字号缩小的问题，保留公式居中和编号右对齐。[#121](https://github.com/funtasy2333/SEP/pull/121)
+- **MCP 写作参考**。按 GB/T 1.1—2020 修订公式符号说明、列项、前言、章条结构和表格等写作示例。[#127](https://github.com/funtasy2333/SEP/pull/127)
 
 ## 应用内升级与退出
 
@@ -15,9 +18,9 @@ SES 标准化文件编辑系统 0.3.2 预览版。
 
 ## 下载与启动
 
-- **Windows 10/11（64 位 x64，自包含）**：下载 `SES-0.3.2-preview-windows.zip`，完整解压后双击 `启动SES.cmd` 即可离线启动；双击 `退出SES.cmd` 退出。
-- **macOS（Apple Silicon arm64，自包含）**：下载 `SES-0.3.2-preview-macos-arm64.zip`，完整解压后双击 `启动SES.command` 即可离线启动；双击 `退出SES.command` 退出。
-- **macOS（通用源码包 / Intel）**：下载 `SES-0.3.2-preview-macos.zip`，安装 Node.js >=20.19.0、pnpm >=9 后完整解压并双击 `启动SES.command`（首次启动联网安装依赖并构建）。
+- **Windows 10/11（64 位 x64，自包含）**：下载 `SES-0.3.3-preview-windows.zip`，完整解压后双击 `启动SES.cmd` 即可离线启动；双击 `退出SES.cmd` 退出。
+- **macOS（Apple Silicon arm64，自包含）**：下载 `SES-0.3.3-preview-macos-arm64.zip`，完整解压后双击 `启动SES.command` 即可离线启动；双击 `退出SES.command` 退出。
+- **macOS（通用源码包 / Intel）**：下载 `SES-0.3.3-preview-macos.zip`，安装 Node.js >=20.19.0、pnpm >=9 后完整解压并双击 `启动SES.command`（首次启动联网安装依赖并构建）。
 
 从 0.1.1 及更早版本手动升级：先双击退出脚本停止旧版本，将旧目录中的 `packages/server/data/ses.db` 复制到新目录的同一位置后再启动新版本；升级前请备份整个旧目录。
 
