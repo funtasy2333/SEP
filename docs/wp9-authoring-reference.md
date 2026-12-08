@@ -73,10 +73,11 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
   {
     "kind": "paragraph",
     "content": [
-      "排放限值见",
+      "排放限值应符合",
       { "text": "表1", "marks": [{ "type": "crossRef", "targetId": "tbl-limit", "targetKind": "table" }] },
-      "，其中",
-      { "text": "CO", "marks": [{ "type": "bold" }] },
+      "的规定，其中",
+      { "text": "关键指标", "marks": [{ "type": "bold" }] },
+      "CO",
       { "text": "2", "marks": [{ "type": "sub" }] },
       "的限值最严。"
     ]
@@ -85,7 +86,10 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
     "kind": "table",
     "id": "tbl-limit",
     "caption": "排放限值",
-    "rows": [["污染物", "限值"], ["CO2", "10"]]
+    "rows": [
+      ["污染物", "限值\nmg/m³"],
+      [{ "content": [{ "text": "CO" }, { "text": "2", "marks": [{ "type": "sub" }] }] }, "10"]
+    ]
   }
 ]
 ```
@@ -146,14 +150,16 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 
 - **条的层级由位置决定**：章或附录的直接子条是 1 级，条的子条比父条大 1 级，最高 5 级。你不用写 `level`；写了就必须与推导值一致，否则 `level-mismatch`。术语条目（`termEntry`）的 `level` 缺省取同一推导值，但只影响显示层级、不影响编号，显式给出 1~5 的整数时原样保留。
 - 章只能放在 `body`，附录只能放在 `appendices`；章内不能再放章。
-- 前言、引言只放块，不放章、条、术语条目。
+- 前言、引言（区分系统限制与 GB/T 1.1）：系统层面在这两处都只放块（暂不支持在引言内创建条；按 GB/T 1.1—2020 8.4，标准本身允许引言分条编为 `0.1`、`0.2`……）。但按 GB/T 1.1—2020 8.3 与表 3，**前言不应包含要求/指示/推荐/允许型条款，也不应使用图（`figure`）、表（`table`）或数学公式（`formula`）**，且不分条；提出、归口、起草单位等信息应直接写成普通段落，不要用 `note`。
+- 附录：系统层面允许放入 `termEntry`，但按 GB/T 1.1—2020 9.6.3.2，**附录中不准许设置“范围”“规范性引用文件”“术语和定义”等内容**，不要在附录中放入术语条目。
 - 章与附录的先后顺序（章在前、附录在后）取决于插入位置，不由片段内容保证。
 - 一个容器里既有子条又直接放正文段（悬置段）不符合 GB/T 1.1，文档校验会给出警告；有子条时，正文段应放进条里。
 
 ```json ses-example context=foreword
 [
-  "为规范……，制定本文件。",
-  { "kind": "note", "content": "本文件由……提出并归口。" }
+  "本文件按照GB/T 1.1—2020《标准化工作导则　第1部分：标准化文件的结构和起草规则》的规定起草。",
+  "本文件由×××提出。",
+  "本文件由全国×××标准化技术委员会（SAC/TC XXX）归口。"
 ]
 ```
 
@@ -165,10 +171,16 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 [
   {
     "kind": "clause",
-    "title": "二级条",
+    "title": "二级条甲",
     "children": [
-      { "kind": "clause", "title": "三级条", "children": ["三级条里的正文。"] }
+      { "kind": "clause", "title": "三级条甲", "children": ["三级条甲里的正文。"] },
+      { "kind": "clause", "title": "三级条乙", "children": ["三级条乙里的正文。"] }
     ]
+  },
+  {
+    "kind": "clause",
+    "title": "二级条乙",
+    "children": ["二级条乙里的正文。"]
   }
 ]
 ```
@@ -196,18 +208,22 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 
 | 字段 | 必填 | 缺省 | 说明 |
 |---|---|---|---|
-| `listType` | 否 | `dash` | `dash`（破折号，一级）、`alpha`（a）b）…，一级）、`boxed`（方框数字，一级）、`number`（1）2）…，二级）、`dot`（间隔号，二级） |
+| `listType` | 否 | `dash` | `dash`（破折号，一级）、`alpha`（a）b）…，一级）、`boxed`（方框数字，一级）、`number`（1）2）…，二级）、`dot`（间隔号，二级）。注：`boxed` 不属于 GB/T 1.1—2020 7.5.3 规定的列项形式（DOCX 导出会告警并回退为数字编号），标准起草应优先使用 `dash`/`alpha`（一级）与 `dot`/`number`（二级，其中 `number` 用于 `alpha` 之下，`dot` 可用于 `dash` 或 `alpha` 之下） |
 | `level` | 否 | 由 `listType` 决定 | `number`、`dot` 固定为 2 级，其余为 1 级；不要写，写了必须一致 |
 | `continueNumbering` | 否 | 重新编号 | 继续前一列项编号：`true` 时首项接续**同一父节点内、前面最近的同类型列项**（`alpha` 接 `alpha`，`number` 接 `number`）的末项序号；省略或 `false` 为重新编号（从 a）、1）起）。只用于 `alpha`、`number` |
 | `items` | 是 | | 至少一项；每项可以是字符串、行内数组或 `{ "content": …, "id": … }` |
 
 写作片段暂不支持罗马数字列项（模型已于 WP8.M G7 支持小写罗马 `roman`，写作入口留后续交互任务），也不支持列项嵌套列项：需要二级列项时，在一级列项之后再写一个 `number` 或 `dot` 列项。
 
+按 GB/T 1.1—2020 7.5.1，列项应由引语引出，系统**不会**自动补齐各项末尾标点：以句号结尾的引语引出以句号（`。`）结尾的各项；以冒号结尾的引语引出以分号（`；`）或逗号（`，`）结尾的各项；**最后一项均应以句号（`。`）结束**。
+
 ```json ses-example context=chapter
 [
-  { "kind": "list", "items": ["第一项", "第二项"] },
-  { "kind": "list", "listType": "alpha", "items": ["甲", { "content": ["乙，其中", { "text": "x", "marks": [{ "type": "variable" }] }] }] },
-  { "kind": "list", "listType": "number", "items": ["一级列项之下的二级列项"] }
+  "列项应由引语引出，包含以下内容：",
+  { "kind": "list", "items": ["第一项内容；", "第二项内容。"] },
+  "按顺序执行的各项应符合下列要求：",
+  { "kind": "list", "listType": "alpha", "items": ["甲项要求；", { "content": ["乙项要求，其中", { "text": "x", "marks": [{ "type": "variable" }] }, "应满足下列条件："] }] },
+  { "kind": "list", "listType": "number", "items": ["二级列项第一项；", "二级列项第二项。"] }
 ]
 ```
 
@@ -239,18 +255,18 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 | `caption` | 是 | | 表题（行内内容，可为空字符串；不要写「表1」） |
 | `captionEn` | 否 | 无 | 英文表题 |
 | `orientation` | 否 | `portrait` | `portrait` 或 `landscape`（宽表横排） |
-| `headerRowCount` | 否 | `1` | 表头行数，0 ~ 行数的整数 |
+| `headerRowCount` | 否 | `1` | 表头行数，0 ~ 行数的整数（按 GB/T 1.1—2020 9.8.4，每个表应有表头，常规表至少取 1） |
 | `rows` | 是 | | 至少一行；行可以是单元格数组，或 `{ "cells": […], "id": … }` |
 | `notes` | 否 | `[]` | 表注，元素是字符串或 `{ "content": … }` |
 | `footnotes` | 否 | 无 | 表脚注定义数组 |
 
 单元格是字符串，或 `{ "content": …, "colspan": 1, "rowspan": 1, "header": … }`：
 
-- `content` 必填（空单元格写 `""`）；可放段落和列项；
+- `content` 必填（空单元格写 `""`；但按 GB/T 1.1—2020 10.4.2.2，无内容的表数据单元格不应留空，应填写一字线连接号 `"—"`，系统不会把 `""` 自动渲染为 `"—"`）；可放段落和列项；
 - `colspan`、`rowspan` 缺省为 1，上限 100；
 - `header` 缺省为「所在行号 < `headerRowCount`」。
 
-在 `footnotes` 中定义表脚注，用 `tableFootnoteRef.targetId` 从同一表的单元格引用。每条定义都需要显式、唯一的 `id` 和非空的 `content`，并且至少被引用一次。同一脚注可被多次引用，引用自身的 `id` 可以由系统生成。
+在 `footnotes` 中定义表脚注，用 `tableFootnoteRef.targetId` 从同一表的单元格引用。每条定义都需要显式、唯一的 `id` 和非空的 `content`，并且至少被引用一次。同一脚注可被多次引用，引用自身的 `id` 可以由系统生成。按 GB/T 1.1—2020 9.12.2，表脚注可包含要求型条款（区别于表注，表注不应包含要求/指示/推荐/允许型条款），完整句子末尾须手写句号。
 
 ```json ses-example context=chapter
 [
@@ -260,7 +276,7 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
     "rows": [
       [{ "content": [{ "text": "数值", "marks": [{ "type": "tableFootnoteRef", "targetId": "fn1", "id": "ref1" }] }] }]
     ],
-    "footnotes": [{ "id": "fn1", "content": "测量条件说明" }]
+    "footnotes": [{ "id": "fn1", "content": "测量条件见5.1。" }]
   }
 ]
 ```
@@ -278,10 +294,10 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
     "rows": [
       [{ "content": "项目", "rowspan": 2 }, { "content": "指标", "colspan": 2 }],
       ["下限", "上限"],
-      ["长度", "1", "2"],
-      ["质量", { "content": ["1", "2"] }, { "content": [{ "kind": "list", "items": ["a", "b"] }] }]
+      ["长度\nmm", "1", "2"],
+      ["质量\nkg", { "content": ["1", "2"] }, { "content": ["指标包括：", { "kind": "list", "items": ["项一；", "项二。"] }] }]
     ],
-    "notes": ["长度的单位为 mm。"]
+    "notes": ["本表数值均为标准状态下的指标。"]
   }
 ]
 ```
@@ -295,7 +311,7 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 | `orientation` | 否 | `portrait` | `portrait` 或 `landscape` |
 | `src` | 是 | | 只接受 PNG、JPEG、GIF 的 base64 data URL（`data:image/png;base64,……`）；**不会下载外链图片** |
 | `alt` | 否 | `""` | 替代文字。DOCX、HTML、PDF 目前不能输出，非空时这三种导出会被拒绝；需要出件时省略 |
-| `notes` | 否 | `[]` | 必须为空或省略（模型已于 WP8.M G3 支持图中注，写作入口留后续交互任务；要写说明请放进图题或图后的 `note`） |
+| `notes` | 否 | `[]` | 必须为空或省略（模型已于 WP8.M G3 支持图中注，写作入口留后续交互任务；图题只写图的名称，不要将说明写入图题；写作入口支持图中注之前，可暂时在图后使用条文注 `note`，需注意其位于图题下方，与 GB/T 1.1—2020 9.11.1 规定的图中注位置（图题之上）不同） |
 
 ```json ses-example context=chapter
 [
@@ -311,9 +327,13 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 
 | 字段 | 必填 | 缺省 | 说明 |
 |---|---|---|---|
-| `latex` | 是 | | LaTeX 源码，首尾空白会被去掉，不能为空 |
-| `numbered` | 否 | `true` | 是否编号 |
-| `whereList` | 否 | `[]` | 「式中：」说明，元素 `{ "term": 符号, "definition": 说明 }`，两者都必须非空 |
+| `latex` | 是 | | LaTeX 源码，首尾空白会被去掉，不能为空（按 GB/T 1.1—2020 9.9.3.1，数学公式本身末尾不加标点） |
+| `numbered` | 否 | `true` | 是否编号（按 GB/T 1.1—2020 9.9.2，仅需引用或提示的数学公式才编号；无需引用的公式应显式设为 `false`） |
+| `whereList` | 否 | `[]` | 「式中：」说明，元素 `{ "term": 符号, "definition": 说明 }`，两者都必须非空。系统自动渲染「式中：」和「——」，但**不会**自动补齐 `definition` 末尾标点；按 GB/T 1.1—2020 9.9.3.1，前各项须以中文分号「；」结尾，最后一项以中文句号「。」结尾 |
+
+按 GB/T 1.1—2020 9.9.3.1 与 10.4.3：公式中所有变量符号（除非已在“符号和缩略语”章列出）均须按先左后右、先上后下顺序逐一解释，不遗漏也不多写公式中未出现的符号；量关系式直接释义不附单位，数值关系式应说明「……的数值，单位为……」。
+
+按 GB/T 1.1—2020 10.4.6，表示变量的符号应使用斜体。`term` 若写纯文本字符串，DOCX 导出会输出正体，因此**变量符号（含单字母与带上下标符号）均建议写成行内公式**（写法见 2.2），避免与公式中的字形不一致：
 
 ```json ses-example context=chapter
 [
@@ -321,24 +341,35 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
     "kind": "formula",
     "latex": "E = mc^2",
     "whereList": [
-      { "term": "E", "definition": "能量，单位为焦耳（J）" },
-      { "term": "m", "definition": "质量，单位为千克（kg）" }
+      { "term": [{ "formula": { "latex": "E" } }], "definition": "能量；" },
+      { "term": [{ "formula": { "latex": "m" } }], "definition": "质量；" },
+      { "term": [{ "formula": { "latex": "c" } }], "definition": "真空中的光速。" }
     ]
   }
 ]
 ```
 
-带上下标的符号写成行内公式（写法见 2.2 行内内容），避免文字上下标与公式中的字形不一致：
+带上下标的量关系式与数值关系式示例（数值关系式需说明「……的数值，单位为……」）：
 
 ```json ses-example context=chapter
 [
   {
     "kind": "formula",
-    "latex": "q_{V} = A v",
+    "latex": "q_{m} = \\rho_{\\mathrm{w}} q_{V}",
     "whereList": [
-      { "term": [{ "formula": { "latex": "q_{V}" } }], "definition": "体积流量，单位为立方米每秒（m³/s）" },
-      { "term": "A", "definition": "管道截面积，单位为平方米（m²）" },
-      { "term": [{ "formula": { "latex": "\\rho_{\\mathrm{w}}" } }], "definition": "水的密度，单位为千克每立方米（kg/m³）" }
+      { "term": [{ "formula": { "latex": "q_{m}" } }], "definition": "质量流量；" },
+      { "term": [{ "formula": { "latex": "\\rho_{\\mathrm{w}}" } }], "definition": "水的密度；" },
+      { "term": [{ "formula": { "latex": "q_{V}" } }], "definition": "体积流量。" }
+    ]
+  },
+  {
+    "kind": "formula",
+    "numbered": false,
+    "latex": "v = 3.6 \\times \\frac{l}{t}",
+    "whereList": [
+      { "term": [{ "formula": { "latex": "v" } }], "definition": "匀速运动质点的速度的数值，单位为千米每小时（km/h）；" },
+      { "term": [{ "formula": { "latex": "l" } }], "definition": "运行距离的数值，单位为米（m）；" },
+      { "term": [{ "formula": { "latex": "t" } }], "definition": "时间间隔的数值，单位为秒（s）。" }
     ]
   }
 ]
@@ -346,7 +377,7 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 
 ### 4.6 注 `note` 与示例 `example`
 
-内容只有一段，同一作用域内单条注不编号、多条自动编为「注1」「注2」，示例同理——不要自己写「注：」「示例：」前缀。
+内容只有一段，同一作用域内单条注不编号、多条自动编为「注1」「注2」，示例同理——不要自己写「注：」「示例：」前缀。按 GB/T 1.1—2020 9.2，注和示例属于附加信息，宜表述为对事实的陈述，**不应包含要求、指示、推荐或允许型条款**（不使用「应」「不应」「宜」「不宜」等能愿动词）；句末标点由作者自行书写。
 
 | 字段 | 必填 | 缺省 | 说明 |
 |---|---|---|---|
@@ -368,10 +399,23 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 | `level` | 否 | 由位置推导 | 见第 3 节 |
 | `children` | 否 | `[]` | 子节点：块、子条、术语条目（取决于层级） |
 
+按 GB/T 1.1—2020 7.3.1、7.3.3 与 7.3.4：同一层次有 2 个及以上并列条时才可设条（不设孤立子条）；同一章或条的下一层次中，各条有无标题应一致，不得混排；无题条不应再分条。
+
+同级有题条示例：
+
 ```json ses-example context=chapter
 [
-  { "kind": "clause", "title": "一般要求", "children": ["应符合……的规定。"] },
-  { "kind": "clause", "children": ["无题条，只有条号。"] }
+  { "kind": "clause", "title": "通用要求", "children": ["应符合……的规定。"] },
+  { "kind": "clause", "title": "性能要求", "children": ["性能指标应符合表1的规定。"] }
+]
+```
+
+同级无题条示例：
+
+```json ses-example context=chapter
+[
+  { "kind": "clause", "children": ["无题条首条条文，只有条号。"] },
+  { "kind": "clause", "children": ["无题条次条条文，同级各条均无标题。"] }
 ]
 ```
 
@@ -380,14 +424,14 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 | 字段 | 必填 | 缺省 | 说明 |
 |---|---|---|---|
 | `term` | 是 | | 术语，不能为空 |
-| `termEn` | 否 | 无 | 英文对应词 |
+| `termEn` | 否 | 无 | 英文对应词（按 GB/T 1.1—2020 8.7.3.1，每个术语条目应给出英文对应词；按 10.3.5，除原文需大写外均小写） |
 | `definition` | 是 | | 定义，不能为空；字符串、段落字符串数组或块数组（只允许段落） |
 | `source` | 否 | 无 | 来源，如 `"GB/T 1.1—2020，3.1"`；**不要**把「[来源：……]」写进 `definition` |
 | `notes` | 否 | `[]` | 术语的注 |
 | `examples` | 否 | `[]` | 术语的示例 |
 | `level` | 否 | 与位置对齐 | 显示层级，1~5 的整数，缺省见第 3 节；不影响编号 |
 
-不支持嵌套术语条目和 TBX 语言集。术语条目应放在「术语和定义」章（或其下的条）中。
+不支持嵌套术语条目和 TBX 语言集。术语条目应放在「术语和定义」章（或其下的条）中。按 GB/T 1.1—2020 8.7.3.3，定义使用陈述型条款、不含要求型条款且末尾加句号。按 8.7.3.1 与 9.11.1，要素排列顺序为定义 → 示例 → 注 → 来源（DOCX 按此顺序输出；HTML/PDF 因历史版式固定，来源排在注、示例之前）。
 
 ```json ses-example context=chapter
 [
@@ -412,10 +456,19 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 | `secType` | 否 | 按标题推断 | `scope`、`norm-refs`、`terms`、`general`。标题恰为「范围」→ `scope`，「规范性引用文件」→ `norm-refs`，「术语和定义」→ `terms`，其余 `general` |
 | `children` | 否 | `[]` | 块、1 级条、术语条目 |
 
+按 GB/T 1.1—2020 6.2.2 表 3 与 8.5～8.7，第 1 章「范围」、第 2 章「规范性引用文件」、第 3 章「术语和定义」为必备章标题；无引用文件或无需界定术语时仍须保留章标题并写固定说明语（「本文件没有规范性引用文件。」/「本文件没有需要界定的术语和定义。」）。
+
 ```json ses-example context=body
 [
-  { "kind": "chapter", "title": "范围", "children": ["本文件规定了……"] },
-  { "kind": "chapter", "title": "技术要求", "children": [{ "kind": "clause", "title": "一般要求", "children": ["……"] }] }
+  { "kind": "chapter", "title": "范围", "children": ["本文件规定了……的要求和试验方法。", "本文件适用于……。"] },
+  {
+    "kind": "chapter",
+    "title": "技术要求",
+    "children": [
+      { "kind": "clause", "title": "通用要求", "children": ["应符合……的规定。"] },
+      { "kind": "clause", "title": "具体指标", "children": ["各项指标应符合……的规定。"] }
+    ]
+  }
 ]
 ```
 
@@ -443,8 +496,20 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
     "title": "方法验证汇总",
     "orientation": "landscape",
     "children": [
-      "方法参数及验证结果见表B.1。",
-      { "kind": "table", "caption": "方法参数及验证结果", "rows": [["化合物", "定量限", "回收率"], ["PFOA", "0.5", "95%"]] }
+      {
+        "kind": "paragraph",
+        "content": [
+          "方法参数及验证结果见",
+          { "text": "表A.1", "marks": [{ "type": "crossRef", "targetId": "tbl-validation", "targetKind": "table" }] },
+          "。"
+        ]
+      },
+      {
+        "kind": "table",
+        "id": "tbl-validation",
+        "caption": "方法参数及验证结果",
+        "rows": [["化合物", "定量限\nμg/L", "回收率\n%"], ["PFOA", "0.5", "95"]]
+      }
     ]
   }
 ]
@@ -454,7 +519,7 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 
 ```json ses-example context=appendix
 [
-  { "kind": "clause", "title": "试验步骤", "children": ["按下列步骤进行。", { "kind": "list", "listType": "number", "items": ["取样", "测量"] }] }
+  { "kind": "clause", "title": "试验步骤", "children": ["按下列步骤进行。", { "kind": "list", "listType": "alpha", "items": ["取样。", "测量。"] }] }
 ]
 ```
 
@@ -462,14 +527,16 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 
 在 `bibliography` 上下文中，字符串就是一个文献条目；也可以写对象。文献序号由系统编为 [1]、[2]……；正文引用用 `bibRef` 标记指向条目的显式 id。
 
+按 GB/T 1.1—2020 8.13 与 10.3.6：条目末尾**不加标点符号**；文件编号（或「（所有部分）」）与文件名称之间、中文名称各元素之间应空一个汉字的间隙（全角空格 `　`，系统仅在序号后自动加全角空格，不会转换 `content` 内部的半角空格）；国际文件或国外文件须同时给出编号与原文完整名称，不必附中文译名。
+
 | 字段 | 必填 | 缺省 | 说明 |
 |---|---|---|---|
 | `content` | 是 | | 行内内容，不能为空 |
 
 ```json ses-example context=bibliography
 [
-  "GB/T 1.1—2020 标准化工作导则 第1部分：标准化文件的结构和起草规则",
-  { "kind": "bibEntry", "id": "bib-iso", "content": "ISO/IEC Directives, Part 2" }
+  "GB/T 1.1—2020　标准化工作导则　第1部分：标准化文件的结构和起草规则",
+  { "kind": "bibEntry", "id": "bib-iso", "content": "ISO/IEC Directives, Part 2　Principles and rules for the structure and drafting of ISO and IEC documents" }
 ]
 ```
 
@@ -532,12 +599,18 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 
 ## 6. 写作约定（GB/T 1.1 要点）
 
-- 章、条、附录的标题只写文字；编号、「附录A」「（规范性）」字样、图表公式的编号都由系统生成。
-- 条分层不跳级；有子条的容器不要同时直接放正文段。
-- 列项：同一层级用同一种列项类型；一级用 `dash`/`alpha`，其下的二级用 `number`/`dot`。被隔开的同一组有序列项用 `continueNumbering: true` 接着编号（见 4.2），不要手写序号。
-- 术语和定义章：先写引导语段落，再写术语条目；定义写成可以替换术语的名词性短语。这类行文细节由作者把握，系统不检查。
-- 引用其他章条、图表、公式时用 `crossRef`，不要把「见5.2」之类编号写成死文本。`bibRef`、`termRef` 目前导不出 DOCX、HTML、PDF（见 2.2 的出件限制），需要出件时引用文献和术语先写成普通文字。
-- 需要被引用的节点先创建（写显式 `id`），再创建引用它的内容；同一批片段里先后顺序不限，目标是否存在由文档校验检查。
+- **必备章与固定引导语（6.2.2 表 3、8.5～8.7）**：第 1 章「范围」、第 2 章「规范性引用文件」、第 3 章「术语和定义」为必备章；第 2、3 章无内容时仍须保留章标题并写固定引导语（「本文件没有规范性引用文件。」/「本文件没有需要界定的术语和定义。」）。章、条、附录的标题只写文字；编号、「附录A」「（规范性）」字样、图表公式的编号都由系统生成。
+- **前言与附录禁止项（8.3、9.5.2、9.6.3.2）**：前言不应包含要求/指示/推荐/允许型条款，也不应使用图、表或数学公式，且不分条；提出/归口/起草单位直接写成普通段落，不放在 `note` 中；称呼文件自身只用「本文件」，不要在后面加书名号和文件名称。附录中不准许设置「范围」「规范性引用文件」「术语和定义」等内容，不要在附录中放入 `termEntry`。
+- **条的分层、悬置段与标题一致性（7.3.1、7.3.3、7.3.4、7.4）**：同一层次有 2 个及以上并列条时才可设条（不设孤立子条），分层不跳级；同级条有无标题应一致，不得混排；无题条不应再分条；有子条的容器不要同时直接放正文段（悬置段）。
+- **列项引语与层级搭配（7.5.1、7.5.3）**：列项须有引语，同一层级用同一种列项类型；一级用 `dash` 或 `alpha`，二级仅用 `dot`（可用于 `dash` 或 `alpha` 之下）或 `number`（用于 `alpha` 之下），不用非标的 `boxed`。被隔开的同一组有序列项用 `continueNumbering: true` 接着编号（见 4.2），不要手写序号。
+- **末尾标点自管清单**：系统**不会**自动补齐以下位置的末尾标点，须由作者手写：
+  - `formula.whereList` 的 `definition`：前各项以中文分号「；」结尾，最后一项以中文句号「。」结尾（9.9.3.1）；
+  - `list.items`：句号引语引出「。」结尾的各项，冒号引语引出「；」或「，」结尾的各项，最后一项均以「。」结尾（7.5.1）；
+  - 普通段落、注（`note`）、示例（`example`）、术语定义（`termEntry.definition`）及表脚注（`table.footnotes`）的完整句子末尾标点。
+  - **以下位置末尾不加标点**：章/条/附录/图/表标题、数学公式本身（`latex`）、规范性引用文件清单条目（10.3.4）、参考文献条目（10.3.6）。
+- **条款与附加信息边界（9.2、9.5.5、9.8.1.2、9.12.2）**：注、示例和表注属于附加信息，不应包含要求/指示/推荐/允许型条款（不得用「应」「宜」等）；图表脚注可包含要求型条款。引用表、图或条款表达要求/符合性时应使用规范性提示（「应符合表1的规定」），「见表1」仅用于资料性提示。
+- **术语与表格规范（8.7.3.1、9.8.4、10.3.5、10.4.2.2）**：术语条目应给出英文对应词（除原文需大写外均小写）；定义写成可替换术语的名词性短语且用陈述型条款。每个表应有表头；各栏/行单位不同时将单位符号置于表头或行头名称下方（用 `\n` 换行），所有量单位相同时写中文陈述（如「单位为毫米」）；无内容的表数据单元格填一字线连接号 `"—"`，不要留空。
+- **交叉引用与显式 `id`**：引用其他章条、图表、公式时用 `crossRef`，不要把「见5.2」之类编号写成死文本。`bibRef`、`termRef` 目前导不出 DOCX、HTML、PDF（见 2.2 的出件限制），需要出件时引用文献和术语先写成普通文字。需要被引用的节点先创建（写显式 `id`），再创建引用它的内容；同一批片段里先后顺序不限，目标是否存在由文档校验检查。
 
 ## 7. 替换节点（replace）与丢失内容
 
@@ -574,7 +647,9 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
 
 ```json ses-example context=foreword
 [
-  { "kind": "paragraph", "content": "本文件《{{titleCn}}》由{{proposer}}提出，由{{technicalCommittee}}归口。" }
+  { "kind": "paragraph", "content": "本文件按照GB/T 1.1—2020《标准化工作导则　第1部分：标准化文件的结构和起草规则》的规定起草。" },
+  { "kind": "paragraph", "content": "本文件由{{proposer}}提出。" },
+  { "kind": "paragraph", "content": "本文件由{{technicalCommittee}}归口。" }
 ]
 ```
 
@@ -616,7 +691,7 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
   - `add_note` / `update_note` / `delete_note`：按 0-based `index`（及 `add_note` 可选 `at`）增、改、删表注（支持纯文本或含行内公式的行内数组；删空表注行时自动清理容器；兼容旧 `tableFootnote` 节点）。
   - `add_footnote` / `update_footnote` / `delete_footnote`：新增（可省略 `id` 自动生成，或在同批后面的 `set_cell`/`insert_row` 中通过 `{ "type": "tableFootnoteRef", "targetId": "..." }` 引用）、修改或删除表脚注。若表脚注仍被引用，`delete_footnote` 默认报 `footnote-in-use`，传 `"removeRefs": true` 可连同表内引用上标一并清理。执行末尾会自动按表内首次出现顺序重排表脚注条目。
   - `set_caption`：`{ "action": "set_caption", "caption"?: …, "captionEn"?: … }` — 更新中/英文表题（`captionEn` 传 `null` 或空串可清除英文表题）。
-  - `set_unit`：`{ "action": "set_unit", "unit": "mm" | null }` — 设置或清除表格单位（`null` 清除）。
+  - `set_unit`：`{ "action": "set_unit", "unit": "单位为毫米" | null }` — 设置或清除表格单位（`null` 清除）。按 GB/T 1.1—2020 9.8.4，表中所有量单位相同时须写完整中文陈述（如 `"单位为毫米"`、`"单位为毫克每升"`），系统原样保存、不会自动补「单位为」。另需注意 `table.unit` 目前仅在 XML46687 导出输出，DOCX/HTML 尚未放行；需要导出 DOCX/HTML 时应将单位写在表头列中，不要调用 `set_unit`。
 
 局部表格操作示例（这是操作而不是写作片段，不带 `ses-example` 标记）：
 
@@ -633,7 +708,7 @@ DOCX、HTML、PDF 支持 `bold`、`italic`、`underline`、`sub`、`sup`、`cros
       "content": [{ "text": "25.0", "marks": [{ "type": "tableFootnoteRef", "targetId": "fn-temp" }] }]
     },
     { "action": "add_note", "content": "注文本支持行内公式或常规文本。" },
-    { "action": "set_unit", "unit": "mg/L" }
+    { "action": "set_unit", "unit": "单位为毫克每升" }
   ]
 }
 ```
