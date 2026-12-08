@@ -1,6 +1,6 @@
 {
   "name": "@ses/server",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "SES Backend Service",
   "author": "",
   "private": true,
