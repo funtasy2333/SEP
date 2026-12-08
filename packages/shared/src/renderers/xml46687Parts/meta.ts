@@ -11,6 +11,7 @@
 
 import type { IRInline, IRTitlePart } from '../../ir/types'
 import { metadataLines } from '../../ir/meta'
+import { isRealDate } from '../../standardMetadata'
 import type { XmlElement, XmlNode } from '../../xml46687/tree'
 import type { Xml46687BoundaryContribution } from '../xml46687Boundary'
 import { el, site, type RenderContext, type Site } from './context'
@@ -75,18 +76,6 @@ export function renderProcessingMeta(): XmlElement {
 }
 
 const NOT_EXPRESSED_TITLE = '元数据中有信息在 GB/T 46687.2 中没有表达，未导出'
-
-function isRealDate(text: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
-  if (!match) return false
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  if (year < 1 || month < 1 || month > 12 || day < 1) return false
-  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!
-  return day <= days
-}
 
 const TITLE_ROLES = ['intro', 'main', 'compl', 'full'] as const
 type TitleRole = typeof TITLE_ROLES[number]

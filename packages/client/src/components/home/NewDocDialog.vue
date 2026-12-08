@@ -201,11 +201,21 @@
             <div class="two-col">
               <el-form-item>
                 <template #label>ICS 号 <span class="help">国际标准分类法</span></template>
-                <el-input v-model="form.icsCode" placeholder="如 35.240.99" class="mono-input" />
+                <StandardClassificationSelect
+                  v-model="form.icsCode"
+                  scheme="ics"
+                  aria-label="ICS 分类号"
+                  test-id="new-doc-ics-select"
+                />
               </el-form-item>
               <el-form-item>
                 <template #label>CCS 号 <span class="help">中国标准文献分类</span></template>
-                <el-input v-model="form.ccsCode" placeholder="如 L 70" class="mono-input" />
+                <StandardClassificationSelect
+                  v-model="form.ccsCode"
+                  scheme="ccs"
+                  aria-label="CCS 分类号"
+                  test-id="new-doc-ccs-select"
+                />
               </el-form-item>
             </div>
 
@@ -295,6 +305,7 @@ import {
 import {
   STAGE_LABELS, STAGE_SHORT, STAGES, TYPE_DEFS, TYPE_LABELS,
 } from '@/constants/standards'
+import StandardClassificationSelect from '@/components/StandardClassificationSelect.vue'
 import StandardTypeNameInput from '@/components/StandardTypeNameInput.vue'
 import { useCoverDesignationDraft } from '@/composables/useCoverDesignationDraft'
 import { useTemplateStore } from '@/stores/template'
@@ -618,7 +629,8 @@ onBeforeUnmount(() => {
 .req { color: var(--ses-err); font-weight: 600; margin-left: 4px; }
 .help { font-size: 10.5px; color: var(--ses-ink-4); margin-left: 8px; font-weight: 400; }
 
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.two-col > * { min-width: 0; }
 
 /* Type radio cards */
 .type-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }

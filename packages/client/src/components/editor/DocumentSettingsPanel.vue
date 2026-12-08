@@ -64,7 +64,7 @@
           </div>
         </section>
 
-        <el-form :model="draft" label-position="top" class="settings-form" @submit.prevent="emit('save')">
+        <el-form :model="draft" label-position="top" class="settings-form" @submit.prevent="handleSaveSubmit">
           <section id="settings-basic" class="settings-card" aria-labelledby="settings-basic-title">
             <header class="card-heading">
               <span class="card-number">01</span>
@@ -131,12 +131,22 @@
             </header>
             <div class="field-grid">
               <el-form-item label="ICS 分类号">
-                <el-input v-model="draft.icsCode" :disabled="saving" placeholder="如 35.240.99" aria-label="ICS 分类号" />
-                <div class="field-hint">国际标准分类号</div>
+                <StandardClassificationSelect
+                  v-model="draft.icsCode"
+                  scheme="ics"
+                  :disabled="saving"
+                  aria-label="ICS 分类号"
+                  test-id="settings-ics-select"
+                />
               </el-form-item>
               <el-form-item label="CCS 分类号">
-                <el-input v-model="draft.ccsCode" :disabled="saving" placeholder="如 L 70" aria-label="CCS 分类号" />
-                <div class="field-hint">中国标准文献分类号</div>
+                <StandardClassificationSelect
+                  v-model="draft.ccsCode"
+                  scheme="ccs"
+                  :disabled="saving"
+                  aria-label="CCS 分类号"
+                  test-id="settings-ccs-select"
+                />
               </el-form-item>
               <el-form-item label="文档阶段" class="field-span-2">
                 <el-select v-model="draft.stage" :disabled="saving" class="full-width" aria-label="文档阶段">
@@ -163,11 +173,31 @@
             </header>
             <div class="field-grid">
               <el-form-item label="发布日期">
-                <el-input v-model="draft.publishDate" :disabled="saving" placeholder="如 2026-10-01；未知时留空" aria-label="发布日期" />
+                <StandardDateInput
+                  v-model="draft.publishDate"
+                  label="发布日期"
+                  :disabled="saving"
+                  test-id-prefix="publish-date"
+                  @validation-change="publishDateValidation = $event"
+                />
               </el-form-item>
               <el-form-item label="实施日期">
-                <el-input v-model="draft.implementDate" :disabled="saving" placeholder="如 2027-04-01；未知时留空" aria-label="实施日期" />
+                <StandardDateInput
+                  v-model="draft.implementDate"
+                  label="实施日期"
+                  :disabled="saving"
+                  test-id-prefix="implement-date"
+                  @validation-change="implementDateValidation = $event"
+                />
               </el-form-item>
+              <div
+                v-if="dateOrderWarning"
+                class="field-span-2 date-order-warning"
+                role="status"
+                data-testid="date-order-warning"
+              >
+                发布日期（{{ draft.publishDate }}）晚于实施日期（{{ draft.implementDate }}），请确认日期先后顺序。
+              </div>
               <el-form-item label="代替标准" class="field-span-2">
                 <el-input v-model="draft.replaces" :disabled="saving" placeholder="填写被代替的标准编号；没有时留空" aria-label="代替标准" />
               </el-form-item>
@@ -204,14 +234,14 @@
           </section>
 
           <footer class="settings-actions">
-            <div class="action-status" :class="{ 'is-error': saveError }">
-              <el-icon v-if="saveError"><CircleCloseFilled /></el-icon>
+            <div class="action-status" :class="{ 'is-error': saveError || hasBlockingDateError }">
+              <el-icon v-if="saveError || hasBlockingDateError"><CircleCloseFilled /></el-icon>
               <el-icon v-else-if="!dirty && !saving"><CircleCheckFilled /></el-icon>
               <span>{{ statusText }}</span>
             </div>
             <div class="action-buttons">
               <el-button :disabled="saving || !dirty" @click="emit('reset')">重置为已保存内容</el-button>
-              <el-button type="primary" :loading="saving" :disabled="!dirty || !draft.titleCn.trim()" @click="emit('save')">
+              <el-button type="primary" :loading="saving" :disabled="!dirty || !draft.titleCn.trim() || hasBlockingDateError" @click="handleSaveSubmit">
                 <el-icon v-if="!saving"><Select /></el-icon>
                 {{ saving ? '正在保存…' : '保存设置' }}
               </el-button>
@@ -231,9 +261,11 @@ import {
   Grid, InfoFilled, OfficeBuilding, Select, Setting,
 } from '@element-plus/icons-vue'
 import {
-  buildCoverDesignation, downgradeCoverLayoutForStandardType, getCoverDesignation, getCoverDesignationName, getCoverDesignationParts, metadataLines,
+  buildCoverDesignation, downgradeCoverLayoutForStandardType, getCoverDesignation, getCoverDesignationName, getCoverDesignationParts, isPublishAfterImplement, metadataLines,
 } from '@ses/shared'
 import { STAGES, STAGE_LABELS, STAGE_SHORT, TYPE_DEFS, TYPE_LABELS } from '@/constants/standards'
+import StandardClassificationSelect from '@/components/StandardClassificationSelect.vue'
+import StandardDateInput, { type DateInputValidationState } from '@/components/StandardDateInput.vue'
 import StandardTypeNameInput from '@/components/StandardTypeNameInput.vue'
 import { useCoverDesignationDraft } from '@/composables/useCoverDesignationDraft'
 import type { DocumentSettingsDraft } from '@/utils/documentSettings'
@@ -285,6 +317,16 @@ const coverDesignationPreview = computed(() => {
   }
   return getCoverDesignation(coverDesignationMeta.value)
 })
+const publishDateValidation = ref<DateInputValidationState>({ valid: true, blocking: false, status: 'empty', message: '' })
+const implementDateValidation = ref<DateInputValidationState>({ valid: true, blocking: false, status: 'empty', message: '' })
+const dateOrderWarning = computed(() => isPublishAfterImplement(props.draft.publishDate, props.draft.implementDate))
+const hasBlockingDateError = computed(() => publishDateValidation.value.blocking || implementDateValidation.value.blocking)
+const firstBlockingDateError = computed(() => {
+  if (publishDateValidation.value.blocking) return `发布日期：${publishDateValidation.value.message}`
+  if (implementDateValidation.value.blocking) return `实施日期：${implementDateValidation.value.message}`
+  return ''
+})
+
 const typeName = computed(() => Object.prototype.hasOwnProperty.call(TYPE_LABELS, props.draft.standardType)
   ? TYPE_LABELS[props.draft.standardType]
   : `旧类型：${props.draft.standardType || '未设置'}`)
@@ -294,8 +336,17 @@ const stageName = computed(() => Object.prototype.hasOwnProperty.call(STAGE_LABE
 const statusText = computed(() => {
   if (props.saving) return '正在保存…'
   if (props.saveError) return '保存失败，草稿仍保留'
+  if (hasBlockingDateError.value) return '日期格式有误，请修正后再保存'
   return props.dirty ? '有尚未保存的修改' : '与已保存内容一致'
 })
+
+function handleSaveSubmit() {
+  if (hasBlockingDateError.value) {
+    ElMessage.warning(firstBlockingDateError.value)
+    return
+  }
+  emit('save')
+}
 
 function scrollToSection(id: string) {
   activeSection.value = id
@@ -435,6 +486,7 @@ onBeforeUnmount(() => {
 .field-span-2 { grid-column: 1 / -1; }
 .full-width { width: 100%; }
 .field-hint { margin-top: 3px; color: var(--ses-ink-4); font-size: 10px; line-height: 1.5; }
+.date-order-warning { margin: -2px 0 12px; padding: 8px 11px; border: 1px solid color-mix(in oklch, var(--ses-warn) 45%, var(--ses-line)); border-radius: 7px; background: color-mix(in oklch, var(--ses-warn) 8%, var(--ses-surface)); color: var(--ses-warn); font-size: 11px; line-height: 1.5; }
 .type-option { display: flex; align-items: center; gap: 8px; }
 .type-option i { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: var(--ses-accent-soft); color: var(--ses-accent); font-style: normal; font-size: 10px; }
 .type-option small, .stage-option small { margin-left: auto; color: var(--ses-ink-4); font: 10px var(--ses-font-mono); }
