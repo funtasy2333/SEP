@@ -1,6 +1,8 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import request from 'supertest';
 import { DocumentEntity } from '../document/document.entity';
 import { DocumentModule } from '../document/document.module';
@@ -84,6 +86,28 @@ describe('版本来源字段', () => {
     );
     expect(one.source).toBe('human');
     expect(one.client).toBeNull();
+  });
+
+  it('版本快照接受新版 XML，拒绝旧 XML 并保留已有版本', async () => {
+    const xml = readFileSync(
+      resolve(__dirname, '../../../../schemas/gbt46687.2/samples/valid/01-minimal.xml'),
+      'utf8',
+    );
+    const accepted = await reply<VersionBody & { xml: string }>(
+      http.post('/api/versions').send(versionBody({ xml })),
+      201,
+    );
+    expect(accepted.xml).toBe(xml);
+
+    const rejected = await reply<{ message: string }>(
+      http.post('/api/versions').send(versionBody({ xml: '<standard><content /></standard>' })),
+      400,
+    );
+    expect(rejected.message).toContain('不支持旧格式 XML');
+    const versions = await reply<VersionBody[]>(
+      http.get(`/api/versions/document/${documentId}`), 200,
+    );
+    expect(versions.map(version => version.id)).toEqual([accepted.id]);
   });
 
   it.each(['human', 'ai', 'import'])(
