@@ -24,8 +24,8 @@ export function sesImportPromptOf(preview: SesImportPreview): SesImportPrompt {
     : [`包中新增 ${preview.newVersions} 个版本；本地独有 ${preview.localOnlyVersions} 个版本。`]
   if (preview.contentDiffers) {
     details.push(preview.coverLayoutDiffers === undefined
-      ? '正文或封面版式可能不同。导入会覆盖当前内容和封面版式。正文变化时会记录导入版本，可回滚正文。正文版本历史无法恢复封面版式。'
-      : '正文不同：包正文成为当前正文。版本历史会记录本次导入，可查看本次修改或回滚正文到导入前。')
+      ? '正文或封面版式可能不同。导入会覆盖当前内容和封面版式。正文变化时会记录导入版本，可回退正文。正文版本历史无法恢复封面版式。'
+      : '正文不同：包正文成为当前正文。版本历史会记录本次导入，可查看本次修改或回退正文到导入前。')
   } else {
     details.push(latestOnly
       ? '正文相同，导入不会追加版本，不改动当前正文。'

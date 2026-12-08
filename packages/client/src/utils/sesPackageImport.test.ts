@@ -19,7 +19,7 @@ function preview(overrides: Partial<SesImportPreview>): SesImportPreview {
 describe('sesImportPromptOf', () => {
   it('正文不同时说明版本历史会记录本次导入', () => {
     expect(sesImportPromptOf(preview({})).details)
-      .toContain('正文不同：包正文成为当前正文。版本历史会记录本次导入，可查看本次修改或回滚正文到导入前。')
+      .toContain('正文不同：包正文成为当前正文。版本历史会记录本次导入，可查看本次修改或回退正文到导入前。')
   })
 
   it('正文相同时说明保留当前正文', () => {
@@ -35,9 +35,9 @@ describe('sesImportPromptOf', () => {
     expect(details).not.toContain('导入只追加版本')
   })
 
-  it('正文和封面均变化时只承诺回滚正文并警告封面覆盖', () => {
+  it('正文和封面均变化时只承诺回退正文并警告封面覆盖', () => {
     const details = sesImportPromptOf(preview({ contentDiffers: true, coverLayoutDiffers: true })).details.join('')
-    expect(details).toContain('回滚正文到导入前')
+    expect(details).toContain('回退正文到导入前')
     expect(details).toContain('封面版式不同')
     expect(details).toContain('正文版本历史无法恢复')
   })
@@ -54,7 +54,7 @@ describe('sesImportPromptOf', () => {
     expect(details).toContain('此文档包只含最新稿，不含版本历史；本地已有版本全部保留。')
     expect(details.join('')).not.toContain('本地独有')
     expect(details.join('')).not.toContain('包中新增')
-    expect(details).toContain('正文不同：包正文成为当前正文。版本历史会记录本次导入，可查看本次修改或回滚正文到导入前。')
+    expect(details).toContain('正文不同：包正文成为当前正文。版本历史会记录本次导入，可查看本次修改或回退正文到导入前。')
   })
 
   it('最新稿包正文相同时不再说追加版本', () => {

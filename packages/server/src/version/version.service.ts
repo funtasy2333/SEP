@@ -16,13 +16,17 @@ export const MAX_CLIENT_LENGTH = 200;
 
 /**
  * 下一个版本号，规则与 client 的 `getNextVersionNo`（stores/version.ts）一致：
- * 取最新一条版本的 `major.minor`，minor 加 1；还没有版本时为 `1.0`。
+ * 取最新一条版本的 `major.minor`：同阶段 minor 加 1，阶段变化时 major 加 1 并重置 minor；还没有版本时为 `1.0`。
  * 修改这里时必须同步 client。
  */
-export function nextVersionNo(latestVersionNo: string | undefined): string {
-  if (latestVersionNo === undefined) return '1.0';
-  const parts = latestVersionNo.split('.');
+export function nextVersionNo(
+  latest: { versionNo: string; stage: string } | undefined,
+  nextStage: string,
+): string {
+  if (latest === undefined) return '1.0';
+  const parts = latest.versionNo.split('.');
   const major = parseInt(parts[0]) || 1;
+  if (nextStage !== latest.stage) return `${major + 1}.0`;
   const minor = (parseInt(parts[1]) || 0) + 1;
   return `${major}.${minor}`;
 }
@@ -170,12 +174,12 @@ export class VersionService {
     const latest = await repo.findOne({
       where: { documentId: input.documentId },
       order: { createdAt: 'DESC', id: 'DESC' },
-      select: { id: true, versionNo: true },
+      select: { id: true, versionNo: true, stage: true },
     });
     const version = repo.create({
       uid: randomUUID(),
       documentId: input.documentId,
-      versionNo: nextVersionNo(latest?.versionNo),
+      versionNo: nextVersionNo(latest ?? undefined, input.stage),
       stage: input.stage,
       content: input.content,
       baseContent: input.baseContent,

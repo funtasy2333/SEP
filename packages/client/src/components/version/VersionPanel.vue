@@ -53,13 +53,8 @@
         <div v-if="version.client" class="version-client">写入方：{{ version.client }}</div>
         <div v-if="version.note" class="version-note">{{ version.note }}</div>
         <div class="version-actions">
-          <el-button link size="small" @click.stop="previewVersion(version)">预览</el-button>
-          <el-button link size="small" :disabled="readOnly" @click.stop="restoreVersion(version)">回滚</el-button>
-          <!-- 列表接口不返回 baseContent：探测到详情里有修改前内容的 AI 修改或 .ses 导入才提供这两个操作 -->
-          <template v-if="canInspectAiChange(version)">
-            <el-button link size="small" type="primary" data-action="view-ai-change" @click.stop="viewAiChange(version)">查看本次修改</el-button>
-            <el-button link size="small" type="warning" data-action="rollback-ai-change" :disabled="readOnly" @click.stop="rollbackAiChange(version)">回滚到修改前</el-button>
-          </template>
+          <el-button v-if="previousVersion(version)" link size="small" type="primary" data-action="view-ai-change" @click.stop="viewChange(version)">查看本次修改</el-button>
+          <el-button link size="small" :disabled="readOnly" @click.stop="restoreVersion(version)">回退</el-button>
         </div>
       </div>
     </div>
@@ -106,49 +101,39 @@
       </template>
     </el-dialog>
 
-    <!-- 预览对话框 -->
-    <el-dialog
-      v-model="showPreview"
-      :title="`版本预览 — v${previewVersionData?.versionNo || ''}`"
-      width="80%"
-      append-to-body
-      class="preview-dialog"
-    >
-      <div class="preview-meta" v-if="previewVersionData">
-        <span>阶段：{{ stageLabel(previewVersionData.stage) }}</span>
-        <span v-if="sourceLabel(previewVersionData.source)">
-          来源：{{ sourceLabel(previewVersionData.source) }}<template v-if="previewVersionData.client">（{{ previewVersionData.client }}）</template>
-        </span>
-        <span>时间：{{ formatTime(previewVersionData.createdAt) }}</span>
-        <span v-if="previewVersionData.note">备注：{{ previewVersionData.note }}</span>
-      </div>
-      <div class="preview-content" ref="previewContainer"></div>
+    <el-dialog v-model="showEarliestRestore" title="回退确认" width="440px" append-to-body>
+      <p>当前未保存的编辑内容将丢失。请选择要回退的内容。</p>
+      <template #footer>
+        <el-button @click="showEarliestRestore = false">取消</el-button>
+        <el-button :disabled="readOnly" @click="restoreEarliest(false)">回退到保存的版本</el-button>
+        <el-button type="warning" :disabled="readOnly" @click="restoreEarliest(true)">回退到本次修改前</el-button>
+      </template>
     </el-dialog>
 
     <!-- 差异比对对话框 -->
     <el-dialog
       v-model="showDiff"
-      :title="aiChangeVersion ? (aiChangeVersion.source === 'import' ? '本次导入修改' : '本次 AI 修改') : '版本差异比对'"
+      :title="changeVersion ? (changeVersion.source === 'import' ? '本次导入修改' : changeVersion.source === 'ai' ? '本次 AI 修改' : '本次修改（人工保存）') : '版本差异比对'"
       width="85%"
       append-to-body
       class="diff-dialog"
     >
-      <!-- 查看 AI 修改或 .ses 导入：baseContent（修改前）→ content（修改后），只含这一批修改 -->
-      <div class="diff-header" v-if="aiChangeVersion" data-testid="ai-change-header">
+      <!-- 单版本修改：显示所选版本及其基准。 -->
+      <div class="diff-header" v-if="changeVersion" data-testid="ai-change-header">
         <div class="diff-version old">
           <span class="diff-label">修改前</span>
-          {{ aiChangeVersion.source === 'import' ? '导入前的本地正文' : 'AI 写入前的内容' }}
+          {{ changeUsesBase ? (changeVersion.source === 'import' ? '导入前的本地正文' : 'AI 写入前的内容') : `上一版本 v${changePrevious?.versionNo}` }}
         </div>
         <span class="diff-arrow">→</span>
         <div class="diff-version new">
           <span class="diff-label">修改后</span>
-          v{{ aiChangeVersion.versionNo }}
-          <el-tag size="small" type="warning" effect="dark">{{ sourceLabel(aiChangeVersion.source) }}</el-tag>
-          <span v-if="aiChangeVersion.client">{{ aiChangeVersion.client }}</span>
-          <span class="diff-time">{{ formatTime(aiChangeVersion.createdAt) }}</span>
+          v{{ changeVersion.versionNo }}
+          <el-tag v-if="sourceLabel(changeVersion.source)" size="small" type="warning" effect="dark">{{ sourceLabel(changeVersion.source) }}</el-tag>
+          <span v-if="changeVersion.client">{{ changeVersion.client }}</span>
+          <span class="diff-time">{{ formatTime(changeVersion.createdAt) }}</span>
         </div>
       </div>
-      <div class="diff-note" v-if="aiChangeVersion?.note">{{ aiChangeVersion.note }}</div>
+      <div class="diff-note" v-if="changeVersion?.note">{{ changeVersion.note }}</div>
       <div class="diff-header" v-if="diffVersions">
         <div class="diff-version old">
           <span class="diff-label">旧版本</span>
@@ -173,7 +158,7 @@
         <span class="stat-added">+{{ diffResult.stats.added }} 新增</span>
         <span class="stat-removed">-{{ diffResult.stats.removed }} 删除</span>
         <span class="stat-unchanged">{{ diffResult.stats.unchanged }} 未变</span>
-        <el-checkbox v-if="aiChangeVersion" v-model="collapseUnchanged" size="small">仅显示修改处及上下文</el-checkbox>
+        <el-checkbox v-if="changeVersion" v-model="collapseUnchanged" size="small">仅显示修改处及上下文</el-checkbox>
       </div>
 
       <div class="diff-content" v-if="diffResult">
@@ -191,16 +176,19 @@
         <div v-if="diffResult.lines.length === 0" class="diff-empty">
           两个版本完全相同，没有差异。
         </div>
-        <div v-else-if="aiChangeVersion && diffResult.stats.added + diffResult.stats.removed === 0" class="diff-empty">
+        <div v-else-if="changeVersion && diffResult.stats.added + diffResult.stats.removed === 0" class="diff-empty">
           此次修改没有改变可比较的文本内容（可能只涉及结构或属性）。
         </div>
       </div>
+      <template v-if="canRestoreChangeBase" #footer>
+        <el-button type="warning" :disabled="readOnly" @click="rollbackChangeBase">回退到本次修改前</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useVersionStore } from '@/stores/version'
 import { useDocumentStore } from '@/stores/document'
@@ -219,7 +207,7 @@ const props = defineProps<{
   getDoc: () => unknown | null
   /** 设置编辑器内容的回调 */
   setContent: (content: Record<string, unknown>) => void
-  /** 当前页面对应文档已删除或恢复：保留版本查看能力，但禁止保存和回滚。 */
+  /** 当前页面对应文档已删除或恢复：保留版本查看能力，但禁止保存和回退。 */
   readOnly?: boolean
 }>()
 
@@ -233,18 +221,28 @@ const versionStore = useVersionStore()
 const documentStore = useDocumentStore()
 
 const showCreateDialog = ref(false)
-const showPreview = ref(false)
 const showDiff = ref(false)
+const showEarliestRestore = ref(false)
+const earliestRestore = ref<{ version: VersionData; base: Record<string, unknown> } | null>(null)
+let restoreRequest = 0
 const creating = ref(false)
-const previewContainer = ref<HTMLElement | null>(null)
-const previewVersionData = ref<VersionData | null>(null)
 const selectedVersionIds = ref<number[]>([])
 
 const diffVersions = ref<{ old: VersionData; new: VersionData } | null>(null)
 const diffResult = ref<DiffResult | null>(null)
-/** 非空表示差异对话框正在展示这一批 AI 修改（baseContent → content），而不是两个版本的比较 */
-const aiChangeVersion = ref<VersionData | null>(null)
+/** 单版本差异所需的完整状态；两版本比较时为空。 */
+const changeDialog = ref<{
+  version: VersionData
+  previous: VersionData
+  usesBase: boolean
+  restoreContent: Record<string, unknown> | null
+} | null>(null)
+const changeVersion = computed(() => changeDialog.value?.version ?? null)
+const changePrevious = computed(() => changeDialog.value?.previous ?? null)
+const changeUsesBase = computed(() => changeDialog.value?.usesBase ?? false)
+const canRestoreChangeBase = computed(() => Boolean(changeDialog.value?.restoreContent))
 const collapseUnchanged = ref(true)
+let diffRequest = 0
 
 const createForm = reactive({
   versionNo: '',
@@ -256,81 +254,58 @@ const createForm = reactive({
 let suggestedVersionNo = ''
 
 function suggestVersionNo() {
-  suggestedVersionNo = versionStore.getNextVersionNo()
+  suggestedVersionNo = versionStore.getNextVersionNo(createForm.stage)
   createForm.versionNo = suggestedVersionNo
 }
 
 function openCreateDialog() {
   if (props.readOnly) return
-  // 面板打开期间列表可能被 AI 写入刷新过：没手动改过版本号时按最新列表重新建议。
-  if (createForm.versionNo === suggestedVersionNo) suggestVersionNo()
+  const automatic = createForm.versionNo === suggestedVersionNo
+  createForm.stage = documentStore.currentDocument?.stage || 'working_draft'
+  if (automatic) suggestVersionNo()
   showCreateDialog.value = true
 }
 
 onMounted(async () => {
   await versionStore.fetchVersions(props.documentId)
-  suggestVersionNo()
-  void probeAiVersions()
+  if (!createForm.versionNo || createForm.versionNo === suggestedVersionNo) suggestVersionNo()
 })
 
-// 列表被后台刷新（收到 AI 写入的推送）后，新出现的 AI 版本也要探测。
-watch(() => versionStore.sortedVersions, () => { void probeAiVersions() })
+watch(() => createForm.stage, () => {
+  if (createForm.versionNo === suggestedVersionNo) suggestVersionNo()
+}, { flush: 'sync' })
+watch(() => versionStore.sortedVersions, () => {
+  if (createForm.versionNo === suggestedVersionNo) suggestVersionNo()
+})
 
-/**
- * 版本列表不返回 baseContent（体积），只有详情接口返回。AI 版本逐个拉取详情，
- * 记下有没有写入前的内容：没有的（旧数据）不提供「查看本次修改」「回滚到修改前」。
- * 同时最多 3 个请求；探测失败的下次列表变化时再试。
- */
-const aiBaseAvailable = ref<Record<number, boolean>>({})
-const probingAiVersions = new Set<number>()
-
-function hasBaseContent(version?: VersionData | null): boolean {
-  return Boolean(version?.baseContent) && typeof version!.baseContent === 'object'
+const predecessors = computed(() => {
+  const versions = versionStore.sortedVersions
+  return new Map(versions.map((version, index) => [version.id, versions[index + 1]]))
+})
+function previousVersion(version: VersionData): VersionData | undefined {
+  return predecessors.value.get(version.id)
 }
 
-async function probeAiVersions() {
-  const queue = versionStore.sortedVersions
-    .filter((version) => hasChangeRecord(version) && version.id != null
-      && !hasBaseContent(version) && !(version.id in aiBaseAvailable.value) && !probingAiVersions.has(version.id))
-    .map((version) => version.id!)
-  queue.forEach((id) => probingAiVersions.add(id))
-  const worker = async () => {
-    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-      try {
-        aiBaseAvailable.value[id] = hasBaseContent(await versionStore.fetchVersion(id))
-      } catch {
-        // 探测失败：保持未知（不显示操作），下次列表变化时重试。
-      } finally {
-        probingAiVersions.delete(id)
-      }
-    }
+function validBase(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && (value as Record<string, unknown>).type === 'doc'
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`
+  if (typeof value === 'object' && value !== null) {
+    const object = value as Record<string, unknown>
+    return `{${Object.keys(object).sort().map(key => `${JSON.stringify(key)}:${stableStringify(object[key])}`).join(',')}}`
   }
-  await Promise.all([worker(), worker(), worker()])
-}
-
-/** AI 写入与 .ses 更新导入都留下「修改前 → 修改后」的版本记录。 */
-function hasChangeRecord(version: VersionData): boolean {
-  return version.source === 'ai' || version.source === 'import'
-}
-
-/** 提示里指称这条修改记录：「AI 修改（v1.3）」或「导入（v1.2）」，前者与「回滚到」之间留空格。 */
-function changeReference(version: VersionData): string {
-  return version.source === 'import'
-    ? `导入（v${version.versionNo}）`
-    : ` AI 修改（v${version.versionNo}）`
-}
-
-function canInspectAiChange(version: VersionData): boolean {
-  return hasChangeRecord(version) && (hasBaseContent(version) || aiBaseAvailable.value[version.id!] === true)
+  return JSON.stringify(value) ?? 'undefined'
 }
 
 type DiffRow = DiffLine | { type: 'skipped'; count: number }
 const DIFF_CONTEXT_LINES = 2
 
-/** 查看 AI 修改时默认折叠远离修改处的未变行；两版本比较保持原样全部显示。 */
+/** 单版本修改默认折叠远离修改处的未变行；两版本比较保持原样全部显示。 */
 const diffRows = computed<DiffRow[]>(() => {
   const lines = diffResult.value?.lines ?? []
-  if (!aiChangeVersion.value || !collapseUnchanged.value) return lines
+  if (!changeVersion.value || !collapseUnchanged.value) return lines
   const keep = lines.map(() => false)
   lines.forEach((line, index) => {
     if (line.type === 'unchanged') return
@@ -504,116 +479,122 @@ async function handleCreateVersion() {
   }
 }
 
-/** 预览版本 */
-async function previewVersion(version: VersionData) {
-  try {
-    const fullVersion = version.content
-      ? version
-      : await versionStore.fetchVersion(version.id!)
-    previewVersionData.value = fullVersion
-    showPreview.value = true
-
-    await nextTick()
-    if (previewContainer.value && fullVersion.content) {
-      // 将 JSON 内容转为纯文本预览
-      const { docToText } = await import('@/utils/docDiff')
-      const text = docToText(fullVersion.content)
-      previewContainer.value.innerHTML = ''
-      const pre = document.createElement('pre')
-      pre.textContent = text
-      pre.style.cssText = 'white-space: pre-wrap; font-size: 13px; line-height: 1.8; font-family: "SimSun", serif; padding: 16px;'
-      previewContainer.value.appendChild(pre)
-    }
-  } catch (e) {
-    ElMessage.error(`加载版本失败: ${e}`)
-  }
-}
-
-/** 回滚前的二次确认。用户取消返回 false；确认框本身出错要让用户看到。 */
+/** 回退前的二次确认。用户取消返回 false；确认框本身出错要让用户看到。 */
 async function confirmRollback(message: string): Promise<boolean> {
   try {
     await ElMessageBox.confirm(
       message,
-      '回滚确认',
-      { type: 'warning', confirmButtonText: '确定回滚', cancelButtonText: '取消' },
+      '回退确认',
+      { type: 'warning', confirmButtonText: '确定回退', cancelButtonText: '取消' },
     )
     return true
   } catch (error) {
     // Element Plus rejects with "cancel" or "close" when the user declines.
     // Other confirmation failures are operational errors and should be visible.
     const reason = error instanceof Error ? error.message : String(error)
-    if (reason !== 'cancel' && reason !== 'close') ElMessage.error(`回滚失败: ${reason}`)
+    if (reason !== 'cancel' && reason !== 'close') ElMessage.error(`回退失败: ${reason}`)
     return false
   }
 }
 
-/** 读取 AI 版本详情（含写入前内容）；没有写入前内容时提示并不再提供相关操作。 */
-async function loadAiChange(version: VersionData): Promise<(VersionData & { baseContent: Record<string, unknown> }) | null> {
-  const detail = await versionStore.fetchVersion(version.id!)
-  if (!hasBaseContent(detail)) {
-    aiBaseAvailable.value[version.id!] = false
-    ElMessage.warning('该版本没有保存修改前的内容，无法查看或回滚本次修改')
-    return null
-  }
-  return detail as VersionData & { baseContent: Record<string, unknown> }
-}
-
-/** 查看本次 AI 修改：只比较 baseContent → content，不混入其间人的编辑。 */
-async function viewAiChange(version: VersionData) {
+/** 查看选中版本相对于上一快照或其保存的修改前正文的差异。 */
+async function viewChange(version: VersionData) {
+  const previous = previousVersion(version)
+  if (!previous) return
+  const request = ++diffRequest
   try {
-    const detail = await loadAiChange(version)
-    if (!detail) return
-    aiChangeVersion.value = detail
+    const [detail, old] = await Promise.all([
+      version.source === 'ai' || version.source === 'import' || !version.content
+        ? versionStore.fetchVersion(version.id!) : Promise.resolve(version),
+      previous.content ? Promise.resolve(previous) : versionStore.fetchVersion(previous.id!),
+    ])
+    if (request !== diffRequest) return
+    const usesBase = (detail.source === 'ai' || detail.source === 'import') && validBase(detail.baseContent)
+    const base = usesBase ? detail.baseContent! : old.content
+    if (!base || !detail.content) throw new Error('版本正文为空')
+    const result = diffDocuments(base, detail.content)
+    changeDialog.value = {
+      version: detail,
+      previous: old,
+      usesBase,
+      restoreContent: usesBase && stableStringify(base) !== stableStringify(old.content) ? base : null,
+    }
     diffVersions.value = null
     collapseUnchanged.value = true
-    diffResult.value = diffDocuments(detail.baseContent, detail.content)
+    diffResult.value = result
     showDiff.value = true
   } catch (error) {
-    ElMessage.error(`加载本次修改失败: ${error instanceof Error ? error.message : String(error)}`)
+    if (request === diffRequest) ElMessage.error(`加载本次修改失败: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
-/** 回滚到这一批 AI 修改之前：把编辑器内容设为 baseContent，后续经自动保存写回。 */
-async function rollbackAiChange(version: VersionData) {
-  if (props.readOnly) return
-  if (!await confirmRollback(
-    `确定要回滚到${changeReference(version)}之前的内容吗？`
-    + '编辑器内容将替换为修改前的版本，此后的所有修改（包括人工编辑）和当前未保存的内容都会丢失。',
-  )) return
-  if (props.readOnly) return
-
+async function rollbackChangeBase() {
+  if (props.readOnly || !changeDialog.value?.restoreContent) return
+  const base = changeDialog.value.restoreContent
+  const request = diffRequest
+  if (!await confirmRollback('确定要回退到本次修改前的内容吗？此后的所有修改和当前未保存的内容都会丢失。')) return
+  if (props.readOnly || request !== diffRequest || !showDiff.value) return
   try {
-    const detail = await loadAiChange(version)
-    if (!detail) return
-    if (props.readOnly) return
-    props.setContent(detail.baseContent)
-    ElMessage.success(`已回滚到${changeReference(version)}之前`)
+    props.setContent(base)
+    ElMessage.success('已回退到本次修改前')
     emit('close')
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
-    ElMessage.error(`回滚失败: ${reason}`)
+    ElMessage.error(`回退失败: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
-/** 回滚到指定版本 */
+/** 回退到指定版本 */
 async function restoreVersion(version: VersionData) {
   if (props.readOnly) return
-  if (!await confirmRollback(`确定要回滚到版本 v${version.versionNo} 吗？当前未保存的编辑内容将丢失。`)) return
-  if (props.readOnly) return
+  const request = ++restoreRequest
+  if (!previousVersion(version) && (version.source === 'ai' || version.source === 'import')) {
+    try {
+      const detail = await versionStore.fetchVersion(version.id!)
+      if (request !== restoreRequest || props.readOnly) return
+      if (validBase(detail.baseContent) && stableStringify(detail.baseContent) !== stableStringify(detail.content)) {
+        earliestRestore.value = { version: detail, base: detail.baseContent }
+        showEarliestRestore.value = true
+        return
+      }
+    } catch (error) {
+      if (request !== restoreRequest || props.readOnly) return
+      if (!version.content) {
+        ElMessage.error(`加载版本失败: ${error instanceof Error ? error.message : String(error)}`)
+        return
+      }
+    }
+  }
+  if (!await confirmRollback(`确定要回退到版本 v${version.versionNo} 吗？当前未保存的编辑内容将丢失。`)) return
+  if (props.readOnly || request !== restoreRequest) return
 
   try {
     const fullVersion = version.content
       ? version
       : await versionStore.fetchVersion(version.id!)
 
-    if (props.readOnly) return
+    if (props.readOnly || request !== restoreRequest) return
     if (!fullVersion.content) throw new Error('版本正文为空')
     props.setContent(fullVersion.content)
-    ElMessage.success(`已回滚到版本 v${version.versionNo}`)
+    ElMessage.success(`已回退到版本 v${version.versionNo}`)
     emit('close')
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    ElMessage.error(`回滚失败: ${reason}`)
+    ElMessage.error(`回退失败: ${reason}`)
+  }
+}
+
+function restoreEarliest(useBase: boolean) {
+  const choice = earliestRestore.value
+  if (props.readOnly || !choice) return
+  const content = useBase ? choice.base : choice.version.content
+  if (!content) { ElMessage.error('版本正文为空'); return }
+  try {
+    props.setContent(content)
+    showEarliestRestore.value = false
+    ElMessage.success(useBase ? '已回退到本次修改前' : `已回退到版本 v${choice.version.versionNo}`)
+    emit('close')
+  } catch (error) {
+    ElMessage.error(`回退失败: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -621,6 +602,7 @@ async function restoreVersion(version: VersionData) {
 async function compareSelected() {
   if (selectedVersionIds.value.length !== 2) return
 
+  const request = ++diffRequest
   try {
     const [id1, id2] = selectedVersionIds.value
     const v1 = versionStore.versions.find(v => v.id === id1)!
@@ -630,17 +612,19 @@ async function compareSelected() {
     const full1 = v1.content ? v1 : await versionStore.fetchVersion(id1)
     const full2 = v2.content ? v2 : await versionStore.fetchVersion(id2)
 
+    if (request !== diffRequest) return
     // 按时间排序：旧的在左，新的在右
     const t1 = new Date(full1.createdAt || 0).getTime()
     const t2 = new Date(full2.createdAt || 0).getTime()
-    const [oldVer, newVer] = t1 <= t2 ? [full1, full2] : [full2, full1]
+    const [oldVer, newVer] = (t1 < t2 || (t1 === t2 && (full1.id ?? 0) < (full2.id ?? 0))) ? [full1, full2] : [full2, full1]
 
-    aiChangeVersion.value = null
+    const result = diffDocuments(oldVer.content, newVer.content)
+    changeDialog.value = null
     diffVersions.value = { old: oldVer, new: newVer }
-    diffResult.value = diffDocuments(oldVer.content, newVer.content)
+    diffResult.value = result
     showDiff.value = true
   } catch (e) {
-    ElMessage.error(`比对失败: ${e}`)
+    if (request === diffRequest) ElMessage.error(`比对失败: ${e}`)
   }
 }
 </script>
@@ -897,23 +881,4 @@ async function compareSelected() {
   color: #999;
 }
 
-/* === 预览 === */
-.preview-meta {
-  display: flex;
-  gap: 20px;
-  padding: 8px 16px;
-  background: #f8f8f8;
-  border-radius: 6px;
-  margin-bottom: 12px;
-  font-size: 13px;
-  color: #666;
-}
-
-.preview-content {
-  max-height: 500px;
-  overflow-y: auto;
-  border: 1px solid #e1e4e8;
-  border-radius: 6px;
-  background: #fff;
-}
 </style>

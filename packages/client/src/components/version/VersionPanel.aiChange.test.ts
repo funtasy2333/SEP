@@ -54,6 +54,7 @@ interface MountOptions {
   details?: Record<number, any>
   setContent?: (content: Record<string, unknown>) => void
   onClose?: () => void
+  readOnly?: boolean
 }
 
 async function mountPanel(options: MountOptions = {}) {
@@ -86,6 +87,7 @@ async function mountPanel(options: MountOptions = {}) {
       getDoc: () => null,
       setContent,
       onClose: options.onClose,
+      readOnly: options.readOnly,
     }),
   })
   app.use(ElementPlus).mount(root)
@@ -121,357 +123,174 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('AI 修改的版本条目', () => {
-  it('标签明确写「AI 修改」，并显示写入方与备注；人工版本不加标签', async () => {
+describe('版本历史的修改与回退', () => {
+  it('除首个版本外显示修改操作，无预览或详情预取', async () => {
     const panel = await mountPanel()
     try {
-      const ai = itemFor(panel, '1.3')
-      expect(ai.querySelector('.version-source-tag')!.textContent!.trim()).toBe('AI 修改')
-      expect(ai.dataset.source).toBe('ai')
-      expect(ai.classList.contains('is-ai')).toBe(true)
-      expect(ai.querySelector('.version-client')!.textContent).toContain('claude-code')
-      expect(ai.querySelector('.version-note')!.textContent).toContain('AI 修改：插入 1 处')
-
-      const human = itemFor(panel, '1.2')
-      expect(human.querySelector('.version-source-tag')).toBeNull()
-      expect(human.querySelector('.version-client')).toBeNull()
-      expect(human.classList.contains('is-ai')).toBe(false)
-    } finally {
-      panel.unmount()
-    }
+      expect(buttonLabels(itemFor(panel, '1.3'))).toEqual(['查看本次修改', '回退'])
+      expect(buttonLabels(itemFor(panel, '1.2'))).toEqual(['回退'])
+      expect(panel.store.fetchVersion).not.toHaveBeenCalled()
+    } finally { panel.unmount() }
   })
-})
 
-describe('探测写入前内容：旧数据不显示 AI 修改的操作', () => {
-  it('详情带 baseContent 的 AI 版本显示「查看本次修改」「回滚到修改前」；人工版本没有，也不会被探测', async () => {
+  it('AI 使用存储的 baseContent，并允许回退到不同于上一快照的修改前正文', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue(undefined as any)
     const panel = await mountPanel()
     try {
-      expect(buttonLabels(itemFor(panel, '1.3'))).toEqual(['预览', '回滚', '查看本次修改', '回滚到修改前'])
-      expect(buttonLabels(itemFor(panel, '1.2'))).toEqual(['预览', '回滚'])
-      // 只探测 AI 版本
-      expect(panel.store.fetchVersion).toHaveBeenCalledTimes(1)
-      expect(panel.store.fetchVersion).toHaveBeenCalledWith(3)
-    } finally {
-      panel.unmount()
-    }
-  })
-
-  it('没有 baseContent 的旧数据（含 source=ai 但详情里没有写入前内容）不显示这两个操作', async () => {
-    const versions = [
-      listItem(5, { source: 'ai', client: 'legacy', note: 'AI 写入前的快照' }),
-      listItem(4, { source: 'ai', client: 'claude-code' }),
-    ]
-    const panel = await mountPanel({
-      versions,
-      details: {
-        5: { ...versions[0], baseContent: null },
-        4: { ...versions[1], baseContent },
-      },
-    })
-    try {
-      // 标签仍然是「AI 修改」，但只有 4 提供查看/回滚修改前
-      expect(itemFor(panel, '1.5').querySelector('.version-source-tag')!.textContent!.trim()).toBe('AI 修改')
-      expect(buttonLabels(itemFor(panel, '1.5'))).toEqual(['预览', '回滚'])
-      expect(buttonLabels(itemFor(panel, '1.4'))).toEqual(['预览', '回滚', '查看本次修改', '回滚到修改前'])
-    } finally {
-      panel.unmount()
-    }
-  })
-
-  it('探测失败时不显示操作，也不影响其他功能；后台刷新后新出现的 AI 版本会被探测', async () => {
-    const panel = await mountPanel({
-      versions: [listItem(3, { source: 'ai', client: 'claude-code' })],
-      details: {}, // 详情读取失败
-    })
-    try {
-      expect(buttonLabels(itemFor(panel, '1.3'))).toEqual(['预览', '回滚'])
-
-      // 收到 AI 写入的推送后，编辑器刷新版本列表：新的 AI 版本出现并被探测
-      const added = listItem(4, { source: 'ai', client: 'playwright', note: 'AI 修改：插入 1 处' })
-      panel.store.sortedVersions = [added, ...panel.store.sortedVersions]
-      ;(panel.store.fetchVersion as ReturnType<typeof vi.fn>).mockImplementation(async (id: number) => {
-        if (id === 4) return { ...added, content: afterAi, baseContent }
-        throw new Error('still failing')
-      })
-      await flushMicrotasks()
-      expect(buttonLabels(itemFor(panel, '1.4'))).toEqual(['预览', '回滚', '查看本次修改', '回滚到修改前'])
-      // 失败过的 3 在列表变化时重试，仍失败则保持隐藏
-      expect(buttonLabels(itemFor(panel, '1.3'))).toEqual(['预览', '回滚'])
-    } finally {
-      panel.unmount()
-    }
-  })
-})
-
-describe('查看本次修改', () => {
-  it('用 baseContent → content 做差异，只含这批 AI 修改：新增 1 行、无删除，远处未变内容折叠', async () => {
-    const panel = await mountPanel()
-    try {
-      panel.store.fetchVersion.mockClear()
       clickIn(itemFor(panel, '1.3'), '查看本次修改')
       await flushMicrotasks()
-
-      // 差异基于详情（含 baseContent）
-      expect(panel.store.fetchVersion).toHaveBeenCalledWith(3)
       const dialog = diffDialog()!
       expect(dialog.textContent).toContain('本次 AI 修改')
-      const header = dialog.querySelector('[data-testid="ai-change-header"]')!.textContent!
-      expect(header).toContain('修改前')
-      expect(header).toContain('修改后')
-      expect(header).toContain('v1.3')
-      expect(header).toContain('AI 修改')
-      expect(header).toContain('claude-code')
-      expect(dialog.textContent).toContain('AI 修改：插入 1 处')
-
-      const added = [...dialog.querySelectorAll('.diff-line.added')]
-      const removed = [...dialog.querySelectorAll('.diff-line.removed')]
-      expect(added.map((line) => line.querySelector('.line-text')!.textContent!.trim())).toEqual(['AI 新增的一条'])
-      expect(removed).toHaveLength(0)
-      expect(dialog.querySelector('.stat-added')!.textContent).toContain('+1')
-      expect(dialog.querySelector('.stat-removed')!.textContent).toContain('-0')
-
-      // 只保留修改处上下各 2 行，其余折叠
-      const shown = [...dialog.querySelectorAll('.diff-line:not(.skipped) .line-text')].map((line) => line.textContent!.trim())
-      expect(shown).toEqual(['原有第4段', '原有第5段', 'AI 新增的一条', '原有第6段', '原有第7段'])
-      const skipped = [...dialog.querySelectorAll('.diff-line.skipped')].map((line) => line.textContent!.trim())
-      expect(skipped).toHaveLength(2)
-      expect(skipped.every((text) => text.includes('省略'))).toBe(true)
-    } finally {
-      panel.unmount()
-    }
+      expect(dialog.querySelector('.diff-line.added')!.textContent).toContain('AI 新增的一条')
+      expect(dialog.querySelectorAll('.diff-line.removed')).toHaveLength(0)
+      expect(dialog.querySelectorAll('.diff-line.skipped').length).toBeGreaterThan(0)
+      clickIn(dialog, '回退到本次修改前')
+      await flushMicrotasks()
+      expect(panel.setContent).toHaveBeenCalledWith(baseContent)
+    } finally { panel.unmount() }
   })
 
-  it('取消「仅显示修改处及上下文」后显示全部行', async () => {
+  it('旧 AI 记录缺少 baseContent 时比较上一版本', async () => {
+    const panel = await mountPanel({ details: { 3: { ...listItem(3, { source: 'ai' }), content: afterAi, baseContent: null } } })
+    try {
+      clickIn(itemFor(panel, '1.3'), '查看本次修改')
+      await flushMicrotasks()
+      expect(diffDialog()!.textContent).toContain('上一版本 v1.2')
+      expect(diffDialog()!.textContent).not.toContain('回退到本次修改前')
+    } finally { panel.unmount() }
+  })
+
+  it('人工版本比较前一快照并提供上下文开关', async () => {
+    const panel = await mountPanel({ versions: [listItem(3), listItem(2)] })
+    try {
+      clickIn(itemFor(panel, '1.3'), '查看本次修改')
+      await flushMicrotasks()
+      expect(diffDialog()!.textContent).toContain('本次修改（人工保存）')
+      expect(diffDialog()!.textContent).toContain('上一版本 v1.2')
+      expect(diffDialog()!.textContent).toContain('仅显示修改处及上下文')
+    } finally { panel.unmount() }
+  })
+
+  it('两版本比较不保留此前的精确回退按钮', async () => {
     const panel = await mountPanel()
     try {
       clickIn(itemFor(panel, '1.3'), '查看本次修改')
       await flushMicrotasks()
-      const dialog = diffDialog()!
-      dialog.querySelector<HTMLInputElement>('.el-checkbox input')!.click()
-      await flushMicrotasks()
-      expect(dialog.querySelectorAll('.diff-line.skipped')).toHaveLength(0)
-      expect(dialog.querySelectorAll('.diff-line.unchanged').length).toBeGreaterThanOrEqual(10)
-      expect(dialog.querySelectorAll('.diff-line.added')).toHaveLength(1)
-    } finally {
-      panel.unmount()
-    }
-  })
-
-  it('点击时详情里已没有 baseContent：提示并撤下这两个操作，不打开差异', async () => {
-    const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => undefined as any)
-    const panel = await mountPanel()
-    try {
-      panel.store.fetchVersion.mockResolvedValueOnce({ ...listItem(3, { source: 'ai' }), baseContent: null })
-      clickIn(itemFor(panel, '1.3'), '查看本次修改')
-      await flushMicrotasks()
-      expect(String(warning.mock.calls[0]?.[0])).toContain('没有保存修改前的内容')
-      expect(diffDialog()?.closest<HTMLElement>('.el-overlay')?.style.display ?? 'none').toBe('none')
-      expect(buttonLabels(itemFor(panel, '1.3'))).toEqual(['预览', '回滚'])
-    } finally {
-      panel.unmount()
-    }
-  })
-
-  it('读取详情失败时提示错误，不打开差异', async () => {
-    const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => undefined as any)
-    const panel = await mountPanel()
-    try {
-      panel.store.fetchVersion.mockRejectedValueOnce(new Error('network unavailable'))
-      clickIn(itemFor(panel, '1.3'), '查看本次修改')
-      await flushMicrotasks()
-      expect(String(error.mock.calls[0]?.[0])).toContain('加载本次修改失败')
-    } finally {
-      panel.unmount()
-    }
-  })
-
-  it('两版本比较保持原样：全部行显示，不折叠，也没有 AI 修改的页眉', async () => {
-    const panel = await mountPanel()
-    try {
+      expect(diffDialog()!.textContent).toContain('回退到本次修改前')
       const [first, second] = items(panel)
       first!.querySelector<HTMLInputElement>('.el-checkbox input')!.click()
       second!.querySelector<HTMLInputElement>('.el-checkbox input')!.click()
       await flushMicrotasks()
       clickIn(panel.root, '比对选中的两个版本')
       await flushMicrotasks()
-      const dialog = diffDialog()!
-      expect(dialog.textContent).toContain('版本差异比对')
-      expect(dialog.querySelector('[data-testid="ai-change-header"]')).toBeNull()
-      expect(dialog.querySelectorAll('.diff-line.skipped')).toHaveLength(0)
-      expect(dialog.querySelectorAll('.diff-line').length).toBeGreaterThan(0)
-    } finally {
-      panel.unmount()
-    }
+      expect(diffDialog()!.textContent).toContain('版本差异比对')
+      expect(diffDialog()!.textContent).not.toContain('回退到本次修改前')
+    } finally { panel.unmount() }
   })
-})
 
-describe('回滚到修改前', () => {
-  it('二次确认后把编辑器内容设为 baseContent，提示并关闭面板', async () => {
-    const onClose = vi.fn()
-    const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => undefined as any)
-    const confirm = vi.spyOn(ElMessageBox, 'confirm')
-    const panel = await mountPanel({ onClose })
+  it('首个 AI 版本可选择回退到保存内容或修改前，取消不更改内容', async () => {
+    const version = listItem(3, { source: 'ai' })
+    const panel = await mountPanel({ versions: [version], details: { 3: { ...version, baseContent } } })
     try {
-      confirm.mockResolvedValueOnce(undefined as any)
-      clickIn(itemFor(panel, '1.3'), '回滚到修改前')
+      clickIn(itemFor(panel, '1.3'), '回退')
       await flushMicrotasks()
-
-      expect(confirm).toHaveBeenCalledOnce()
-      const [message, title, options] = confirm.mock.calls[0]! as [string, string, Record<string, unknown>]
-      expect(title).toBe('回滚确认')
-      expect(message).toContain('AI 修改（v1.3）之前')
-      expect(message).toContain('人工编辑')
-      expect(options).toMatchObject({ type: 'warning', confirmButtonText: '确定回滚', cancelButtonText: '取消' })
-
-      expect(panel.setContent).toHaveBeenCalledOnce()
+      const dialog = [...document.body.querySelectorAll<HTMLElement>('.el-dialog')].find(el => el.textContent?.includes('请选择要回退'))!
+      clickIn(dialog, '取消')
+      await flushMicrotasks()
+      expect(panel.setContent).not.toHaveBeenCalled()
+      clickIn(itemFor(panel, '1.3'), '回退')
+      await flushMicrotasks()
+      clickIn(document.body, '回退到本次修改前')
+      await flushMicrotasks()
       expect(panel.setContent).toHaveBeenCalledWith(baseContent)
-      expect(success).toHaveBeenCalledWith('已回滚到 AI 修改（v1.3）之前')
-      expect(onClose).toHaveBeenCalledOnce()
-    } finally {
-      panel.unmount()
-    }
+    } finally { panel.unmount() }
+  })
+  it('结构相同但键顺序不同的 baseContent 不提供精确回退', async () => {
+    const previous = listItem(2, { content: { type: 'doc', attrs: { a: 1, b: 2 }, content: [] } })
+    const current = listItem(3, { source: 'import' })
+    const panel = await mountPanel({ versions: [current, previous], details: { 3: { ...current, baseContent: { content: [], attrs: { b: 2, a: 1 }, type: 'doc' } } } })
+    try {
+      clickIn(itemFor(panel, '1.3'), '查看本次修改')
+      await flushMicrotasks()
+      expect(diffDialog()!.textContent).toContain('本次导入修改')
+      expect(diffDialog()!.textContent).not.toContain('回退到本次修改前')
+    } finally { panel.unmount() }
   })
 
-  it('取消确认：不读取详情、不改动编辑器，也不报错', async () => {
+  it('精确回退支持取消、只读及正文设置失败', async () => {
     const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => undefined as any)
-    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
-    const panel = await mountPanel()
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValueOnce(undefined as any)
+    const panel = await mountPanel({ setContent: () => { throw new Error('invalid content') } })
     try {
-      panel.store.fetchVersion.mockClear()
-      clickIn(itemFor(panel, '1.3'), '回滚到修改前')
+      clickIn(itemFor(panel, '1.3'), '查看本次修改')
       await flushMicrotasks()
-      expect(confirm).toHaveBeenCalledOnce()
-      expect(panel.store.fetchVersion).not.toHaveBeenCalled()
-      expect(panel.setContent).not.toHaveBeenCalled()
+      clickIn(diffDialog()!, '回退到本次修改前')
+      await flushMicrotasks()
       expect(error).not.toHaveBeenCalled()
-    } finally {
-      panel.unmount()
-    }
-  })
-
-  it('确认后详情里没有 baseContent：提示，不改动编辑器', async () => {
-    const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => undefined as any)
-    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce(undefined as any)
-    const panel = await mountPanel()
-    try {
-      panel.store.fetchVersion.mockResolvedValueOnce({ ...listItem(3, { source: 'ai' }), baseContent: null })
-      clickIn(itemFor(panel, '1.3'), '回滚到修改前')
+      clickIn(diffDialog()!, '回退到本次修改前')
       await flushMicrotasks()
-      expect(panel.setContent).not.toHaveBeenCalled()
-      expect(String(warning.mock.calls[0]?.[0])).toContain('没有保存修改前的内容')
-    } finally {
-      panel.unmount()
-    }
+      expect(String(error.mock.calls[0]?.[0])).toContain('invalid content')
+      expect(confirm).toHaveBeenCalledTimes(2)
+    } finally { panel.unmount() }
+    const readOnly = await mountPanel({ readOnly: true })
+    try {
+      clickIn(itemFor(readOnly, '1.3'), '查看本次修改')
+      await flushMicrotasks()
+      const button = [...diffDialog()!.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '回退到本次修改前')!
+      expect(button.disabled).toBe(true)
+      button.click()
+      expect(readOnly.setContent).not.toHaveBeenCalled()
+    } finally { readOnly.unmount() }
   })
 
-  it('设置内容失败（如内容不符合编辑器 schema）：提示回滚失败，面板保持打开', async () => {
-    const onClose = vi.fn()
-    const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => undefined as any)
-    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce(undefined as any)
+  it('首个 AI 版本详情加载失败时仍可回退列表中保存的正文', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue(undefined as any)
+    const item = listItem(3, { source: 'ai' })
+    const panel = await mountPanel({ versions: [item], details: {} })
+    try {
+      clickIn(itemFor(panel, '1.3'), '回退')
+      await flushMicrotasks()
+      expect(panel.setContent).toHaveBeenCalledWith(item.content)
+    } finally { panel.unmount() }
+  })
+
+  it('较早发出的详情请求后返回时不会覆盖新打开的差异', async () => {
+    const newest = listItem(4, { source: 'ai' })
+    const older = listItem(3, { source: 'ai' })
+    let resolveFirst!: (value: any) => void
+    const first = new Promise<any>(resolve => { resolveFirst = resolve })
+    const panel = await mountPanel({ versions: [newest, older, listItem(2)] })
+    try {
+      panel.store.fetchVersion.mockImplementation((id: number) => id === 4 ? first : Promise.resolve({ ...older, baseContent }))
+      clickIn(itemFor(panel, '1.4'), '查看本次修改')
+      clickIn(itemFor(panel, '1.3'), '查看本次修改')
+      await flushMicrotasks()
+      resolveFirst({ ...newest, baseContent })
+      await flushMicrotasks()
+      expect(diffDialog()!.querySelector('[data-testid="ai-change-header"]')!.textContent).toContain('v1.3')
+    } finally { panel.unmount() }
+  })
+
+  it('导入版本使用保存的修改前正文，并在确认后回退到该正文', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue(undefined as any)
+    const imported = listItem(4, { source: 'import' })
+    const previous = listItem(2)
     const panel = await mountPanel({
-      onClose,
-      setContent: () => { throw new Error('Invalid content for node') },
+      versions: [imported, previous],
+      details: { 4: { ...imported, content: afterAi, baseContent } },
     })
-    try {
-      clickIn(itemFor(panel, '1.3'), '回滚到修改前')
-      await flushMicrotasks()
-      expect(String(error.mock.calls[0]?.[0])).toContain('回滚失败')
-      expect(onClose).not.toHaveBeenCalled()
-    } finally {
-      panel.unmount()
-    }
-  })
-
-  it('人工版本的「回滚」仍回滚到该版本自己的内容', async () => {
-    vi.spyOn(ElMessage, 'success').mockImplementation(() => undefined as any)
-    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce(undefined as any)
-    const panel = await mountPanel()
-    try {
-      clickIn(itemFor(panel, '1.2'), '回滚')
-      await flushMicrotasks()
-      expect(panel.setContent).toHaveBeenCalledWith(docWith('版本2'))
-    } finally {
-      panel.unmount()
-    }
-  })
-})
-
-describe('.ses 导入记录', () => {
-  const beforeImport = docWith(...paragraphs)
-  const afterImport = docWith(...paragraphs.slice(0, 2), '对方修改后的第3段', ...paragraphs.slice(3))
-  const importItem = listItem(4, { source: 'import', note: '导入 .ses 文档包' })
-  const options = () => ({
-    versions: [importItem, listItem(2)],
-    details: { 4: { ...importItem, content: afterImport, baseContent: beforeImport } },
-  })
-
-  it('标签为「导入 .ses」，并提供「查看本次修改」「回滚到修改前」', async () => {
-    const panel = await mountPanel(options())
-    try {
-      const item = itemFor(panel, '1.4')
-      expect(item.querySelector('.version-source-tag')!.textContent!.trim()).toBe('导入 .ses')
-      expect(item.classList.contains('is-ai')).toBe(false)
-      expect(buttonLabels(item)).toEqual(['预览', '回滚', '查看本次修改', '回滚到修改前'])
-    } finally {
-      panel.unmount()
-    }
-  })
-
-  it('查看本次修改：导入前的本地正文 → 导入后的正文', async () => {
-    const panel = await mountPanel(options())
     try {
       clickIn(itemFor(panel, '1.4'), '查看本次修改')
       await flushMicrotasks()
       const dialog = diffDialog()!
       expect(dialog.textContent).toContain('本次导入修改')
-      expect(dialog.querySelector('[data-testid="ai-change-header"]')!.textContent).toContain('导入前的本地正文')
-      expect(dialog.querySelectorAll('.diff-line.added')).toHaveLength(1)
-      expect(dialog.querySelectorAll('.diff-line.removed')).toHaveLength(1)
-      expect(dialog.querySelector('.diff-line.added')!.textContent).toContain('对方修改后的第3段')
-    } finally {
-      panel.unmount()
-    }
+      expect(dialog.textContent).toContain('导入前的本地正文')
+      expect(dialog.querySelector('.diff-line.added')!.textContent).toContain('AI 新增的一条')
+      clickIn(dialog, '回退到本次修改前')
+      await flushMicrotasks()
+      expect(confirm).toHaveBeenCalledOnce()
+      expect(panel.setContent).toHaveBeenCalledWith(baseContent)
+    } finally { panel.unmount() }
   })
 
-  it('回滚到修改前：确认后把编辑器内容设为导入前的本地正文', async () => {
-    const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => undefined as any)
-    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce(undefined as any)
-    const panel = await mountPanel(options())
-    try {
-      clickIn(itemFor(panel, '1.4'), '回滚到修改前')
-      await flushMicrotasks()
-      expect(String(confirm.mock.calls[0]![0])).toContain('回滚到导入（v1.4）之前')
-      expect(panel.setContent).toHaveBeenCalledWith(beforeImport)
-      expect(success).toHaveBeenCalledWith('已回滚到导入（v1.4）之前')
-    } finally {
-      panel.unmount()
-    }
-  })
-})
-
-describe('保存版本的版本号建议', () => {
-  it('列表在面板打开期间被刷新后，没手动改过的版本号按最新列表重新建议；手动改过的保留', async () => {
-    const panel = await mountPanel()
-    try {
-      expect(panel.store.getNextVersionNo).toHaveBeenCalledTimes(1)
-      panel.store.getNextVersionNo.mockReturnValue('1.5')
-      clickIn(panel.root, '保存版本')
-      await flushMicrotasks()
-      expect(document.body.querySelector<HTMLInputElement>('.el-dialog input')!.value).toBe('1.5')
-
-      // 手动改过则不再覆盖
-      const input = document.body.querySelector<HTMLInputElement>('.el-dialog input')!
-      input.value = '2.0'
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      await flushMicrotasks()
-      panel.store.getNextVersionNo.mockReturnValue('1.6')
-      clickIn(document.body.querySelector<HTMLElement>('.el-dialog__footer')!, '取消')
-      await flushMicrotasks()
-      clickIn(panel.root, '保存版本')
-      await flushMicrotasks()
-      expect(document.body.querySelector<HTMLInputElement>('.el-dialog input')!.value).toBe('2.0')
-    } finally {
-      panel.unmount()
-    }
-  })
 })

@@ -10,7 +10,7 @@ export const useVersionStore = defineStore('version', () => {
   /** 按时间倒序排列的版本列表 */
   const sortedVersions = computed(() => {
     return [...versions.value].sort((a, b) => {
-      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime() || (b.id ?? 0) - (a.id ?? 0)
     })
   })
 
@@ -61,11 +61,12 @@ export const useVersionStore = defineStore('version', () => {
   }
 
   /** 生成下一个版本号 */
-  function getNextVersionNo(): string {
+  function getNextVersionNo(nextStage?: string): string {
     if (versions.value.length === 0) return '1.0'
     const latest = sortedVersions.value[0]
     const parts = latest.versionNo.split('.')
     const major = parseInt(parts[0]) || 1
+    if (nextStage !== undefined && nextStage !== latest.stage) return `${major + 1}.0`
     const minor = (parseInt(parts[1]) || 0) + 1
     return `${major}.${minor}`
   }

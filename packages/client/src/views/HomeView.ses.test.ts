@@ -192,7 +192,7 @@ describe('HomeView SES 文档包导入', () => {
       expect(document.body.textContent).toContain('本地标准')
       expect(document.body.textContent).toContain('新增 2 个版本')
       expect(document.body.textContent).toContain('本地独有 1 个版本')
-      expect(document.body.textContent).toContain('版本历史会记录本次导入，可查看本次修改或回滚正文到导入前')
+      expect(document.body.textContent).toContain('版本历史会记录本次导入，可查看本次修改或回退正文到导入前')
       expect(document.body.textContent).toContain('包正文成为当前正文')
       expect(document.body.textContent).toContain('1.0')
       expect(button(view.root, '导入 .ses')?.disabled).toBe(true)

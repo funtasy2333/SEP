@@ -80,26 +80,27 @@ function isPortableDocumentContent(
 function nextUnusedVersionNo(
   versions: readonly VersionEntity[],
   usedVersionNos: ReadonlySet<string>,
+  stage: string,
 ): string {
   const ordered = [...versions].sort(
     (left, right) =>
       right.createdAt.getTime() - left.createdAt.getTime() ||
       right.id - left.id,
   );
-  let candidate = nextVersionNo(ordered[0]?.versionNo);
+  let candidate = nextVersionNo(ordered[0], stage);
   const seen = new Set<string>();
   while (usedVersionNos.has(candidate)) {
     if (seen.has(candidate)) break;
     seen.add(candidate);
-    const next = nextVersionNo(candidate);
+    const next = nextVersionNo({ versionNo: candidate, stage }, stage);
     if (next === candidate || seen.has(next)) break;
     candidate = next;
   }
   if (!usedVersionNos.has(candidate)) return candidate;
 
-  candidate = nextVersionNo(undefined);
+  candidate = nextVersionNo(undefined, stage);
   while (usedVersionNos.has(candidate)) {
-    const next = nextVersionNo(candidate);
+    const next = nextVersionNo({ versionNo: candidate, stage }, stage);
     if (next === candidate) {
       throw new ConflictException('无法分配未占用的导入版本号');
     }
@@ -418,7 +419,7 @@ export class SesPackageService {
 
         const hasCollision = usedVersionNos.has(imported.versionNo);
         const versionNo = hasCollision
-          ? nextUnusedVersionNo(versions, usedVersionNos)
+          ? nextUnusedVersionNo(versions, usedVersionNos, imported.stage)
           : imported.versionNo;
         const note = hasCollision
           ? `原版本号 ${imported.versionNo}${imported.note === null ? '' : `；${imported.note}`}`
@@ -448,7 +449,11 @@ export class SesPackageService {
           versionRepo.create({
             uid: randomUUID(),
             documentId: targetId,
-            versionNo: nextUnusedVersionNo(versions, usedVersionNos),
+            versionNo: nextUnusedVersionNo(
+              versions,
+              usedVersionNos,
+              pkg.document.stage,
+            ),
             stage: pkg.document.stage,
             content: pkg.document.content,
             baseContent: current.content,
