@@ -129,5 +129,6 @@ export type {
   UpdateNoteTablePatch,
 } from './documentOps'
 
-export * from './xml46687Import'
+export { importXml46687 } from './xml46687Import'
+export type { Xml46687ImportOptions, Xml46687ImportResult, Xml46687ResourceRequest } from './xml46687Import'
 export { importXml46687Package } from './xml46687PackageImport'

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
+import { detectLegacyXml46687, parseXml46687, validateXml46687 } from '@ses/shared';
 import { EntityManager, IsNull, Repository } from 'typeorm';
 import { WriteCoordinator } from '../common/write-coordinator';
 import { DocumentEntity } from '../document/document.entity';
@@ -131,6 +132,19 @@ export class VersionService {
       (typeof data.baseContent !== 'object' || Array.isArray(data.baseContent))
     ) {
       throw new BadRequestException('baseContent 必须是 JSON 对象');
+    }
+    if (data.xml != null) {
+      if (typeof data.xml !== 'string') {
+        throw new BadRequestException('XML 快照必须是字符串');
+      }
+      const parsed = parseXml46687(data.xml);
+      if (!parsed.tree) {
+        throw new BadRequestException(`XML 快照无效：${parsed.problems[0]?.message}`);
+      }
+      const legacy = detectLegacyXml46687(parsed.tree).find(problem => problem.severity === 'error');
+      if (legacy) throw new BadRequestException(legacy.message);
+      const invalid = validateXml46687(parsed.tree).problems.find(problem => problem.severity === 'error');
+      if (invalid) throw new BadRequestException(`XML 快照不符合 GB/T 46687.2—2026：${invalid.message}`);
     }
     // 仅复制 API 允许的字段，尤其忽略 id/createdAt/document，避免客户端显式 id 触发 upsert。
     const version = this.versionRepo.create({

@@ -324,11 +324,17 @@ export function renderTable(block: IRTable, at: Site, ctx: RenderContext): XmlEl
   }
 
   // 单元格上的无表达数据（聚合，按表一条）
+  const headerRows = Math.max(0, Math.min(block.headerRowCount, block.rows.length))
   let attrCells = 0
   let pxCells = 0
   let firstPx: Site | undefined
   for (const [rowIndex, row] of block.rows.entries()) {
+    const rowGroupEnd = rowIndex < headerRows ? headerRows : block.rows.length
     for (const [cellIndex, cell] of row.cells.entries()) {
+      if (rowIndex + cell.rowspan > rowGroupEnd) {
+        const site = sub(at, `.rows[${rowIndex}].cells[${cellIndex}].rowspan`, cell.id)
+        ctx.report('xml-cell-content', 'error', `${scope.name}第 ${rowIndex + 1} 行的单元格跨出了所在行组，GB/T 46687.2 XML 无法保留该合并范围。`, site)
+      }
       if (isPresent(cell.cellType) || cell.width !== undefined) attrCells += 1
       if (Array.isArray(cell.columnWidths) && cell.columnWidths.length > 0) {
         pxCells += 1
@@ -340,7 +346,6 @@ export function renderTable(block: IRTable, at: Site, ctx: RenderContext): XmlEl
   if (pxCells > 0 && firstPx) ctx.reportMerged('px-width-ignored', 'info', PX_TITLE, `${scope.name} 有 ${pxCells} 个单元格`, firstPx)
 
   // 行：前 headerRowCount 行进 thead（输出边界已保证它等于“前导全表头行数”）
-  const headerRows = Math.max(0, Math.min(block.headerRowCount, block.rows.length))
   const rowElements = block.rows.map((row, index) => renderRow(row, index, sub(at, `.rows[${index}]`, row.id), scope))
   const head = rowElements.slice(0, headerRows)
   const body = rowElements.slice(headerRows)

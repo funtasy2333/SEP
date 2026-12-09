@@ -2,7 +2,7 @@ import {
   canonicalTermTailOrder, sameTermTailOrder, generateNodeId, hasSemanticExtensions, importParserProblem, irToPm, IRToPmError, mapXml46687,
   parseXml46687, pmToIr, validateXml46687, detectLegacyXml46687, getXmlAttr, XLINK_NS,
 } from '@ses/shared'
-import type { ImportProblem, IRResource, IRTermEntry, PMJsonNode, PreparedResources, ResolvedResource, XmlElement, XmlLocation } from '@ses/shared'
+import type { ImportProblem, IRResource, IRTermEntry, PMJsonNode, PreparedResources, ResolvedResource, Xml46687ParseResult, XmlElement, XmlLocation } from '@ses/shared'
 import type { ContentValidator } from './documentOps/types'
 
 export interface Xml46687ImportOptions {
@@ -108,7 +108,11 @@ function firstDifference(a: unknown, b: unknown, path = 'doc'): string | undefin
 /** 解析、校验、映射及生产 Schema 往返。输入与提供的资源表保持不变。 */
 export async function importXml46687(xml: string, options: Xml46687ImportOptions): Promise<Xml46687ImportResult> {
   if (!options || typeof options.validateContent !== 'function') return { pmDoc: null, problems: [{ code: 'xml-schema-invalid', severity: 'error', message: '必须提供生产 Schema 校验器' }] }
-  const parsed = parseXml46687(xml)
+  return importParsedXml46687(parseXml46687(xml), options)
+}
+
+/** 纯 XML 与 ZIP 都将同一次解析结果传给校验和映射。 */
+export async function importParsedXml46687(parsed: Xml46687ParseResult, options: Xml46687ImportOptions): Promise<Xml46687ImportResult> {
   if (!parsed.tree) return { pmDoc: null, problems: parsed.problems.map(importParserProblem) }
   const legacy = detectLegacyXml46687(parsed.tree)
   if (legacy.some(p => p.severity === 'error')) return { pmDoc: null, problems: legacy }
