@@ -21,13 +21,29 @@ function fullDoc(): PMJsonNode {
         attrs: { nodeId: 'c1' },
         content: [
           { type: 'chapterTitle', content: [text('范围 & "A" <b> > c')] },
-          paragraph('p1', '正文'),
+          paragraph('p1', '正'.repeat(10_001)),
           {
             type: 'clause',
             attrs: { nodeId: 'cl1', level: 1, hasTitle: true },
             content: [
               { type: 'clauseTitle', attrs: { level: 1 }, content: [text('条&amp;')] },
               paragraph('p2', '条正文'),
+              {
+                type: 'clause',
+                attrs: { nodeId: 'cl2', level: 2, hasTitle: true },
+                content: [
+                  { type: 'clauseTitle', attrs: { level: 2 }, content: [text('二级条')] },
+                  paragraph('p3', '二级条正文'),
+                  {
+                    type: 'clause',
+                    attrs: { nodeId: 'cl3', level: 3, hasTitle: true },
+                    content: [
+                      { type: 'clauseTitle', attrs: { level: 3 }, content: [text('三级条')] },
+                      paragraph('p4', '三级条正文'),
+                    ],
+                  },
+                ],
+              },
             ],
           },
         ],
@@ -78,18 +94,30 @@ describe('extractPdfTocTargets', () => {
     expect(extractPdfTocTargets(request.html)).toEqual(request.toc)
   })
 
-  it('没有前言/引言/参考文献时只含有的分区', () => {
+  it('简单稿只为章标题提取页码目标，一级条仍保留在正文中', () => {
     const doc: PMJsonNode = {
       type: 'doc',
       content: [{
         type: 'chapter',
         attrs: { nodeId: 'c1' },
-        content: [{ type: 'chapterTitle', content: [text('范围')] }, paragraph('p1', '正文')],
+        content: [
+          { type: 'chapterTitle', content: [text('范围')] },
+          {
+            type: 'clause',
+            attrs: { nodeId: 'cl1', level: 1, hasTitle: true },
+            content: [
+              { type: 'clauseTitle', attrs: { level: 1 }, content: [text('一般要求')] },
+              paragraph('p1', '正文'),
+            ],
+          },
+        ],
       }],
     }
-    expect(buildPdfExportRequest(doc, {}).toc).toEqual([
+    const request = buildPdfExportRequest(doc, {})
+    expect(request.toc).toEqual([
       { target: 'sec_1', text: '1　范围', division: 'body' },
     ])
+    expect(request.html).toContain('id="sec_1.1"')
   })
 
   it('字符引用只还原一层：原文就是 &amp; 的文字经 &amp;amp; 还原回 &amp;', () => {

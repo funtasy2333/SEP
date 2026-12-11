@@ -495,18 +495,6 @@ section.ses-cover { page: cover; break-after: page; }
 <span class="ses-toc-text">4　技术要求</span>
 <span class="ses-toc-page" data-target="sec_4">　</span>
 </li>
-<li class="ses-toc-item ses-toc-l2">
-<span class="ses-toc-text">4.1　总体要求</span>
-<span class="ses-toc-page" data-target="sec_4.1">　</span>
-</li>
-<li class="ses-toc-item ses-toc-l2">
-<span class="ses-toc-text">4.2　详细要求</span>
-<span class="ses-toc-page" data-target="sec_4.2">　</span>
-</li>
-<li class="ses-toc-item ses-toc-l3">
-<span class="ses-toc-text">4.2.2　性能</span>
-<span class="ses-toc-page" data-target="sec_4.2.2">　</span>
-</li>
 <li class="ses-toc-item ses-toc-l1">
 <span class="ses-toc-text">附录A　（规范性）附加技术内容</span>
 <span class="ses-toc-page" data-target="sec_A">　</span>
@@ -797,15 +785,6 @@ exports[`renderHtml — 全要素 fixture > screen 变体快照 1`] = `
 </li>
 <li class="ses-toc-item ses-toc-l1">
 <a class="ses-toc-text" href="#sec_4">4　技术要求</a>
-</li>
-<li class="ses-toc-item ses-toc-l2">
-<a class="ses-toc-text" href="#sec_4.1">4.1　总体要求</a>
-</li>
-<li class="ses-toc-item ses-toc-l2">
-<a class="ses-toc-text" href="#sec_4.2">4.2　详细要求</a>
-</li>
-<li class="ses-toc-item ses-toc-l3">
-<a class="ses-toc-text" href="#sec_4.2.2">4.2.2　性能</a>
 </li>
 <li class="ses-toc-item ses-toc-l1">
 <a class="ses-toc-text" href="#sec_A">附录A　（规范性）附加技术内容</a>

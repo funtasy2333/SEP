@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { IRAppendix, IRChapter, IRClause, IRDoc, IRTermEntry, NodeId, ResolvedLabel } from '../../ir/types'
 import { buildStaticToc } from './toc'
 import { renderDocxTraced } from './render'
+import { renderHtml } from '../html'
 import { assertChildOrder, assertWellFormed } from './__tests__/helpers/checks'
 import { docxOutline } from './__tests__/helpers/outline'
 import { parseXml, type XmlElement } from './__tests__/helpers/xmlTree'
@@ -18,9 +19,13 @@ function label(label: string, xmlId: string, refText = label): ResolvedLabel {
 }
 
 function tocFixture(): { doc: IRDoc; labels: Record<NodeId, ResolvedLabel> } {
+  const deepClause: IRClause = {
+    kind: 'clause', id: 'deep-clause', level: 3, titled: true,
+    title: [{ text: '三级条不入目次' }], children: [],
+  }
   const nestedUnderTop: IRClause = {
     kind: 'clause', id: 'nested-under-top', level: 1, titled: true,
-    title: [{ text: '二级条不入目次' }], children: [],
+    title: [{ text: '二级条不入目次' }], children: [deepClause],
   }
   const topLevelOne: IRClause = {
     kind: 'clause', id: 'top-level-one', level: 5, titled: true,
@@ -43,7 +48,8 @@ function tocFixture(): { doc: IRDoc; labels: Record<NodeId, ResolvedLabel> } {
   }
   const chapterTwo: IRChapter = {
     kind: 'chapter', id: 'chapter-two', secType: 'general',
-    title: [{ text: '重复标题' }], children: [],
+    title: [{ text: '重复标题' }],
+    children: [{ kind: 'paragraph', id: 'long-body', content: [{ text: '文'.repeat(10_001) }] }],
   }
 
   const termEntryOne: IRTermEntry = {
@@ -99,6 +105,7 @@ function tocFixture(): { doc: IRDoc; labels: Record<NodeId, ResolvedLabel> } {
     'chapter-one': label('1', 'sec_1'),
     'top-level-one': label('1.1', 'sec_1.1'),
     'nested-under-top': label('1.1.1', 'sec_1.1.1'),
+    'deep-clause': label('1.1.1.1', 'sec_1.1.1.1'),
     untitled: label('1.2', 'sec_1.2'),
     'top-level-two': label('1.3', 'sec_1.3'),
     'chapter-two': label('2', 'sec_2'),
@@ -121,6 +128,54 @@ function targetKey(entry: ReturnType<typeof buildStaticToc>['entries'][number]):
 }
 
 describe('static DOCX TOC', () => {
+  it.each([
+    { characters: 10_000, depth: 4, leafTitled: true, expanded: false },
+    { characters: 10_001, depth: 2, leafTitled: true, expanded: false },
+    { characters: 10_001, depth: 3, leafTitled: false, expanded: false },
+    { characters: 10_001, depth: 3, leafTitled: true, expanded: true },
+    { characters: 10_001, depth: 4, leafTitled: true, expanded: true },
+  ])('正文 $characters 字、深度 $depth、末条有标题 $leafTitled 时展开为 $expanded', ({ characters, depth, leafTitled, expanded }) => {
+    const makeClause = (prefix: string, remaining: number, titled: boolean): IRClause => ({
+      kind: 'clause', id: prefix + remaining, level: 1, titled: remaining > 1 || titled,
+      title: remaining > 1 || titled ? [{ text: '条' }] : [],
+      children: remaining > 1 ? [makeClause(prefix, remaining - 1, titled)] : [],
+    })
+    const chapterTitle = '范围'
+    const titleCharacters = chapterTitle.length + depth - (leafTitled ? 0 : 1)
+    const paragraph = '正'.repeat(characters - titleCharacters - 3) + '𠀀A1，。\n　'
+    const { doc, labels } = tocFixture()
+    doc.body = [{
+      kind: 'chapter', id: 'chapter-one', secType: 'general', title: [{ text: chapterTitle }],
+      children: [
+        { kind: 'paragraph', id: 'body-text', content: [{ text: paragraph }] },
+        makeClause('body-clause-', depth, leafTitled),
+      ],
+    }]
+    doc.front.foreword.push({ kind: 'paragraph', id: 'foreword-text', content: [{ text: '前'.repeat(10_001) }] })
+    doc.appendices[0]!.children.push(
+      { kind: 'paragraph', id: 'appendix-text', content: [{ text: '附'.repeat(10_001) }] },
+      makeClause('appendix-clause-', 4, true),
+    )
+
+    const toc = buildStaticToc(doc, labels)
+    expect(toc.bookmarksByNodeId.has('body-clause-' + depth)).toBe(expanded)
+    expect(toc.entries.some(entry => entry.styleId === 'TOC2')).toBe(expanded)
+  })
+
+  it.each(['screen', 'print'] as const)('HTML %s 目次与 DOCX 选择同一组一级条及附录条目', variant => {
+    const { doc, labels } = tocFixture()
+    const html = renderHtml(doc, labels, { variant })
+    const nav = html.match(/<nav class="ses-toc"[\s\S]*?<\/nav>/)?.[0] ?? ''
+    const targets = [...nav.matchAll(/(?:href="#|data-target=")([^"]+)"/g)].map(match => match[1])
+
+    expect(targets).toEqual([
+      'front_foreword', 'front_intro', 'sec_1', 'sec_1.1', 'sec_1.3', 'sec_2', 'sec_3',
+      'sec_A', 'sec_A.1', 'sec_A.2', 'sec_bibliography',
+    ])
+    expect(html).toContain('id="sec_1.1.1"')
+    expect(html).toContain('id="sec_A.2.1"')
+  })
+
   it('原生 TOC 包含缓存条目，正文 TC 标记保留完整编号、附录性质与一级条范围', () => {
     const { doc, labels } = tocFixture()
     const { pkg } = renderDocxTraced(doc, labels, OPTS)
