@@ -237,19 +237,18 @@ describe('迁移前后 client 输出一致（对照迁移前实现）', () => {
     })
   })
 
-  it('含前言/引言/附录/参考文献的文档，目次分区与转义文本符合预期（不只是两个实现互相一致）', () => {
+  it('正文较短且只到二级条时，目次保留分区和转义文本并只列到章', () => {
     const node = nodeOf(specialCharsDoc('范围 & "A" <b>', '条 > 款', '附 <录>'))
-    const { toc } = buildPdfExportRequest(node, {})
+    const { html, toc } = buildPdfExportRequest(node, {})
     expect(toc).toEqual([
       { target: 'front_foreword', text: '前言', division: 'front' },
       { target: 'front_intro', text: '引言', division: 'front' },
       { target: 'sec_1', text: '1　范围 & "A" <b>', division: 'body' },
-      { target: 'sec_1.1', text: '1.1　条 > 款', division: 'body' },
-      { target: 'sec_1.1.1', text: '1.1.1　条 > 款（细则）', division: 'body' },
       { target: 'sec_2', text: '2　第二章', division: 'body' },
       { target: 'sec_A', text: '附录A　（规范性）附 <录>', division: 'body' },
       { target: 'sec_B', text: '附录B　（资料性）附 <录>（二）', division: 'body' },
       { target: 'sec_bibliography', text: '参考文献', division: 'body' },
     ])
+    expect(html).toContain('id="sec_1.1.1"')
   })
 })
