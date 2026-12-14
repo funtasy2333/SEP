@@ -77,8 +77,8 @@ const TABS_FORMULA = `<w:tabs><w:tab w:val="center" w:pos="${BODY_CENTER}"/><w:t
 const TABS_FOOTNOTE = `<w:tabs><w:tab w:val="left" w:pos="${4 * FOOTNOTE_CHAR_WIDTH_TWIPS}"/></w:tabs>`
 const TABS_TABLE_FOOTNOTE = `<w:tabs><w:tab w:val="left" w:pos="${3 * FOOTNOTE_CHAR_WIDTH_TWIPS}"/></w:tabs>`
 
-// 原终结线素材在 72 dpi 下为 1 像素实线，约等于 1 磅；边框保留可编辑性并避免低分辨率图片的白边。
-const PBDR_END_MARK = wrapElement('w:pBdr', '<w:bottom w:val="single" w:sz="8" w:space="1" w:color="000000"/>')
+// Word 边框以 1/8 磅为单位，12 对应打印版的 1.5 磅。
+const PBDR_END_MARK = wrapElement('w:pBdr', '<w:bottom w:val="single" w:sz="12" w:space="1" w:color="000000"/>')
 
 function numPrXml(numId: number, ilvl: number): string {
   return numPr([
