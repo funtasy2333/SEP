@@ -143,6 +143,42 @@ class Downloads(unittest.TestCase):
         result = self.run_ps("if ((Test-SesVersion 'v20.18.9' '20.19.0') -or !(Test-SesVersion 'v20.19.0' '20.19.0') -or (Test-SesVersion 'invalid' '20.19.0')) { throw 'version floor' }")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_source_mode_clears_inherited_client_dist(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'scripts').mkdir()
+            (root / 'packages/client/node_modules/vite/bin').mkdir(parents=True)
+            (root / 'packages/server/dist').mkdir(parents=True)
+            (root / 'ses-build.json').write_text('{"version":"0.3.3-preview","channel":"commit","commit":"abc"}', encoding='utf-8')
+            root_ps = str(root).replace("'", "''")
+            result = self.run_ps(f"$script:SesRoot = '{root_ps}'; $script:SesRun = Join-Path $script:SesRoot '.ses-run'; " + r"""
+                $script:ObservedClientDist = [ordered]@{}
+                function Assert-SesPort([int]$Port, [string]$Role) {}
+                function Initialize-SesRuntime { $script:SesNode = 'node.exe'; $script:SesPnpm = 'pnpm.cjs' }
+                function Install-SesDependencies {}
+                function Get-SesListeners([int]$Port) { return @() }
+                function Invoke-SesCommand([string]$File, [string[]]$Arguments) {}
+                function Start-SesService([string]$Role, [string]$Entry, [string[]]$ExtraArguments, [string]$Url) {
+                    $script:ObservedClientDist[$Role] = [Environment]::GetEnvironmentVariable('SES_CLIENT_DIST')
+                }
+                function Invoke-WebRequest { param($Uri, $TimeoutSec, [switch]$UseBasicParsing) }
+                $savedForceBuild = $env:SES_FORCE_BUILD
+                $env:SES_CLIENT_DIST = 'C:\stale\.ses-runtime\client'
+                $env:SES_FORCE_BUILD = '1'
+                $env:SES_NO_OPEN = '1'
+                $env:SES_NO_SHORTCUT = '1'
+                try {
+                    Invoke-SesMain 'start'
+                } finally {
+                    $env:SES_FORCE_BUILD = $savedForceBuild
+                }
+                if (!$script:ObservedClientDist.Contains('server') -or !$script:ObservedClientDist.Contains('client')) { throw 'missing Start-SesService call' }
+                if ($script:ObservedClientDist['server']) { throw "server saw stale SES_CLIENT_DIST: $($script:ObservedClientDist['server'])" }
+                if ($script:ObservedClientDist['client']) { throw "client saw stale SES_CLIENT_DIST: $($script:ObservedClientDist['client'])" }
+                if ($env:SES_CLIENT_DIST -ne 'C:\stale\.ses-runtime\client') { throw "SES_CLIENT_DIST was not restored: $env:SES_CLIENT_DIST" }
+            """)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -56,7 +56,7 @@ async function bootstrap() {
   });
 
   // The portable release serves the built editor through the same Express app as the API.
-  const clientDist = process.env.SES_CLIENT_DIST;
+  const clientDist = process.env.SES_CLIENT_DIST?.trim();
   if (clientDist) {
     const index = resolve(clientDist, 'index.html');
     if (!statSync(index).isFile())

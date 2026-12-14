@@ -20,6 +20,9 @@ pnpm() {
   [ "${SES_TEST_INSTALL:-0}" = 1 ] && [ "$1" = install ] && [ "$2" = --frozen-lockfile ] || {
     echo UNEXPECTED_PNPM_CALL; return 92;
   }
+  if [ -n "${SES_CLIENT_DIST:-}" ]; then
+    echo "UNEXPECTED_CLIENT_DIST:${SES_CLIENT_DIST}"; return 92;
+  fi
   if [ -n "$SES_TEST_EXPECTED_STORE" ]; then
     [ "$#" = 4 ] && [ "$3" = --store-dir ] && [ "$4" = "$SES_TEST_EXPECTED_STORE" ] || {
       echo UNEXPECTED_PNPM_STORE; return 92;
@@ -66,13 +69,14 @@ cp "$ROOT/scripts/ses-local.sh" "$fixture/scripts/"
 check_install() {
   local output status=0
   output="$(SES_TEST_INSTALL=1 SES_TEST_EXPECTED_STORE="$1" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=0 \
+    SES_CLIENT_DIST=/stale/.ses-runtime/client \
     SES_TEST_NODE_VERSION=v22.22.0 SES_TEST_PNPM_VERSION=10.33.0 \
     /bin/bash "$fixture/scripts/ses-local.sh" start 2>&1)" || status=$?
   if [ "$status" != 93 ] || [[ "$output" != *PNPM_INSTALL_SKIP_BROWSER* ]]; then
     printf 'FAIL: pnpm install exit=%s\n%s\n' "$status" "$output"
     return 1
   fi
-  printf 'PASS: pnpm install skips Playwright browser download (store: %s)\n' "${1:-default}"
+  printf 'PASS: pnpm install skips Playwright browser download and clears SES_CLIENT_DIST (store: %s)\n' "${1:-default}"
 }
 
 check_install ''

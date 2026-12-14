@@ -35,6 +35,7 @@ PLAN="$UPD/plan.json"
 APPLY="$UPD/apply-update.cjs"
 STATUS_FILE="$RUN/upgrade-status.json"
 export SES_UPGRADE_ROOT="$ROOT"
+unset SES_CLIENT_DIST SES_LAUNCHER SES_LISTEN_HOST PORT
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 
