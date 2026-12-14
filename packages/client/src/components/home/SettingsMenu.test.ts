@@ -1,14 +1,23 @@
 // @vitest-environment happy-dom
 import { createApp, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import ElementPlus, { ElMessageBox } from 'element-plus'
+import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsMenu from './SettingsMenu.vue'
 import { useSystemStore } from '@/stores/system'
-import type { SystemInfo } from '@/api/system'
+import type { DesktopStatus, SystemInfo, UpdateCheck } from '@/api/system'
 
 const mocks = vi.hoisted(() => ({
-  api: { info: vi.fn(), checkUpdate: vi.fn(), startUpdate: vi.fn(), updateStatus: vi.fn(), shutdown: vi.fn() },
+  api: {
+    info: vi.fn(),
+    desktopStatus: vi.fn(),
+    createShortcuts: vi.fn(),
+    setAutoStart: vi.fn(),
+    checkUpdate: vi.fn(),
+    startUpdate: vi.fn(),
+    updateStatus: vi.fn(),
+    shutdown: vi.fn(),
+  },
 }))
 
 vi.mock('@/api/system', async () => {
@@ -34,6 +43,37 @@ function makeInfo(patch: Partial<SystemInfo> = {}): SystemInfo {
   }
 }
 
+function makeDesktop(patch: Partial<DesktopStatus> = {}): DesktopStatus {
+  return {
+    supported: true,
+    unsupportedReason: null,
+    platform: 'macos',
+    desktopShortcut: false,
+    startMenuShortcut: false,
+    autoStart: false,
+    ...patch,
+  }
+}
+
+function makeCheck(patch: Partial<UpdateCheck> = {}): UpdateCheck {
+  return {
+    channel: 'stable',
+    current: { version: '0.1.1-preview', commit: null, channel: 'stable' },
+    latest: {
+      version: '0.2.0',
+      commit: 'deadbeefcafe0123',
+      publishedAt: '2026-10-30T08:00:00.000Z',
+      notes: '更新日志',
+      url: 'https://example.com/releases/v0.2.0',
+      assetSize: 1024,
+    },
+    available: true,
+    reason: null,
+    commits: [{ sha: '1234567890abcdef', message: 'feat', date: '2026-10-29T08:00:00.000Z', author: 'a' }],
+    ...patch,
+  }
+}
+
 async function settle() {
   for (let i = 0; i < 6; i += 1) {
     await Promise.resolve()
@@ -42,11 +82,19 @@ async function settle() {
   }
 }
 
-async function mountMenu(info: SystemInfo | null) {
+async function mountMenu(
+  info: SystemInfo | null,
+  check: UpdateCheck | null = null,
+  desktop: DesktopStatus | null = makeDesktop(),
+) {
+  if (desktop && !mocks.api.desktopStatus.getMockImplementation()) {
+    mocks.api.desktopStatus.mockResolvedValue({ data: desktop })
+  }
   const pinia = createPinia()
   setActivePinia(pinia)
   const store = useSystemStore()
   if (info) store.info = info
+  if (check) store.recordUpdateCheck(check)
   const root = document.createElement('div')
   document.body.append(root)
   const app = createApp(SettingsMenu)
@@ -57,6 +105,8 @@ async function mountMenu(info: SystemInfo | null) {
   button.click()
   await settle()
   return {
+    root,
+    button,
     store,
     unmount() {
       app.unmount()
@@ -69,16 +119,28 @@ const q = (selector: string) => document.querySelector<HTMLElement>(selector)
 
 describe('SettingsMenu', () => {
   const confirm = vi.fn()
+  const msgSuccess = vi.fn()
+  const msgError = vi.fn()
   let confirmSpy: { mockRestore: () => void }
+  let successSpy: { mockRestore: () => void }
+  let errorSpy: { mockRestore: () => void }
 
   beforeEach(() => {
     Object.values(mocks.api).forEach((fn) => fn.mockReset())
     confirm.mockReset()
+    msgSuccess.mockReset()
+    msgError.mockReset()
     confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockImplementation(confirm as never)
+    successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(msgSuccess as never)
+    errorSpy = vi.spyOn(ElMessage, 'error').mockImplementation(msgError as never)
+    localStorage.clear()
   })
 
   afterEach(() => {
     confirmSpy.mockRestore()
+    successSpy.mockRestore()
+    errorSpy.mockRestore()
+    localStorage.clear()
     document.body.innerHTML = ''
   })
 
@@ -155,6 +217,126 @@ describe('SettingsMenu', () => {
     q('[data-test="info-retry"]')!.click()
     await settle()
     expect(q('[data-test="version-line"]')!.textContent).toBe('SES 0.2.0 · 稳定版')
+    ctx.unmount()
+  })
+
+  it('有未读更新时显示按钮红点与菜单内「有新版本」标签；忽略后红点消失但保留菜单标签，且与共享弹窗联动', async () => {
+    const ctx = await mountMenu(makeInfo(), makeCheck())
+    expect(ctx.button.getAttribute('title')).toBe('设置（有新版本可用）')
+    expect(ctx.root.querySelector('[data-test="settings-update-dot"]')).not.toBeNull()
+    expect(q('[data-test="upgrade-badge"]')?.textContent).toBe('有新版本')
+
+    ctx.store.dismissCurrentUpdate()
+    await settle()
+    expect(ctx.button.getAttribute('title')).toBeNull()
+    expect(ctx.root.querySelector('[data-test="settings-update-dot"]')).toBeNull()
+    expect(q('[data-test="upgrade-badge"]')?.textContent).toBe('有新版本')
+
+    q('[data-test="upgrade-item"]')!.click()
+    await settle()
+    expect(ctx.store.upgradeDialogOpen).toBe(true)
+    expect(q('[data-test="latest-version"]')?.textContent).toBe('0.2.0')
+    ctx.unmount()
+  })
+
+  it('macOS 与 Windows 快捷方式文案与「已创建」状态正确显示', async () => {
+    mocks.api.desktopStatus.mockResolvedValueOnce({ data: makeDesktop({ platform: 'macos' }) })
+    const mac = await mountMenu(makeInfo({ launcher: 'macos' }), null, null)
+    expect(q('[data-test="shortcut-item"]')!.textContent).toContain('创建桌面与应用程序快捷方式')
+    expect(q('[data-test="shortcut-created-badge"]')).toBeNull()
+    mac.unmount()
+    document.body.innerHTML = ''
+
+    mocks.api.desktopStatus.mockResolvedValueOnce({
+      data: makeDesktop({
+        platform: 'windows',
+        desktopShortcut: true,
+        startMenuShortcut: true,
+      }),
+    })
+    const win = await mountMenu(makeInfo({ launcher: 'windows' }), null, null)
+    expect(q('[data-test="shortcut-item"]')!.textContent).toContain('重建桌面与开始菜单快捷方式')
+    expect(q('[data-test="shortcut-created-badge"]')?.textContent).toBe('已创建')
+    win.unmount()
+  })
+
+  it('点击创建快捷方式：调用接口并更新为已创建状态', async () => {
+    mocks.api.desktopStatus.mockResolvedValueOnce({ data: makeDesktop({ platform: 'windows' }) })
+    mocks.api.createShortcuts.mockResolvedValueOnce({
+      data: {
+        desktopShortcut: true,
+        startMenuShortcut: true,
+        desktopPath: 'C:\\Desktop\\SES.lnk',
+        startMenuPath: 'C:\\Start\\SES.lnk',
+      },
+    })
+    const ctx = await mountMenu(makeInfo({ launcher: 'windows' }), null, null)
+    q('[data-test="shortcut-item"]')!.click()
+    await settle()
+    expect(mocks.api.createShortcuts).toHaveBeenCalledTimes(1)
+    expect(q('[data-test="shortcut-item"]')!.textContent).toContain('重建桌面与开始菜单快捷方式')
+    expect(q('[data-test="shortcut-created-badge"]')?.textContent).toBe('已创建')
+    expect(msgSuccess).toHaveBeenCalledWith('已创建桌面与开始菜单快捷方式')
+    ctx.unmount()
+  })
+
+  it('创建快捷方式失败：弹窗提示且不伪造已创建状态', async () => {
+    mocks.api.desktopStatus.mockResolvedValueOnce({ data: makeDesktop({ platform: 'macos' }) })
+    mocks.api.createShortcuts.mockRejectedValueOnce({
+      response: { status: 500, data: { message: '写入桌面目录失败' } },
+    })
+    const ctx = await mountMenu(makeInfo(), null, null)
+    q('[data-test="shortcut-item"]')!.click()
+    await settle()
+    expect(msgError).toHaveBeenCalledWith('写入桌面目录失败')
+    expect(q('[data-test="shortcut-created-badge"]')).toBeNull()
+    ctx.unmount()
+  })
+
+  it('切换开机后台自启开关：成功更新状态，失败保持原值并提示错误', async () => {
+    mocks.api.desktopStatus.mockResolvedValueOnce({ data: makeDesktop({ autoStart: false }) })
+    mocks.api.setAutoStart.mockResolvedValueOnce({ data: { autoStart: true } })
+    const ctx = await mountMenu(makeInfo(), null, null)
+    const switchEl = q('[data-test="autostart-switch"]')!
+    const switchInput = switchEl.querySelector('input')!
+    expect(switchInput.getAttribute('aria-checked')).toBe('false')
+    expect(switchEl.classList.contains('is-checked')).toBe(false)
+
+    switchEl.click()
+    await settle()
+    expect(mocks.api.setAutoStart).toHaveBeenCalledWith(true)
+    expect(ctx.store.desktopStatus?.autoStart).toBe(true)
+    expect(switchInput.getAttribute('aria-checked')).toBe('true')
+    expect(switchEl.classList.contains('is-checked')).toBe(true)
+    expect(msgSuccess).toHaveBeenCalledWith('已开启开机后台自启')
+
+    mocks.api.setAutoStart.mockRejectedValueOnce({
+      response: { status: 500, data: { message: 'LaunchAgents 不可写' } },
+    })
+    switchEl.click()
+    await settle()
+    expect(mocks.api.setAutoStart).toHaveBeenCalledWith(false)
+    expect(ctx.store.desktopStatus?.autoStart).toBe(true)
+    expect(switchInput.getAttribute('aria-checked')).toBe('true')
+    expect(switchEl.classList.contains('is-checked')).toBe(true)
+    expect(msgError).toHaveBeenCalledWith('LaunchAgents 不可写')
+    ctx.unmount()
+  })
+
+  it('开发模式（supported=false）禁用快捷方式与开机自启，并显示原因', async () => {
+    mocks.api.desktopStatus.mockResolvedValueOnce({
+      data: makeDesktop({
+        supported: false,
+        platform: null,
+        unsupportedReason: '仅在使用启动脚本运行 SES 时支持桌面快捷方式与开机自启',
+      }),
+    })
+    const ctx = await mountMenu(makeInfo({ launcher: null }), null, null)
+    expect(q('[data-test="shortcut-item"]')!.hasAttribute('disabled')).toBe(true)
+    expect(q('[data-test="shortcut-item"]')!.textContent).toContain('创建桌面快捷方式')
+    expect(q('[data-test="desktop-reason"]')!.textContent).toContain('仅在使用启动脚本运行 SES 时支持')
+    const switchEl = q('[data-test="autostart-switch"]')!
+    expect(switchEl.classList.contains('is-disabled')).toBe(true)
     ctx.unmount()
   })
 })

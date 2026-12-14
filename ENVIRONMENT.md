@@ -1,6 +1,6 @@
 # 环境配置指南
 
-本文档说明 **SES 0.1.3 Preview** 的依赖要求。推荐先从 [Release](https://github.com/funtasy2333/SEP/releases/tag/v0.1.3-preview) 下载对应系统的压缩包；开发者可以使用 `git clone` 获取源码。下载链接和操作步骤见 [README：安装与启动](README.md#安装与启动)。
+本文档说明 **SES 0.3.3 Preview** 的依赖要求。推荐先从 [Release](https://github.com/funtasy2333/SEP/releases/tag/v0.3.3-preview) 下载对应系统的压缩包；开发者可以使用 `git clone` 获取源码。下载链接和操作步骤见 [README：安装与启动](README.md#安装与启动)。
 
 ## 1. 按使用方式准备环境
 
@@ -10,25 +10,31 @@
 | pnpm | 启动脚本安装本地版 10.33.0 | 手动安装，推荐 10.33.0 | 手动安装，推荐 10.33.0 |
 | Windows PowerShell | 5.1 或更高版本，Windows 10/11 通常自带 | 无需 | 使用 Windows 双击启动脚本时需要 |
 | Git | 无需 | 无需 | 使用 `git clone` 时需要 |
-| Poppler | 使用 PDF 版式预览时安装 | 使用 PDF 版式预览时安装 | 使用 PDF 版式预览时安装 |
+| Poppler | 无需 | 无需 | 调试 PDF 排版时安装 |
 | Python 3 | 无需 | 无需 | 运行部分辅助检查、打包脚本时需要 |
 
 两个压缩包包含 SES 源码、资源、启动文件和使用说明，第三方依赖会在首次启动时联网安装，然后构建项目。请先完整解压到可写的本地目录，再运行启动脚本。
 
 ### Windows 压缩包
 
+Windows x64 自包含发布包内置 Node.js、已构建的编辑器和服务端，以及运行依赖。完整解压后双击 `启动SES.cmd` 即可离线启动。通过「稳定版」升级时，会重新下载完整的 Windows ZIP。0.2.2 Preview 及更早的源码包按下文联网安装依赖。
+
+Playwright 浏览器测试和暂停中的 PDF 排版工具可在源码开发环境使用。
+
 支持 Windows 10/11 64 位。双击 `启动SES.cmd` 后，脚本会：
 
 1. 检查已有 Node.js 是否兼容；缺少兼容版本时，在 SES 目录内安装经过 SHA256 校验的便携版 Node.js 22.22.0。
 2. 在 SES 目录内安装 pnpm 10.33.0。
-3. 按锁文件安装项目依赖，检查 SQLite 原生模块并安装 Playwright Chromium。
+3. 按锁文件安装项目依赖，检查 SQLite 原生模块。
 4. 构建项目、备份已有数据库，启动前后端并打开浏览器。
 
 Node.js 与 pnpm 保存在 `.ses-tools/` 中，无需先手动安装，也不要求配置全局 pnpm。退出服务时双击 `退出SES.cmd`。
 
 ### macOS 压缩包
 
-需要先手动安装 Node.js 和 pnpm，启动脚本会检查版本，然后安装项目依赖并构建。
+Apple Silicon 自包含包使用 `-macos-arm64.zip` 文件名，内置原生 arm64 Node.js、已构建的程序和运行依赖。完整解压后双击 `启动SES.command` 即可离线启动。新版本在「稳定版」中优先选择 arm64 自包含包，旧版仍可使用通用源码包升级。下文的安装步骤适用于通用源码包。
+
+需要先手动安装 Node.js 和 pnpm，启动脚本会检查版本，然后安装项目依赖并构建。启动时会跳过开发测试用的 Playwright Chromium 下载。
 
 1. 下载并安装 [Node.js 22.22.0（macOS 安装包）](https://nodejs.org/dist/v22.22.0/node-v22.22.0.pkg)。
 2. 打开终端，安装 pnpm：
@@ -49,7 +55,7 @@ Node.js 与 pnpm 保存在 `.ses-tools/` 中，无需先手动安装，也不要
 如果脚本没有执行权限，在终端进入该目录后运行：
 
 ```bash
-chmod +x 启动SES.command 退出SES.command scripts/ses-local.sh
+chmod +x 启动SES.command 退出SES.command scripts/ses-local.sh scripts/ses-desktop.sh
 ```
 
 ## 2. 手动配置时的版本要求
@@ -90,7 +96,9 @@ Vue、NestJS、TypeScript、`better-sqlite3` 等项目依赖由启动脚本或 `
 
 PDF 由 SES 后端所在的机器排版。要输出指定字体，该机器需要安装 **Times New Roman** 以及宋体、黑体等文档字体；列项破折号单独使用 Times New Roman。缺少字体时，浏览器会使用系统替代字体。DOCX 保存字体名称，打开文件的机器也需要具备对应字体。
 
-### Poppler：PDF 版式预览
+### Poppler：开发环境中的 PDF 排版
+
+0.3.3 Preview 暂停 PDF 导出。以下配置适用于开发调试。
 
 PDF 版式预览使用 `@vivliostyle/cli` 排版，并通过 Poppler 的 `pdftotext`、`pdfinfo` 定位目次页码和核对页数。**编辑文档、导出 DOCX 无需安装 Poppler。**
 
@@ -105,7 +113,7 @@ pdftotext -v
 pdfinfo -v
 ```
 
-服务端会检查这两个命令。Vivliostyle 的排版浏览器可能在首次生成 PDF 时另行联网下载；Windows 安装的 Playwright Chromium 与 Vivliostyle 使用的浏览器由各自依赖管理。
+服务端会检查这两个命令。Vivliostyle 的排版浏览器可能在首次生成 PDF 时另行联网下载。开发者可在运行 Playwright 浏览器测试前，按需执行 `node packages/server/node_modules/playwright-chromium/cli.js install chromium`。
 
 ### Git：获取开发源码
 
@@ -149,7 +157,7 @@ pnpm dev:server   # 后端
 pnpm build
 ```
 
-双击启动脚本使用构建后的后端代码；修改后端代码后，请先退出服务再重新启动。使用双击启动方式前，应先停止原终端中的开发服务。
+双击启动脚本仅构建后端并在源码、依赖或 Node 版本变化时才重新构建（设置 `SES_FORCE_BUILD=1` 可强制重建）；修改后端代码后，请先退出服务再重新启动。使用双击启动方式前，应先停止原终端中的开发服务。
 
 ## 5. 下载来源与联网要求
 
@@ -157,13 +165,13 @@ pnpm build
 
 Windows 启动脚本优先尝试官方来源，下载或安装失败后再自动重试中国大陆 npmmirror 镜像。连接情况通过实际 HTTPS 请求和安装结果判断，不依赖 ICMP ping。
 
-此逻辑覆盖便携 Node.js、本地 pnpm、项目依赖和 Playwright 浏览器的安装重试；不修改全局 npm 源。两个来源都失败时，脚本会显示错误并停止，请检查网络或代理后重新运行。
+此逻辑覆盖便携 Node.js、本地 pnpm 和项目依赖的安装重试；不修改全局 npm 源。两个来源都失败时，脚本会显示错误并停止，请检查网络或代理后重新运行。
 
 ### macOS 与手动安装
 
 macOS 启动脚本以及手动执行的 `npm`、`pnpm` 命令沿用各自已有的来源和网络配置，不包含 Windows 的自动镜像切换逻辑。
 
-首次启动、补齐依赖和首次下载 PDF 排版浏览器需要联网。Node.js 与 pnpm 安装完成后，仍需要完成 SES 项目依赖安装和构建，才能启动服务。
+首次启动和补齐依赖需要联网。Node.js 与 pnpm 安装完成后，仍需要完成 SES 项目依赖安装和构建，才能启动服务。
 
 ## 6. 端口、日志与数据
 
@@ -173,8 +181,8 @@ macOS 启动脚本以及手动执行的 `npm`、`pnpm` 命令沿用各自已有�
 | 后端 API | `http://127.0.0.1:3000/api` |
 | MCP | `http://127.0.0.1:3000/mcp` |
 | 文档数据库 | `packages/server/data/ses.db` |
-| 启动前数据库备份 | `output/startup-backups/` |
-| 应用内升级前数据库备份 | `output/upgrade-backups/` |
+| 启动前数据库备份 | `output/startup-backups/`（自上次备份后未变化则跳过，默认保留最近 10 份，`SES_STARTUP_BACKUP_KEEP` 可调） |
+| 应用内升级前数据库备份 | `output/upgrade-backups/`（默认保留最近 5 份，`SES_UPGRADE_BACKUP_KEEP` 可调） |
 | 启动脚本日志 | `.ses-run/` |
 | 升级日志与结果 | `.ses-run/upgrade.log`、`.ses-run/upgrade-status.json` |
 | 升级临时目录（含升级锁） | `.ses-update/` |
@@ -206,7 +214,7 @@ SES 在「设置 → 升级 / 退出」中提供升级与退出。**关闭网页
 升级由 `scripts/ses-upgrade.sh`（macOS）或 `scripts/ses-upgrade.ps1`（Windows）执行：服务端把它和 `scripts/apply-update.cjs` 复制到 `.ses-update/` 后以独立进程运行，因此替换 `scripts/` 目录时不会影响正在运行的脚本。Windows 上服务端不直接分离拉起 PowerShell（无控制台时 PowerShell 5.1 不能可靠运行），而是分离拉起 `node scripts/run-detached.cjs powershell.exe ...`（升级时同样使用复制到 `.ses-update/` 的副本），由它以子进程运行 PowerShell 并把输出写入日志；退出脚本同理。流程为：停止服务 → 备份数据库 → 解压 → 替换程序文件 → 启动新版本 → 清理。
 
 - 使用系统自带工具解压：macOS 使用 `ditto`，Windows 使用 PowerShell 5.1 的 `Expand-Archive`；脚本使用启动时记录的 Node.js 运行升级逻辑。
-- 数据库：停止服务后把 `packages/server/data/ses.db`（及存在的 `-wal`、`-shm`）复制到 `.ses-update/db-backup/`；升级成功后移动到 `output/upgrade-backups/ses-before-upgrade-<时间戳>/` 永久保留。
+- 数据库：停止服务后把 `packages/server/data/ses.db`（及存在的 `-wal`、`-shm`）复制到 `.ses-update/db-backup/`；升级成功后移动到 `output/upgrade-backups/ses-before-upgrade-<时间戳>/`，并自动裁剪只保留最近 5 份（可通过 `SES_UPGRADE_BACKUP_KEEP` 调整；启动脚本也会同步裁剪）。
 - 替换文件与回滚优先使用升级包里新版本的 `scripts/apply-update.cjs`（先复制为 `.ses-update/apply-update.next.cjs` 并做语法检查，不可用则回退到当前版本），这样新版本新增的程序文件也会被安装；备份、恢复数据库、状态文件等仍由当前版本处理。
 - 整目录替换 `packages/{client,server,shared,io}/src`、`packages/client/public`、`packages/server/resources`，旧文件不会残留；其余程序文件逐个替换。
 - 绝不改动：`packages/server/data/`、任何层级的 `node_modules`、`.ses-tools/`、`.ses-run/`、`output/`、`.ses-update/`、`.env`。路径超出 SES 目录、落入上述目录或经符号链接逃出目录的升级包会被整体拒绝。

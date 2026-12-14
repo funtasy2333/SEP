@@ -203,7 +203,7 @@ const STYLE_SPECS: readonly StyleSpec[] = [
     name: 'SES_正文基础',
     basedOn: null,
     isDefault: true,
-    rFonts: 'song',
+    rFonts: 'songAll',
     sz: 21,
     jc: 'both',
     widowControl: true,
@@ -293,7 +293,7 @@ const STYLE_SPECS: readonly StyleSpec[] = [
   { id: 'SesAppTblCap', name: 'SES_附录表题', rFonts: 'hei', jc: 'center', keepNext: true, spacing: SPACING_HALF_LINE },
   { id: 'SesTblCapCont', name: 'SES_续表题', rFonts: 'hei', jc: 'center', keepNext: true, spacing: SPACING_HALF_LINE },
   { id: 'SesAppTblCapCont', name: 'SES_附录续表题', rFonts: 'hei', jc: 'center', keepNext: true, spacing: SPACING_HALF_LINE },
-  { id: 'SesTableText', name: 'SES_表格文字', sz: 18, ind: IND_ZERO, snapToGridOff: true },
+  { id: 'SesTableText', name: 'SES_表格文字', sz: 18, jc: 'left', ind: IND_ZERO, snapToGridOff: true },
   { id: 'SesTableCenter', name: 'SES_表格居中', sz: 18, jc: 'center', ind: IND_ZERO, snapToGridOff: true },
   { id: 'SesTableHeader', name: 'SES_表头', sz: 18, jc: 'center', ind: IND_ZERO, snapToGridOff: true },
   { id: 'SesTableNote', name: 'SES_表注', sz: 18, snapToGridOff: true },
@@ -347,12 +347,19 @@ const STYLE_SPECS: readonly StyleSpec[] = [
   { id: 'SesCoverReplaces', name: 'SES_封面代替文件编号', rFonts: 'hei', sz: 21, jc: 'right' },
   { id: 'SesCoverRule', name: 'SES_封面横线', pBdr: PBDR_COVER_RULE },
   { id: 'SesCoverName', name: 'SES_封面文件名称', rFonts: 'hei', sz: 52, jc: 'center', snapToGridOff: true, spacing: SPACING_COVER_TITLE },
-  { id: 'SesCoverEnglish', name: 'SES_封面英文译名', rFonts: 'hei', sz: 28, jc: 'center', snapToGridOff: true, spacing: SPACING_COVER_ENGLISH },
+  { id: 'SesCoverEnglish', name: 'SES_封面英文译名', rFonts: 'song', sz: 28, jc: 'center', snapToGridOff: true, spacing: SPACING_COVER_ENGLISH },
   { id: 'SesCoverConsistency', name: 'SES_封面一致性程度', rFonts: 'hei', sz: 28, jc: 'center', snapToGridOff: true, spacing: SPACING_COVER_CONSISTENCY },
   { id: 'SesCoverStage', name: 'SES_封面阶段标识', rFonts: 'hei', sz: 28, jc: 'center' },
   { id: 'SesCoverPatent', name: 'SES_封面专利说明', rFonts: 'song', sz: 21, jc: 'center' },
   { id: 'SesCoverDates', name: 'SES_封面日期', rFonts: 'hei', sz: 28, jc: 'left', snapToGridOff: true, spacing: '<w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/>', tabs: TABS_COVER_DATES, pBdr: PBDR_COVER_RULE },
   { id: 'SesCoverIssuer', name: 'SES_封面发布机构', rFonts: 'hei', sz: 28, jc: 'center' },
+]
+
+const COVER_LAYOUT_STYLE_SPECS: StyleSpec[] = [
+  { id: 'SesCoverNotice', name: 'SES_封面附加声明', rFonts: 'song', sz: 21, jc: 'center', spacing: SPACING_ZERO },
+  { id: 'SesBackCoverTitle', name: 'SES_封底标题', rFonts: 'hei', sz: 32, bold: true, jc: 'center', spacing: '<w:spacing w:before="1200" w:after="360"/>' },
+  { id: 'SesBackCoverCopyright', name: 'SES_封底版权声明', rFonts: 'song', sz: 21, jc: 'center', spacing: '<w:spacing w:before="240" w:after="240"/>' },
+  { id: 'SesBackCoverText', name: 'SES_封底信息', rFonts: 'song', sz: 21, jc: 'center', spacing: '<w:spacing w:before="120" w:after="120"/>' },
 ]
 
 const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -361,7 +368,7 @@ const FOOTNOTE_STYLE_IDS = new Set(['SesFootnoteText', 'SesTableFootnote'])
 /** docDefaults：rPrDefault 为宋体类 rFonts + lang，pPrDefault 为空 pPr（§3.1，同 gen_spike.py） */
 function buildDocDefaultsXml(): string {
   const rPrDefaultInner = rPr([
-    ['rFonts', SONG_RFONTS],
+    ['rFonts', SONG_ALL_RFONTS],
     ['lang', '<w:lang w:val="en-US" w:eastAsia="zh-CN"/>'],
   ])
   const children: XmlChild[] = [
@@ -372,13 +379,18 @@ function buildDocDefaultsXml(): string {
 }
 
 /** 生成完整的 word/styles.xml（含 XML 声明），§3.2 与 §6 全部样式 */
-export function buildStylesXml(options: { includeFootnotes?: boolean } = {}): string {
-  const styleSpecsToEmit = options.includeFootnotes
+export function buildStylesXml(options: { includeFootnotes?: boolean; includeCoverLayout?: boolean; includeAdditionalStdNo?: boolean } = {}): string {
+  const baseSpecs = options.includeFootnotes
     ? STYLE_SPECS
     : STYLE_SPECS.filter((spec) => !FOOTNOTE_STYLE_IDS.has(spec.id))
+  const styleSpecsToEmit = options.includeCoverLayout
+    ? [...baseSpecs, ...COVER_LAYOUT_STYLE_SPECS]
+    : baseSpecs
+  const extraNumberStyle: StyleSpec[] = options.includeAdditionalStdNo
+    ? [{ id: 'SesCoverAdditionalStdNo', name: 'SES_封面其他文件编号', rFonts: 'hei', sz: 28, jc: 'right' }] : []
   const children: XmlChild[] = [
     ['docDefaults', buildDocDefaultsXml()],
-    ...styleSpecsToEmit.map((spec): XmlChild => ['style', buildStyleXml(spec)]),
+    ...[...styleSpecsToEmit, ...extraNumberStyle].map((spec): XmlChild => ['style', buildStyleXml(spec)]),
   ]
   const el = stylesEl(children, { 'xmlns:w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main' })
   return XML_DECL + el

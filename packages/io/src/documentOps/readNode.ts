@@ -8,11 +8,12 @@
  * 给该 replace 操作加 `acceptLoss: true`。
  */
 
-import { pmToIr, resolve, type IRFragmentNode, type PMJsonNode } from '@ses/shared'
+import { pmToIr, resolve, type IRFragmentNode, type IRTable, type PMJsonNode } from '@ses/shared'
 import {
   analyzeReplaceability, buildInspectEnv,
 } from './inspect'
 import { CONTAINER_LABELS, findEnclosingAddressable, indexDocument, KIND_LABELS } from './locator'
+import { buildTableLayout } from './patchTable'
 import { DOCUMENT_CONTAINERS, type ReadContainerResult, type ReadNodeResult } from './types'
 
 /** 读取一个可寻址节点（章、条（含引言中的条）、附录、术语条目、参考文献条目，以及前言/引言/章/条/附录下的块）。 */
@@ -50,6 +51,7 @@ export function readNode(pmDoc: PMJsonNode, nodeId: string): ReadNodeResult {
   const { labels } = resolve(env.ir)
   const label = labels[nodeId]?.label
   const reasons = analyzeReplaceability(env, located)
+  const tableLayout = located.kind === 'table' ? buildTableLayout(located.node, ir as IRTable, labels) : undefined
   return {
     ok: true,
     node: {
@@ -61,6 +63,7 @@ export function readNode(pmDoc: PMJsonNode, nodeId: string): ReadNodeResult {
       siblingCount: located.siblingCount,
       ...(located.context ? { context: located.context } : {}),
       ir,
+      ...(tableLayout ? { tableLayout } : {}),
       replaceable: reasons.length === 0,
       ...(reasons.length > 0 ? { notReplaceable: reasons } : {}),
     },

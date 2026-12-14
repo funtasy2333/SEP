@@ -5,12 +5,14 @@ import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import {
   buildPdfExportRequest,
+  buildXml46687Package,
   exportSemanticHtml,
   exportSemanticJson,
   synchronizeCoverMetadata,
 } from '@ses/io';
 import {
   irMetaFromDocumentMeta,
+  type CoverLayoutConfig,
   type DocumentMeta,
   type PMJsonNode,
 } from '@ses/shared';
@@ -19,7 +21,9 @@ import { ConvertService } from '../convert/convert.service';
 import { DocumentEntity } from '../document/document.entity';
 import { DocumentModule } from '../document/document.module';
 import { validateContent } from '../editor-schema/editor-schema';
+import { TemplateEntity } from '../template/template.entity';
 import { VersionEntity } from '../version/version.entity';
+import { readZipEntries } from './__fixtures__/read-zip';
 import {
   CONTENT_DISPOSITION_MAX_LENGTH,
   WARNING_COUNT_HEADER,
@@ -28,6 +32,13 @@ import {
 } from './export-http';
 import { EXTERNAL_IMAGE_REJECTED_MESSAGE } from './external-images';
 import { ExportModule } from './export.module';
+
+// Keep the dormant pipeline contract covered while the production feature is paused.
+// pdf-disabled.spec.ts independently tests the real disabled default.
+jest.mock('@ses/shared', () => ({
+  ...jest.requireActual('@ses/shared'),
+  PDF_EXPORT_ENABLED: true,
+}));
 
 /**
  * PDF / HTML / 语义 JSON 导出接口。夹具与 export.spec.ts 的 DOCX 用例相同（standard-document.json，
@@ -232,7 +243,7 @@ interface Download {
   bytes: Buffer;
 }
 
-type Format = 'pdf' | 'html' | 'json';
+type Format = 'pdf' | 'xml' | 'html' | 'json';
 const EXPORT_PATH = (id: number | string, format: Format) =>
   `/api/documents/${id}/export/${format}`;
 const disposition = (filename: string) =>
@@ -255,7 +266,7 @@ function captureLogs() {
   };
 }
 
-describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
+describe('GET /api/documents/:id/export/{pdf,xml,html,json}', () => {
   let app: INestApplication;
   let http: ReturnType<typeof request>;
 
@@ -274,7 +285,7 @@ describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
         TypeOrmModule.forRoot({
           type: 'better-sqlite3',
           database: ':memory:',
-          entities: [DocumentEntity, VersionEntity],
+          entities: [DocumentEntity, VersionEntity, TemplateEntity],
           synchronize: true,
         }),
         DocumentModule,
@@ -321,6 +332,17 @@ describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
     return (res.body as { id: number }).id;
   }
 
+  it('archived documents export DOCX, HTML, XML and PDF using the enabled PDF pipeline', async () => {
+    const id = await createDoc();
+    await http.post(`/api/documents/${id}/archive`).expect(200);
+    for (const format of ['docx', 'html', 'xml', 'pdf']) {
+      const result = await download(`/api/documents/${id}/export/${format}`);
+      expect({ format, status: result.status }).toEqual({ format, status: 200 });
+      expect(result.bytes.length).toBeGreaterThan(0);
+    }
+    expect(convertStub.convertHtmlToPdf).toHaveBeenCalled();
+  });
+
   async function download(path: string): Promise<Download> {
     const res = await http
       .get(path)
@@ -356,6 +378,62 @@ describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
    */
   const editorForm = (content: Record<string, unknown>): PMJsonNode =>
     validateContent(synchronized(content)).toJSON() as PMJsonNode;
+
+  it('uses the latest source template layout for existing documents in both print exports', async () => {
+    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const savedLayout: CoverLayoutConfig = {
+      notice: { text: '旧封面声明', position: 'above_dates' },
+      watermark: { enabled: true, kind: 'image', frequency: 'every', dataUrl: image, opacity: 0.18 },
+    };
+    const template = (await http.post('/api/templates').send({
+      name: '更新导出版式', baseType: 'group', coverLayout: savedLayout,
+    }).expect(201)).body as { id: number; uid: string; revision: number };
+    const id = await createDoc({ meta: {
+      ...fixtureMeta, standardType: 'group', standardNo: 'T/SES 1—2026',
+      sourceTemplateUid: template.uid, coverLayout: savedLayout,
+    } });
+    const previous = (await http.get(`/api/documents/${id}`).expect(200)).body as unknown;
+    const templateUrl = `/api/templates/${template.id}`;
+    const layoutUrl = `/api/templates/${template.uid}/export-cover-layout`;
+    const latestLayout: CoverLayoutConfig = {
+      logo: { dataUrl: image, position: 'top_left', widthMm: 32, heightMm: 18 },
+      notice: { text: '新封面声明', position: 'above_dates' },
+      backCover: { enabled: true, copyrightNotice: '新版权页' },
+      watermark: { enabled: true, kind: 'image', frequency: 'every', dataUrl: image, opacity: 1 },
+    };
+    const updated = (await http.put(templateUrl).send({
+      baseRevision: template.revision, coverLayout: latestLayout,
+    }).expect(200)).body as { revision: number };
+
+    const docx = await download(`/api/documents/${id}/export/docx`);
+    expect(docx.status).toBe(200);
+    const entries = readZipEntries(docx.bytes);
+    expect(entries.get('word/document.xml')?.toString()).toContain('新封面声明');
+    expect(entries.get('word/document.xml')?.toString()).toContain('新版权页');
+    expect(entries.get('word/document.xml')?.toString()).not.toContain('旧封面声明');
+    expect(entries.get('word/header1.xml')?.toString()).toContain('<a:alphaModFix amt="100000"/>');
+    expect((await download(EXPORT_PATH(id, 'pdf'))).status).toBe(200);
+    const request = convertStub.convertHtmlToPdf.mock.calls.at(-1)?.[0] as { html: string };
+    expect(request.html).toContain('<div class="ses-cover-custom-logo ');
+    expect(request.html).toContain('新版权页');
+    expect(request.html).not.toContain('旧封面声明');
+    const watermarkStyle = /<style id="ses-pdf-watermark">([\s\S]*?)<\/style>/.exec(request.html)?.[1] ?? '';
+    const watermarkSvg = /data:image\/svg\+xml,([^"]+)/.exec(watermarkStyle)?.[1] ?? '';
+    expect(decodeURIComponent(watermarkSvg)).toContain('opacity="1" preserveAspectRatio="none"');
+    expect((await http.get(layoutUrl).expect(200).expect('Cache-Control', 'no-store')).body.coverLayout).toMatchObject(latestLayout);
+
+    await http.put(templateUrl).send({ baseRevision: updated.revision, coverLayout: null }).expect(200);
+    expect((await http.get(layoutUrl).expect(200)).body).toEqual({ coverLayout: null });
+    const cleared = readZipEntries((await download(`/api/documents/${id}/export/docx`)).bytes);
+    expect(cleared.get('word/header1.xml')?.toString()).not.toContain('SesWatermark');
+
+    await http.delete(templateUrl).expect(204);
+    expect((await http.get(layoutUrl).expect(200)).body).toEqual({});
+    const fallback = readZipEntries((await download(`/api/documents/${id}/export/docx`)).bytes);
+    expect(fallback.get('word/document.xml')?.toString()).toContain('旧封面声明');
+    expect(fallback.get('word/header1.xml')?.toString()).toContain('<a:alphaModFix amt="18000"/>');
+    expect((await http.get(`/api/documents/${id}`).expect(200)).body).toEqual(previous);
+  });
 
   describe.each<Format>(['pdf', 'html', 'json'])('%s：错误响应', (format) => {
     it('文档不存在返回 404', async () => {
@@ -482,7 +560,7 @@ describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
     });
   });
 
-  describe.each<Format>(['pdf', 'html'])('%s：导出前检查', (format) => {
+  describe.each<Format>(['pdf', 'xml', 'html'])('%s：导出前检查', (format) => {
     it('脚注校验未通过返回 422，含 message、detail、problems', async () => {
       const id = await createDoc({ content: danglingFootnoteDoc() });
       const res = await download(EXPORT_PATH(id, format));
@@ -510,6 +588,119 @@ describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
         code: 'unsupported-output',
       });
       expect(convertStub.convertHtmlToPdf).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('XML（GB/T 46687.2—2026）', () => {
+    it('无图片资源：返回 application/xml、.xml 文件名与 GB/T 46687.2 XML 文本', async () => {
+      const content = chapterOnlyDoc(paragraph('p-xml', '标准条文正文。'));
+      const id = await createDoc({ content });
+      const res = await download(EXPORT_PATH(id, 'xml'));
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toBe(
+        'application/xml; charset=utf-8',
+      );
+      expect(res.headers['content-disposition']).toBe(
+        disposition('标准机器语言表达.xml'),
+      );
+      expect(res.headers['content-length']).toBe(String(res.bytes.length));
+      const expected = await buildXml46687Package({
+        pmDoc: synchronized(content),
+        documentMeta: fixtureMeta as unknown as DocumentMeta,
+      });
+      const expectedWarnings = expected.problems.filter(
+        (problem) => problem.severity === 'warning',
+      );
+      expect(res.headers[WARNING_COUNT_HEADER.toLowerCase()]).toBe(
+        String(expectedWarnings.length),
+      );
+      expect(res.bytes.toString('utf8')).toBe(expected.xml);
+      expect(expected.xml).toContain('<standard');
+      expect(expected.xml).toContain('GB/T 46687.3');
+      expect(expected.xml).not.toContain('urn:csbts:std:xml:1.0');
+    });
+
+    it('含 data URL 图片资源：返回 application/zip、.zip 文件名与标准资源包', async () => {
+      const id = await createDoc();
+      const res = await download(EXPORT_PATH(id, 'xml'));
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toBe('application/zip');
+      expect(res.headers['content-disposition']).toBe(
+        disposition('标准机器语言表达.zip'),
+      );
+      expect(res.headers['content-length']).toBe(String(res.bytes.length));
+
+      const entries = readZipEntries(res.bytes);
+      expect(entries.has('standard.xml')).toBe(true);
+      expect(entries.has('manifest.json')).toBe(true);
+      const xml = entries.get('standard.xml')!.toString('utf8');
+      expect(xml).toContain('<standard');
+      expect(xml).toContain('GB/T 46687.3');
+      expect(xml).not.toContain('GB/T 00000');
+      expect(xml).toContain('附 &lt;录&gt; &amp; "甲"');
+    });
+
+    it('非 data URL 外部图片在服务端被拒绝（不访问网络），返回 422 且日志不含正文', async () => {
+      const logs = captureLogs();
+      try {
+        const id = await createDoc({
+          content: chapterOnlyDoc(
+            paragraph('p-secret', SECRET),
+            figure('fig-ext', 'http://127.0.0.1:9/ext.png'),
+          ),
+        });
+        const res = await download(EXPORT_PATH(id, 'xml'));
+        expect(res.status).toBe(422);
+        const body = errorBody(res);
+        expect(body.source).toBe('xml46687');
+        expect(
+          body.problems?.some((p) => p.code === 'resource-load-failed'),
+        ).toBe(true);
+        expect(res.bytes.toString('utf8')).not.toContain(SECRET);
+        expect(logs.text()).toContain(`文档 #${id} XML 导出被阻止`);
+        expect(logs.text()).not.toContain(SECRET);
+      } finally {
+        logs.restore();
+      }
+    });
+
+    it('文件名：titleCn 为空白用「标准文件」', async () => {
+      const res = await download(
+        EXPORT_PATH(
+          await createDoc({
+            meta: { ...fixtureMeta, titleCn: '  ' },
+            content: chapterOnlyDoc(paragraph('p1', '正文。')),
+          }),
+          'xml',
+        ),
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers['content-disposition']).toBe(
+        disposition('标准文件.xml'),
+      );
+    });
+
+    it('含 coverLayout 时照常导出 XML 且响应头携带 cover-layout-print-only 非阻断告警', async () => {
+      const id = await createDoc({
+        meta: {
+          ...fixtureMeta,
+          standardType: 'group',
+          coverLayout: {
+            notice: { text: '内部受控声明', position: 'above_dates' },
+            backCover: { enabled: true, copyrightNotice: '© 2026' },
+          },
+        },
+        content: chapterOnlyDoc(paragraph('p1', '正文。')),
+      });
+      const res = await download(EXPORT_PATH(id, 'xml'));
+      expect(res.status).toBe(200);
+      const rawWarnings = res.headers[WARNINGS_HEADER.toLowerCase()];
+      const warnings = JSON.parse(
+        decodeURIComponent(rawWarnings),
+      ) as ExportWarning[];
+      expect(warnings.some((w) => w.code === 'cover-layout-print-only')).toBe(
+        true,
+      );
     });
   });
 
@@ -731,14 +922,20 @@ describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
       );
     });
 
-    it.each(['published', 'comment_draft'])('PDF 封面读取文档库实际阶段 %s', async (stage) => {
-      const id = await createDoc({ stage });
-      await download(EXPORT_PATH(id, 'pdf'));
-      const input = convertStub.convertHtmlToPdf.mock.calls[0][0] as { html: string };
-      expect(input.html).toContain('data-type="cover"');
-      expect(input.html).not.toContain('（工作草案）');
-      if (stage === 'comment_draft') expect(input.html).toContain('（征求意见稿）');
-    });
+    it.each(['published', 'comment_draft'])(
+      'PDF 封面读取文档库实际阶段 %s',
+      async (stage) => {
+        const id = await createDoc({ stage });
+        await download(EXPORT_PATH(id, 'pdf'));
+        const input = convertStub.convertHtmlToPdf.mock.calls[0][0] as {
+          html: string;
+        };
+        expect(input.html).toContain('data-type="cover"');
+        expect(input.html).not.toContain('（工作草案）');
+        if (stage === 'comment_draft')
+          expect(input.html).toContain('（征求意见稿）');
+      },
+    );
 
     it('docTitle 取文档库 meta 的标题（覆盖文档内旧值），而不是封面里的旧标题', async () => {
       const id = await createDoc({
@@ -831,7 +1028,40 @@ describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
         );
       });
 
-      it('行内图、附加图形、表格替代图形目前被输出边界检查拦下（422），外部地址到不了管线；blockExternalImages 对它们仍作防御性清空', async () => {
+      it('行内图非 data URL 的图片同样在交给管线前被清空并记告警；附加图形、表格替代图形目前被输出边界检查拦下（422）', async () => {
+        const inlineDoc = chapterOnlyDoc({
+          type: 'stdParagraph',
+          attrs: { nodeId: 'p-inline' },
+          content: [
+            text('行内'),
+            {
+              type: 'inlineImage',
+              attrs: { src: 'http://127.0.0.1:9/i.png' },
+            },
+            {
+              type: 'inlineImage',
+              attrs: { src: DATA_URL, size: 'S' },
+            },
+          ],
+        });
+        const inlineId = await createDoc({ content: inlineDoc });
+        const inlineRes = await download(EXPORT_PATH(inlineId, 'pdf'));
+        expect(inlineRes.status).toBe(200);
+        const inlineHtml = (
+          convertStub.convertHtmlToPdf.mock.calls[0][0] as { html: string }
+        ).html;
+        expect(inlineHtml).not.toContain('http://127.0.0.1:9/i.png');
+        expect(inlineHtml).toContain(
+          `<img class="ses-inline-image" src="${DATA_URL}" alt="" data-size="S" />`,
+        );
+        expect(warningsOf(inlineRes)).toEqual([
+          {
+            code: 'image-resource-failed',
+            message: EXTERNAL_IMAGE_REJECTED_MESSAGE,
+          },
+        ]);
+
+        convertStub.convertHtmlToPdf.mockClear();
         const extFigure = figure('fig-ext', 'http://127.0.0.1:9/main.png');
         extFigure.attrs = {
           ...extFigure.attrs,
@@ -844,16 +1074,8 @@ describe('GET /api/documents/:id/export/{pdf,html,json}', () => {
           ...extTable.attrs,
           alternativeGraphic: { nodeId: 'tg-1', src: '//127.0.0.1:9/alt.png' },
         };
-        const inlineParagraph: PMJsonNode = {
-          type: 'stdParagraph',
-          attrs: { nodeId: 'p-inline' },
-          content: [
-            text('行内'),
-            { type: 'inlineImage', attrs: { src: 'http://127.0.0.1:9/i.png' } },
-          ],
-        };
         const id = await createDoc({
-          content: chapterOnlyDoc(extFigure, extTable, inlineParagraph),
+          content: chapterOnlyDoc(extFigure, extTable),
         });
         const res = await download(EXPORT_PATH(id, 'pdf'));
         expect(res.status).toBe(422);

@@ -274,7 +274,7 @@ export function renderDocx(doc: IRDoc, labels: Record<NodeId, ResolvedLabel>, op
 | 标题字距 | WP4-fix D3 定为插一个全角空格（PDF 已如此实现） | **用字符间距（`rPr/w:spacing` 加宽）实现，文字本身不插空格**：目次/前言/引言两字间 2 个字宽（三号，`w:spacing w:val="640"`，只加在前一个字上）；参考文献逐字 1 个字宽（五号，210，最后一个字不加）；附录标识「附录A」由编号生成，在 A2 L0 的标识 rPr 上加 210。目次条目由渲染器单独生成纯文字，不继承标题 run 的字距 | 原件出版物实测（字间约 2 em / 1 em）；图 E.8 目次条目不带字距。PDF 已冻结，不回改 |
 | 终结线 | dev-plan 定稿表要求用 `docs/素材/终结线.jpg` | 段落下边框（1.5 磅），Word 16.113 实测把左右缩进设为 3532 twips 时线长约 41.3 mm（当前版心 165 mm 的四分之一）；原件版心较窄，实测线长 40.3 mm | 原图 117×25 px、72 dpi，黑线仅底部 1 像素，约 1 磅；改粗边框以复现，并避免图片白边 |
 | GB 标志 | `docs/素材/GB标志.png`（152×77 px，印刷约 96 dpi） | 原件封面内嵌的 948×474 px、1 位、600 dpi 位图 | `pdfimages -f 1 -l 1` 提取 |
-| 表格线 | — | 粗 sz=6（0.75 磅）、细 sz=2（0.25 磅） | 原件实测：外框/表头 0.25 mm，内线约 0.1 mm |
+| 表格线 | — | 粗 sz=8（1 磅）、细 sz=4（0.5 磅） | 2026-11-09 调整：外框、表头各边、表注和表脚注各边均为粗实线；普通内框为细实线 |
 
 ---
 
@@ -560,8 +560,8 @@ P(SesChapter, 标题)。`secType` 只影响内容，不影响版式。悬置段�
   - `tblGrid`：按最大列数平均分配版心宽（必须写，否则不符合 schema）；
   - 表题行及前 `headerRowCount` 个数据行 `trPr` 写 `<w:tblHeader/>`（2026-10-16 起没有表题行，只有前 `headerRowCount` 个表头行写 `tblHeader`）；表头最后一行的单元格下边框 sz=6，所有表格行写 `cantSplit`，在行边界分页；
   - 合并：`colspan` → `tcPr/gridSpan`；`rowspan` → 起始格 `vMerge val="restart"`，**被覆盖的后续行在同一网格位置补占位格** `<w:tc><w:tcPr><w:gridSpan w:val="N"/><w:vMerge/></w:tcPr><w:p/></w:tc>`，其中 N = 起始格的 `colspan`（为 1 时省略 `gridSpan`）。占位格缺 `gridSpan` 会只占一列，同行后面的格整体左移，网格错位（旧导出器连占位格都没有）；
-  - 单元格段落：表头格用常规字重、居中的 SesTableHeader；表头段落内源文字的直接 bold 标记仅在 DOCX 渲染时清除，不改写源稿或 IR，也不影响普通数据格的粗体。纯数字格（`/^[\d\s.,±%~—-]+$/`）用 SesTableCenter，其余用 SesTableText；空单元格写一字线「—」（10.4.2.2）。
-- DOCX支持编辑器`columnWidths`（CSS像素），96dpi下换算为15twips/px。局部列宽保留绝对值，自动列平分剩余版心；全部列指定时保留总宽，超出版心按比例适配。合并格宽度为所覆盖列之和；全部续表使用原表统一网格，分页按自定义列宽估算。0为自动列宽；负值、非有限数值、数组长度与colspan不符或同列宽度冲突时明确阻断。HTML/XML尚未实现该字段，继续保留输出检查。WP8.M G8 新增的名义列宽 `IRTable.columns`（`col/@width`，通常为百分数）与单元格分边边框样式 `style.border*Style` 本阶段不排版：DOCX 与 HTML 一样报 unsupported-output；`columns` 与 `columnWidths` 是两条独立来源，DOCX 不由名义宽度推导像素列宽。
+  - 单元格段落：表头格用常规字重、居中的 SesTableHeader；表头段落内源文字的直接 bold 标记仅在 DOCX 渲染时清除，不改写源稿或 IR，也不影响普通数据格的粗体。纯数字格（`/^[\d\s.,±%~—-]+$/`）用 SesTableCenter，其余用 SesTableText。空单元格导出为带表格样式的空段落，源稿中的「—」照常输出。
+- DOCX支持编辑器`columnWidths`（CSS像素），96dpi下换算为15twips/px。局部列宽保留绝对值，自动列平分剩余版心；全部列指定时保留总宽，超出版心按比例适配。合并格宽度为所覆盖列之和；全部续表使用原表统一网格，分页按自定义列宽估算。0为自动列宽；负值、非有限数值、数组长度与colspan不符或同列宽度冲突时明确阻断。XML尚未实现该字段，继续保留输出检查；HTML 与 DOCX 一样按上述规则排版并校验无效列宽。WP8.M G8 新增的名义列宽 `IRTable.columns`（`col/@width`，通常为百分数）与单元格分边边框样式 `style.border*Style` 本阶段不排版：DOCX 与 HTML 一样报 unsupported-output；`columns` 与 `columnWidths` 是两条独立来源，DOCX 不由名义宽度推导像素列宽。
 - 表题保留五号黑体，不叠加粗体；普通单元格段落按用户指定版式默认无首行缩进（GB/T 1.1—2020 10.4.2.2 的一字起排为“宜”）。
 - 表格文字、表头及表注关闭正文网格（`snapToGrid=0`），使9磅行高与续表分段估算一致，并保持 Word 自动跨页时重复表题。
 - 表注：表内底部加一行，单元格 `gridSpan` 跨满全宽，上边框 sz=6，内容按 §5.7 规则，用 SesTableNote。若有表脚注，表注行在表脚注行之前。
@@ -636,8 +636,10 @@ P(SesChapter, 标题)。`secType` 只影响内容，不影响版式。悬置段�
 
 ### 5.10 公式（10.4.3）
 
-- 公式段：P(SesFormula, `<w:r><w:tab/></w:r>` + OMML + `<w:r><w:tab/></w:r>` + 编号文字)。编号沿用 Resolver 的数字/字母内容，把外层半角圆括号统一写为中文圆括号「（…）」，整段编号 run 的四类 `rFonts` 均指定宋体，避免英文字母和数字回退为 Times New Roman。`numbered=false` 时只有第一个制表符和 OMML。
-- `formulaOmml` 缺该公式：写 LaTeX 源码文字，记 `formula-missing-omml` warning。
+- 块级公式按 Word 原生 **Display（显示）模式** 输出（不再把制表符或编号与公式放在同一个 `<w:p>` 内，否则 Word 会强制降为行内小字号）：
+  - **无编号公式（或缺 label）**：输出单个居中 `SesFormula` 段落，段落内仅含 `<m:oMathPara>` 包裹的 OMML（不含 `<w:tab/>` 或文本 run）。
+  - **有编号公式**：输出 1 行 3 列无边框固定布局表格（`tblLayout="fixed"`、四向 `tblCellMar` 为 `0`、单元格 `vAlign="center"`）：左列为空 `SesFormula` 占位段（段前后 `0`）；中列独占居中 `SesFormula` 段落且仅含 `<m:oMathPara>`；右列左对齐 `SesFormula` 段落，显式清除从 `SesFormula` 继承的制表位（4677/9355）并设置右列宽位置的右对齐点线制表位，输出 `<w:tab/>` + 宋体全角圆括号编号（见 §4.5）。三列宽度在公式可居中时保持左右列等宽，公式居中显示；若前有数据表或连续出现编号公式，通过 `separateAdjacentTables` 在相邻 `</w:tbl><w:tbl>` 之间插入 1pt 非隐藏极小分隔段（关闭网格吸附），防止 Word 合并相邻表格。
+- `formulaOmml` 缺该公式：按同样结构写 LaTeX 源码文字，记 `formula-missing-omml` warning。
 - 式中：`whereList` 非空时，先 P(SesWhereLabel, 「式中：」)，再每项一段 SesWhereItem：首行起于 420；符号后接一个制表位跳到破折号位置 `d`；「——」后接释义；回行对齐释义起点。`d` = 420 + 本组最长符号宽度 + 210（符号宽按汉字 1 字、ASCII 0.5 字估算）；段落 `tabs` 写 `d`，左缩进 = d + 420（「——」宽 2 字），悬挂 = 左缩进 − 420。
   - 式中符号可以是行内公式（`IRInline.formula`，见 docs/phase7-inline-formula.md）：符号位置直接输出宿主注入的 `<m:oMath>`（`formulaOmml[行内公式 id]`，KaTeX `displayMode:false` 转换），不包 `oMathPara`；缺失时回退为 LaTeX 源码文本并记 `formula-missing-omml`。Word 不测量 OMML，符号宽度由宿主估算并经 `formulaWidths` 传入：基线字符汉字 1、其余 0.5，上下标乘 0.7，`mover/munder` 取基线与标记的较大者，空白（`mspace`）按 em 计（1em 计 1、负宽度计 0），幻影（`mphantom`）按内容计，最后加 0.25 余量；未传入时按 LaTeX 源码保守估算（每个非格式命令计 1 个字符，脚标按全宽）。
 - 正文类位置的行内公式（段落、列项、注、示例、单元格、术语定义、表注、条文脚注、表脚注）同样直接输出 `formulaOmml[行内公式 id]`，位于文字之后、脚注引用之前（与 irToPm 顺序一致）；缺失时回退为 LaTeX 源码并记 `formula-missing-omml`。标题、图表题、术语名、参考文献中的行内公式在导出边界拒绝。
@@ -865,9 +867,9 @@ P(SesFrontTitle, 「前言」/「引言」：「前」「引」的 run 带 `w:sp
 
 KaTeX 报错或转换异常时不传该公式的 OMML，由渲染器按 §5.10 降级，并把错误信息放进 warning。
 
-### 8.4 已知限制（记录在案，不在本系列解决）
+### 8.4 已知限制（已通过分格原生显示模式解决）
 
-与点线编号同一行的公式，Word 一律按**行内样式**排版：分式缩小，∑ 的上下限排在右侧；同段落改用 `m:oMathPara` 也会被降为行内（spike v5）。这是满足 10.4.3「公式与编号之间由『……』连接」的代价。V2 可评估用 `m:limLow`/`m:limUpp` 强制上下限。
+与点线编号在同一 `<w:p>` 内的 `<m:oMath>` / `<m:oMathPara>` 会被 Word 强制按**行内样式**排版（分式缩小、∑ 上下限挤到右侧）；且 `[MS-OE376]` §2.1.1800 中 Word 忽略 `<m:f>` 的 `<m:num>`/`<m:den>` 上的 `<m:argSz>`，因此不能依赖 `<m:argSz m:val="1"/>` 绕过。当前实现已于 §5.10 改为将无编号公式输出为纯 `<m:oMathPara>` 段落，将有编号公式拆分为 1×3 无边框固定布局表格，使 `<m:oMathPara>` 独占中列单元格以恢复 Word 原生显示模式，同时由右列点线制表位承载编号。
 
 ### 8.5 LGPL 合规
 

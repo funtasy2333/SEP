@@ -3,8 +3,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { InternalServerErrorException, Logger } from '@nestjs/common';
-import { DocumentStage, StandardType } from '@ses/shared';
-import { createNewDocument, type NewDocForm } from '@client/new-document';
+import {
+  DocumentStage,
+  StandardType,
+  createNewDocument,
+  type NewDocForm,
+} from '@ses/shared';
 import type { DocumentChangeEvent } from '../document/document-events.service';
 import { DocumentEntity } from '../document/document.entity';
 import { MAX_CLIENT_LENGTH } from '../version/version.service';
@@ -51,8 +55,11 @@ const meta = { titleCn: 'MCP 测试标准', standardType: 'national' };
 describe('MCP 工具', () => {
   let t: TestApp;
   let mcp: McpTestClient;
+  let savedMetadataWrite: string | undefined;
 
   beforeEach(async () => {
+    savedMetadataWrite = process.env.SES_MCP_ALLOW_METADATA_WRITE;
+    process.env.SES_MCP_ALLOW_METADATA_WRITE = '1';
     // 会话建立等日志在每个用例里都会出现，保持测试输出干净；需要检查日志的用例自行读取 mock 记录。
     jest.spyOn(Logger.prototype, 'log').mockImplementation();
     t = await createTestApp();
@@ -63,6 +70,9 @@ describe('MCP 工具', () => {
     await t.app.close();
     jest.restoreAllMocks();
     delete process.env.SES_EDITOR_BASE_URL;
+    if (savedMetadataWrite === undefined)
+      delete process.env.SES_MCP_ALLOW_METADATA_WRITE;
+    else process.env.SES_MCP_ALLOW_METADATA_WRITE = savedMetadataWrite;
   });
 
   /** 直接写库建一份带完整 nodeId 的示例文档（nodeId 见 sampleDocument 的说明）。 */
@@ -83,6 +93,287 @@ describe('MCP 工具', () => {
     t.events.events(id).subscribe((event) => collected.push(event));
     return collected;
   }
+
+  it('archived documents remain readable and visible but reject MCP writes', async () => {
+    const id = await createSampleDoc();
+    await t.http.post(`/api/documents/${id}/archive`).expect(200);
+    const listing = await mcp.call('list_documents');
+    expect(listing.body.documents).toEqual(expect.arrayContaining([expect.objectContaining({ id, archivedAt: expect.any(String) })]));
+    const metadata = await mcp.call('get_document_metadata', { documentId: id });
+    expect(metadata.body).toMatchObject({ documentId: id, archivedAt: expect.any(String) });
+    expect((await mcp.call('get_outline', { documentId: id })).isError).toBe(false);
+    expect((await mcp.call('validate_document', { documentId: id })).isError).toBe(false);
+    const update = await mcp.call('update_document_metadata', { documentId: id, baseRevision: 1, title: 'blocked' });
+    expect(update.body).toMatchObject({ status: 409 });
+  });
+
+  it('requires server opt-in for metadata writes and keeps reads available', async () => {
+    const id = await createSampleDoc();
+    const events = collectEvents(id);
+    const before = await t.documents.findOne(id);
+    for (const setting of [undefined, 'false', '0', 'yes']) {
+      if (setting === undefined)
+        delete process.env.SES_MCP_ALLOW_METADATA_WRITE;
+      else process.env.SES_MCP_ALLOW_METADATA_WRITE = setting;
+      const read = await mcp.call('get_document_metadata', { documentId: id });
+      expect(read.body).toMatchObject({ documentId: id, revision: 0 });
+      for (const extra of [{}, { allowMetadataWrite: true }]) {
+        const denied = await mcp.call('update_document_metadata', {
+          documentId: id,
+          baseRevision: 0,
+          meta: { titleCn: 'blocked' },
+          ...extra,
+        });
+        expect(denied.body).toMatchObject({
+          status: 403,
+          code: 'metadata-write-disabled',
+        });
+      }
+      expect(await t.documents.findOne(id)).toEqual(before);
+      expect(events).toEqual([]);
+    }
+    process.env.SES_MCP_ALLOW_METADATA_WRITE = ' TrUe ';
+    const enabled = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      meta: { titleCn: 'allowed' },
+    });
+    expect(enabled.body).toMatchObject({ revision: 1, title: 'allowed' });
+    expect(events).toEqual([
+      expect.objectContaining({ revision: 1, source: 'ai' }),
+    ]);
+  });
+
+  it('reads and patches metadata with revision checking and an AI event', async () => {
+    const id = await createSampleDoc();
+    const events = collectEvents(id);
+    const read = await mcp.call('get_document_metadata', { documentId: id });
+    expect(read.body).toMatchObject({ documentId: id, revision: 0, meta });
+    expect(read.body.content).toBeUndefined();
+    const updated = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      meta: { titleCn: '新标题', titleEn: '' },
+    });
+    expect(updated.body).toMatchObject({
+      revision: 1,
+      title: '新标题',
+      meta: { ...meta, titleCn: '新标题', titleEn: '' },
+    });
+    expect(events).toEqual([
+      expect.objectContaining({
+        source: 'ai',
+        client: TEST_CLIENT_INFO.name,
+        revision: 1,
+      }),
+    ]);
+    const stale = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      stage: 'working_draft',
+    });
+    expect(stale.body.status).toBe(409);
+    expect(
+      (
+        await mcp.call('update_document_metadata', {
+          documentId: id,
+          meta: { titleCn: 'x' },
+        })
+      ).body.status,
+    ).toBe(428);
+    expect(
+      (
+        await mcp.call('update_document_metadata', {
+          documentId: id,
+          baseRevision: 1,
+          meta: { unknown: 'x' },
+        })
+      ).body.status,
+    ).toBe(400);
+  });
+
+  it('updates a coverless document without adding nodes or a subsequent repair revision', async () => {
+    const id = await createSampleDoc();
+    const before = await t.documents.findOne(id);
+    const updated = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      meta: { titleCn: '新标题' },
+    });
+    expect(updated.body.revision).toBe(1);
+    const after = await t.documents.findOne(id);
+    expect(after.meta.titleCn).toBe('新标题');
+    expect(after.content).toEqual(before.content);
+    const outline = await mcp.call('get_outline', { documentId: id });
+    expect(outline.body.revision).toBe(1);
+    expect((await t.documents.findOne(id)).revision).toBe(1);
+  });
+
+  it('reconciles explicitly edited document settings with structured metadata', async () => {
+    const publisher = {
+      type: 'publisher',
+      attrs: { nodeId: 'publisher-old' },
+      content: [{ type: 'text', text: '旧发布单位' }],
+    };
+    const language = {
+      type: 'language',
+      attrs: { nodeId: 'lang-zh', tag: 'zh' },
+    };
+    const id = await createSampleDoc({
+      type: 'doc',
+      content: [{ type: 'metadataBlock', content: [publisher, language] }],
+    });
+    const updated = await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      meta: { issuer: '' },
+    });
+    expect(updated.isError).toBe(false);
+    expect(updated.body.meta.issuer).toBe('');
+    expect((await t.documents.findOne(id)).content).toEqual({
+      type: 'doc',
+      content: [{ type: 'metadataBlock', content: [language] }],
+    });
+  });
+
+  it('metadata patch validates fields and preserves content for empty metadata patches', async () => {
+    const id = await createSampleDoc({
+      type: 'standardDoc',
+      content: [
+        { type: 'coverPage', attrs: { nodeId: 'cover', titleCn: '旧' } },
+        { type: 'paragraph', attrs: { nodeId: 'p' } },
+      ],
+    });
+    const before = await t.documents.findOne(id);
+    for (const patch of [
+      { meta: { standardType: 'bad' } },
+      { stage: 'bad' },
+      { title: '  ' },
+      { meta: { titleCn: '' } },
+      { meta: { issuer: 1 } },
+      { meta: {} },
+      { unknown: 1 },
+    ]) {
+      expect(
+        (
+          await mcp.call('update_document_metadata', {
+            documentId: id,
+            baseRevision: 0,
+            ...patch,
+          })
+        ).body.status,
+      ).toBe(400);
+    }
+    expect((await t.documents.findOne(id)).revision).toBe(0);
+    await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 0,
+      title: '独立标题',
+      meta: {},
+    });
+    expect((await t.documents.findOne(id)).content).toEqual(before.content);
+    await mcp.call('update_document_metadata', {
+      documentId: id,
+      baseRevision: 1,
+      meta: { titleCn: '更新' },
+    });
+    const after = await t.documents.findOne(id);
+    expect((after.content.content as any[])[0].attrs).toMatchObject({
+      nodeId: 'cover',
+      titleCn: '更新',
+    });
+  });
+
+  it('inserts and replaces a table with stable footnote references', async () => {
+    const id = await createSampleDoc();
+    const table = {
+      kind: 'table',
+      id: 'tab-new',
+      caption: '数据',
+      rows: [
+        [
+          {
+            content: [
+              {
+                text: '数值',
+                marks: [
+                  { type: 'tableFootnoteRef', targetId: 'fn1', id: 'ref1' },
+                  { type: 'tableFootnoteRef', targetId: 'fn1', id: 'ref2' },
+                ],
+              },
+            ],
+          },
+        ],
+      ],
+      footnotes: [{ id: 'fn1', content: '说明' }],
+    };
+    const inserted = await mcp.call('apply_operations', {
+      documentId: id,
+      baseRevision: 0,
+      operations: [
+        { op: 'insert', parent: 'ch-req', position: 'end', content: [table] },
+      ],
+    });
+    expect(inserted.isError).toBe(false);
+    const read = await mcp.call('get_node', {
+      documentId: id,
+      nodeId: 'tab-new',
+    });
+    expect(read.body.node.replaceable).toBe(true);
+    expect(JSON.stringify(read.body.node.ir)).toContain('ref1');
+    expect(JSON.stringify(read.body.node.ir)).toContain('ref2');
+    const replaced = await mcp.call('apply_operations', {
+      documentId: id,
+      baseRevision: read.body.revision,
+      operations: [
+        { op: 'replace', nodeId: 'tab-new', content: [read.body.node.ir] },
+      ],
+    });
+    expect(replaced.isError).toBe(false);
+    const reread = await mcp.call('get_node', {
+      documentId: id,
+      nodeId: 'tab-new',
+    });
+    expect(reread.body.node.ir).toEqual(read.body.node.ir);
+    const beforeInvalid = await t.documents.findOne(id);
+    const invalid = await mcp.call('apply_operations', {
+      documentId: id,
+      baseRevision: replaced.body.revision,
+      operations: [
+        { op: 'insert', parent: 'ch-req', position: 'end', content: ['有效'] },
+        {
+          op: 'insert',
+          parent: 'ch-req',
+          position: 'end',
+          content: [
+            {
+              ...table,
+              id: 'another',
+              rows: [
+                [
+                  {
+                    content: [
+                      {
+                        text: 'x',
+                        marks: [
+                          { type: 'tableFootnoteRef', targetId: 'missing' },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              ],
+              footnotes: [],
+            },
+          ],
+        },
+      ],
+    });
+    expect(invalid.isError).toBe(true);
+    expect(invalid.body.status).toBe(422);
+    expect(JSON.stringify(invalid.body)).toContain('表脚注');
+    expect(await t.documents.findOne(id)).toEqual(beforeInvalid);
+  });
 
   // ---------------------------------------------------------------------------
   describe('initialize 与工具清单', () => {
@@ -141,17 +432,24 @@ describe('MCP 工具', () => {
       expect(outputPath.description).not.toContain('这个绝对路径');
     });
 
-    it('listTools：恰好 8 个工具，名称不带前缀', async () => {
+    it('listTools：恰好 15 个工具，名称不带前缀', async () => {
       const { tools } = await mcp.client.listTools();
       expect(tools.map((tool) => tool.name)).toEqual([
         'list_documents',
         'create_document',
+        'get_document_metadata',
+        'update_document_metadata',
         'get_outline',
         'get_node',
         'apply_operations',
         'validate_document',
         'export_document',
         'get_authoring_reference',
+        'list_templates',
+        'get_template',
+        'create_template',
+        'update_template',
+        'apply_template_operations',
       ]);
     });
 
@@ -167,8 +465,11 @@ describe('MCP 工具', () => {
       }
       for (const name of [
         'list_documents',
+        'get_document_metadata',
         'validate_document',
         'get_authoring_reference',
+        'list_templates',
+        'get_template',
       ]) {
         expect(byName[name].annotations).toEqual({
           readOnlyHint: true,
@@ -194,7 +495,22 @@ describe('MCP 工具', () => {
         destructiveHint: false,
         openWorldHint: false,
       });
+      expect(byName.create_template.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      });
+      expect(byName.update_template.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      });
       expect(byName.apply_operations.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      });
+      expect(byName.apply_template_operations.annotations).toEqual({
         readOnlyHint: false,
         destructiveHint: true,
         openWorldHint: false,
@@ -225,7 +541,7 @@ describe('MCP 工具', () => {
       expect(schema('get_authoring_reference').properties).toEqual({});
 
       const create = schema('create_document');
-      expect(create.required).toEqual(['titleCn', 'standardType']);
+      expect(create.required).toEqual(['titleCn']);
       expect(create.properties.standardType.enum).toEqual(
         Object.values(StandardType),
       );
@@ -290,7 +606,28 @@ describe('MCP 工具', () => {
         'replace',
         'delete',
         'move',
+        'patch_table',
       ]);
+      expect(
+        apply.properties.operations.items.properties.patches.items.properties
+          .action.enum,
+      ).toEqual([
+        'set_cell',
+        'insert_row',
+        'delete_row',
+        'add_note',
+        'update_note',
+        'delete_note',
+        'add_footnote',
+        'update_footnote',
+        'delete_footnote',
+        'set_caption',
+        'set_unit',
+      ]);
+      expect(
+        schema('apply_template_operations').properties.operations.items
+          .properties.op.enum,
+      ).toEqual(['insert', 'replace', 'delete', 'move', 'patch_table']);
 
       const validate = schema('validate_document');
       expect(validate.required).toEqual(['documentId']);
@@ -307,6 +644,7 @@ describe('MCP 工具', () => {
       expect(exportSchema.properties.format.enum).toEqual([
         'docx',
         'pdf',
+        'xml',
         'html',
         'json',
       ]);
@@ -682,6 +1020,7 @@ describe('MCP 工具', () => {
       expect(documents).toHaveLength(2);
       for (const item of documents) {
         expect(Object.keys(item).sort()).toEqual([
+          'archivedAt',
           'id',
           'revision',
           'stage',
@@ -716,6 +1055,7 @@ describe('MCP 工具', () => {
       expect(find).toHaveBeenCalledTimes(1);
       const options = find.mock.calls[0][0];
       expect(options?.select).toEqual({
+        archivedAt: true,
         id: true,
         title: true,
         stage: true,
@@ -1440,6 +1780,682 @@ describe('MCP 工具', () => {
         .join('\n');
       expect(logged).not.toContain(SECRET);
       expect(logged).toContain(TEST_CLIENT_INFO.name); // clientInfo 允许出现
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('模板工具集成流程', () => {
+    it('支持 list_templates / get_template / create_template / update_template / apply_template_operations / create_document(templateId)', async () => {
+      const listed = await mcp.call('list_templates', {});
+      expect(listed.isError).toBe(false);
+      expect(listed.body.templates.filter((item: any) => item.readonly)).toHaveLength(6);
+
+      const builtinTpl = await mcp.call('get_template', {
+        templateId: 'builtin:group',
+      });
+      expect(builtinTpl.isError).toBe(false);
+      expect(builtinTpl.body.template.baseType).toBe('group');
+      expect(builtinTpl.body.outline.body.length).toBeGreaterThanOrEqual(3);
+
+      const png =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const createdTpl = await mcp.call('create_template', {
+        name: '学会团体标准通用模板',
+        baseType: 'group',
+        description: 'Agent 创建的团体模板',
+        defaultMeta: { stdPrefix: 'T/AGENT', issuer: 'AI 标准协会' },
+        coverLayout: {
+          logo: { dataUrl: png, position: 'replace_mark', widthMm: 32, heightMm: 16 },
+          backCover: { enabled: true, copyrightNotice: '© AI 标准协会' },
+        },
+      });
+      expect(createdTpl.isError).toBe(false);
+      expect(createdTpl.body.revision).toBe(0);
+      expect(createdTpl.body.editorUrl).toBe(
+        `http://localhost:5173/templates/${createdTpl.body.templateId}`,
+      );
+
+      const updatedTpl = await mcp.call('update_template', {
+        templateId: createdTpl.body.templateId,
+        baseRevision: 0,
+        description: '更新后的模板说明',
+      });
+      expect(updatedTpl.isError).toBe(false);
+      expect(updatedTpl.body.revision).toBe(1);
+
+      const applied = await mcp.call('apply_template_operations', {
+        templateId: createdTpl.body.templateId,
+        baseRevision: 1,
+        operations: [
+          {
+            op: 'insert',
+            parent: 'foreword',
+            position: 'end',
+            content: [{ kind: 'paragraph', content: '本文件《{{titleCn}}》由{{proposer}}提出。' }],
+          },
+        ],
+      });
+      expect(applied.isError).toBe(false);
+      expect(applied.body.revision).toBe(2);
+
+      // Instantiate new document from custom template with titleCn filled and proposer left empty
+      const newDoc = await mcp.call('create_document', {
+        templateId: createdTpl.body.templateId,
+        titleCn: '智能体协作规范',
+        stdNo: '008—2026',
+      });
+      expect(newDoc.isError).toBe(false);
+      expect(newDoc.body.revision).toBe(0);
+
+      // Immediately readable at revision 0 without nodeId drift
+      const outline = await mcp.call('get_outline', {
+        documentId: newDoc.body.documentId,
+      });
+      expect(outline.isError).toBe(false);
+      expect(outline.body.revision).toBe(0);
+
+      const fw = await mcp.call('get_node', {
+        documentId: newDoc.body.documentId,
+        container: 'foreword',
+      });
+      expect(JSON.stringify(fw.body)).toContain('本文件《智能体协作规范》由{{proposer}}提出。');
+
+      const storedDoc = await t.documents.findOne(newDoc.body.documentId);
+      expect(storedDoc.meta.standardType).toBe('group');
+      expect(storedDoc.meta.standardNo).toBe('T/AGENT 008—2026');
+      expect(storedDoc.meta.coverLayout?.logo?.position).toBe('replace_mark');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('patch_table 局部表格操作（issue #115）', () => {
+    it('get_node 返回 tableLayout，apply_operations 支持 patch_table 同批新增脚注/修改格子并保留 colwidth', async () => {
+      const withStyledTable = canonical(
+        doc(
+          chapter('ch-scope', '范围', para('p-scope', '范围正文。')),
+          {
+            type: 'chapter',
+            attrs: { nodeId: 'ch-req', secType: 'general' },
+            content: [
+              { type: 'chapterTitle', content: [{ type: 'text', text: '要求' }] },
+              {
+                type: 'stdTable',
+                attrs: { nodeId: 'tbl-mcp', orientation: 'portrait', headerRowCount: 1 },
+                content: [
+                  { type: 'tableCaption', content: [{ type: 'text', text: '限值表' }] },
+                  {
+                    type: 'table',
+                    content: [
+                      {
+                        type: 'tableRow',
+                        attrs: { nodeId: 'tr-0' },
+                        content: [
+                          {
+                            type: 'tableHeader',
+                            attrs: { nodeId: 'th-0', colspan: 1, rowspan: 1, colwidth: [210] },
+                            content: [para('th-0p', '参数')],
+                          },
+                          {
+                            type: 'tableHeader',
+                            attrs: { nodeId: 'th-1', colspan: 1, rowspan: 1, colwidth: [390] },
+                            content: [para('th-1p', '数值')],
+                          },
+                        ],
+                      },
+                      {
+                        type: 'tableRow',
+                        attrs: { nodeId: 'tr-1' },
+                        content: [
+                          {
+                            type: 'tableCell',
+                            attrs: { nodeId: 'td-0', colspan: 1, rowspan: 1, colwidth: [210] },
+                            content: [para('td-0p', '功耗')],
+                          },
+                          {
+                            type: 'tableCell',
+                            attrs: { nodeId: 'td-1', colspan: 1, rowspan: 1, colwidth: [390] },
+                            content: [para('td-1p', '5.0')],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ),
+      );
+      const created = await t.documents.create({
+        title: 'MCP 局部改表测试',
+        meta: { titleCn: 'MCP 局部改表测试', standardType: 'national' },
+        stage: 'working_draft',
+        content: withStyledTable,
+      });
+
+      const nodeRead = await mcp.call('get_node', {
+        documentId: created.id,
+        nodeId: 'tbl-mcp',
+      });
+      expect(nodeRead.isError).toBe(false);
+      expect(nodeRead.body.node).toMatchObject({
+        nodeId: 'tbl-mcp',
+        replaceable: false,
+        tableLayout: {
+          rowCount: 2,
+          colCount: 2,
+          headerRowCount: 1,
+        },
+      });
+
+      const bad = await mcp.call('apply_operations', {
+        documentId: created.id,
+        baseRevision: 0,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tbl-mcp',
+            patches: [{ action: 'delete_note', index: 0 }],
+          },
+        ],
+      });
+      expect(bad.isError).toBe(true);
+      expect(bad.body.status).toBe(422);
+
+      const applied = await mcp.call('apply_operations', {
+        documentId: created.id,
+        baseRevision: 0,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tbl-mcp',
+            patches: [
+              { action: 'add_footnote', id: 'fn-mcp', content: '仅适用于额定工况。' },
+              {
+                action: 'set_cell',
+                row: 1,
+                col: 1,
+                content: [
+                  { text: '4.5', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-mcp' }] },
+                ],
+              },
+              { action: 'add_note', content: '补充表注。' },
+            ],
+          },
+        ],
+      });
+      expect(applied.isError).toBe(false);
+      expect(applied.body.revision).toBe(1);
+      expect(applied.body.operations[0]).toMatchObject({
+        op: 'patch_table',
+        patched: ['tbl-mcp'],
+        addedFootnoteIds: ['fn-mcp'],
+      });
+
+      const afterRead = await mcp.call('get_node', {
+        documentId: created.id,
+        nodeId: 'tbl-mcp',
+      });
+      expect(afterRead.body.node.tableLayout).toMatchObject({
+        notes: [{ index: 0, text: '补充表注。' }],
+        footnotes: [{ footnoteId: 'fn-mcp', label: 'a', refCount: 1, text: '仅适用于额定工况。' }],
+      });
+      expect(afterRead.body.node.ir.rows[1].cells[1].columnWidths).toEqual([390]);
+    });
+
+    it('apply_operations 完整覆盖行增删、表注/表脚注改删、表题/单位修改清除及版本回滚', async () => {
+      const styled = canonical(
+        doc(
+          chapter('ch-scope', '范围', para('p-scope', '范围正文。')),
+          {
+            type: 'chapter',
+            attrs: { nodeId: 'ch-req', secType: 'general' },
+            content: [
+              { type: 'chapterTitle', content: [{ type: 'text', text: '要求' }] },
+              {
+                type: 'stdTable',
+                attrs: {
+                  nodeId: 'tbl-full',
+                  orientation: 'portrait',
+                  headerRowCount: 1,
+                  unit: 'mm',
+                  columns: [
+                    { width: 35, widthUnit: '%' },
+                    { width: 65, widthUnit: '%' },
+                  ],
+                },
+                content: [
+                  { type: 'tableCaption', content: [{ type: 'text', text: '旧参数表' }] },
+                  {
+                    type: 'table',
+                    content: [
+                      {
+                        type: 'tableRow',
+                        attrs: { nodeId: 'tr-h' },
+                        content: [
+                          {
+                            type: 'tableHeader',
+                            attrs: { nodeId: 'th-0', colspan: 1, rowspan: 1, colwidth: [210] },
+                            content: [para('th-0p', '参数')],
+                          },
+                          {
+                            type: 'tableHeader',
+                            attrs: { nodeId: 'th-1', colspan: 1, rowspan: 1, colwidth: [390] },
+                            content: [para('th-1p', '数值')],
+                          },
+                        ],
+                      },
+                      {
+                        type: 'tableRow',
+                        attrs: { nodeId: 'tr-1' },
+                        content: [
+                          {
+                            type: 'tableCell',
+                            attrs: { nodeId: 'td-10', colspan: 1, rowspan: 1, colwidth: [210] },
+                            content: [para('td-10p', '温度')],
+                          },
+                          {
+                            type: 'tableCell',
+                            attrs: { nodeId: 'td-11', colspan: 1, rowspan: 1, colwidth: [390] },
+                            content: [
+                              {
+                                type: 'stdParagraph',
+                                attrs: { nodeId: 'td-11p' },
+                                content: [
+                                  { type: 'text', text: '25' },
+                                  {
+                                    type: 'tableFootnoteRef',
+                                    attrs: { nodeId: 'ref-del', targetId: 'fn-del' },
+                                  },
+                                ],
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                      {
+                        type: 'tableRow',
+                        attrs: { nodeId: 'tr-2' },
+                        content: [
+                          {
+                            type: 'tableCell',
+                            attrs: { nodeId: 'td-20', colspan: 1, rowspan: 1, colwidth: [210] },
+                            content: [para('td-20p', '湿度')],
+                          },
+                          {
+                            type: 'tableCell',
+                            attrs: { nodeId: 'td-21', colspan: 1, rowspan: 1, colwidth: [390] },
+                            content: [para('td-21p', '60')],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    type: 'tableNoteRow',
+                    content: [
+                      {
+                        type: 'note',
+                        attrs: { nodeId: 'n-0' },
+                        content: [{ type: 'text', text: '原表注 1' }],
+                      },
+                      {
+                        type: 'note',
+                        attrs: { nodeId: 'n-1' },
+                        content: [{ type: 'text', text: '原表注 2' }],
+                      },
+                    ],
+                  },
+                  {
+                    type: 'tableFootnoteRow',
+                    content: [
+                      {
+                        type: 'tableFootnoteEntry',
+                        attrs: { nodeId: 'fn-keep' },
+                        content: [{ type: 'text', text: '原保留脚注' }],
+                      },
+                      {
+                        type: 'tableFootnoteEntry',
+                        attrs: { nodeId: 'fn-del' },
+                        content: [{ type: 'text', text: '原待删脚注' }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ),
+      );
+      const created = await t.documents.create({
+        title: 'MCP 全量改表测试',
+        meta: { titleCn: 'MCP 全量改表测试', standardType: 'national' },
+        stage: 'working_draft',
+        content: styled,
+      });
+      const beforeContent = (await t.documents.findOne(created.id)).content;
+
+      const initialRead = await mcp.call('get_node', {
+        documentId: created.id,
+        nodeId: 'tbl-full',
+      });
+      expect(initialRead.isError).toBe(false);
+      expect(initialRead.body.node.tableLayout).toMatchObject({
+        rowCount: 3,
+        colCount: 2,
+        notes: [
+          { index: 0, id: 'n-0', text: '原表注 1' },
+          { index: 1, id: 'n-1', text: '原表注 2' },
+        ],
+        footnotes: [
+          { footnoteId: 'fn-keep', refCount: 0, text: '原保留脚注' },
+          { footnoteId: 'fn-del', refCount: 1, text: '原待删脚注' },
+        ],
+      });
+
+      // 被引用的脚注不传 removeRefs 时应阻断且不递增 revision
+      const blockedDelete = await mcp.call('apply_operations', {
+        documentId: created.id,
+        baseRevision: 0,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tbl-full',
+            patches: [{ action: 'delete_footnote', footnoteId: 'fn-del' }],
+          },
+        ],
+      });
+      expect(blockedDelete.isError).toBe(true);
+      expect(blockedDelete.body.status).toBe(422);
+      expect(blockedDelete.body.issues?.[0]?.code).toBe('footnote-in-use');
+      expect((await t.documents.findOne(created.id)).revision).toBe(0);
+
+      // 一次批操作覆盖行增删、表注改删、表脚注改删（带 removeRefs）、表题/英文表题与单位设置
+      const applied1 = await mcp.call('apply_operations', {
+        documentId: created.id,
+        baseRevision: 0,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tbl-full',
+            patches: [
+              { action: 'insert_row', at: 1, cells: ['插入项', '88'] },
+              { action: 'delete_row', row: 3 },
+              { action: 'update_note', index: 0, content: '修订后表注 1' },
+              { action: 'delete_note', index: 1 },
+              { action: 'update_footnote', footnoteId: 'fn-keep', content: '修订后保留脚注' },
+              { action: 'delete_footnote', footnoteId: 'fn-del', removeRefs: true },
+              { action: 'set_caption', caption: '新参数表', captionEn: 'New Parameters' },
+              { action: 'set_unit', unit: 'kPa' },
+            ],
+          },
+        ],
+      });
+      expect(applied1.isError).toBe(false);
+      expect(applied1.body.revision).toBe(1);
+      expect(typeof applied1.body.versionId).toBe('number');
+      expect(applied1.body.operations[0]).toMatchObject({
+        op: 'patch_table',
+        patched: ['tbl-full'],
+      });
+
+      const afterFirstRead = await mcp.call('get_node', {
+        documentId: created.id,
+        nodeId: 'tbl-full',
+      });
+      expect(afterFirstRead.isError).toBe(false);
+      expect(afterFirstRead.body.node.tableLayout).toMatchObject({
+        rowCount: 3,
+        notes: [{ index: 0, id: 'n-0', text: '修订后表注 1' }],
+        footnotes: [{ footnoteId: 'fn-keep', refCount: 0, text: '修订后保留脚注' }],
+      });
+      expect(afterFirstRead.body.node.tableLayout.notes).toHaveLength(1);
+      expect(afterFirstRead.body.node.tableLayout.footnotes).toHaveLength(1);
+      expect(JSON.stringify(afterFirstRead.body.node.ir.caption)).toContain('新参数表');
+      expect(JSON.stringify(afterFirstRead.body.node.ir.captionEn)).toContain('New Parameters');
+      expect(afterFirstRead.body.node.ir.unit).toBe('kPa');
+      expect(afterFirstRead.body.node.ir.columns).toEqual([
+        { width: { value: 35, unit: '%' } },
+        { width: { value: 65, unit: '%' } },
+      ]);
+      expect(
+        afterFirstRead.body.node.ir.rows[1].cells.map((c: any) => c.columnWidths),
+      ).toEqual([[210], [390]]);
+      expect(JSON.stringify(afterFirstRead.body.node.ir.rows[1])).toContain('插入项');
+      expect(JSON.stringify(afterFirstRead.body.node.ir.rows[1])).toContain('88');
+      expect(JSON.stringify(afterFirstRead.body.node.ir.rows[2])).not.toContain('fn-del');
+
+      // 验证 MCP 写入产生的 AI 版本历史与 baseContent 快照
+      const versions = await t.versions.findByDocument(created.id);
+      expect(versions[0]).toMatchObject({
+        id: applied1.body.versionId,
+        source: 'ai',
+        client: TEST_CLIENT_INFO.name,
+        note: 'AI 修改：局部更新表格 1 处',
+      });
+      const versionDetail = await t.versions.findOne(applied1.body.versionId);
+      expect(versionDetail?.baseContent).toEqual(beforeContent);
+
+      // 再次通过 MCP 清除英文表题与单位
+      const cleared = await mcp.call('apply_operations', {
+        documentId: created.id,
+        baseRevision: 1,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tbl-full',
+            patches: [
+              { action: 'set_caption', captionEn: null },
+              { action: 'set_unit', unit: null },
+            ],
+          },
+        ],
+      });
+      expect(cleared.isError).toBe(false);
+      expect(cleared.body.revision).toBe(2);
+
+      const afterClearRead = await mcp.call('get_node', {
+        documentId: created.id,
+        nodeId: 'tbl-full',
+      });
+      expect(afterClearRead.body.node.ir.captionEn).toBeUndefined();
+      expect(afterClearRead.body.node.ir.unit).toBeUndefined();
+      expect(JSON.stringify(afterClearRead.body.node.ir.caption)).toContain('新参数表');
+
+      // 按 version.baseContent 回滚后，通过 MCP get_node 验证整表完全恢复原状
+      await t.http
+        .put(`/api/documents/${created.id}`)
+        .send({
+          baseRevision: 2,
+          content: versionDetail!.baseContent,
+        })
+        .expect(200);
+
+      const afterRollbackRead = await mcp.call('get_node', {
+        documentId: created.id,
+        nodeId: 'tbl-full',
+      });
+      expect(afterRollbackRead.isError).toBe(false);
+      expect(afterRollbackRead.body.revision).toBe(3);
+      expect(afterRollbackRead.body.node.tableLayout).toMatchObject({
+        rowCount: 3,
+        notes: [
+          { index: 0, id: 'n-0', text: '原表注 1' },
+          { index: 1, id: 'n-1', text: '原表注 2' },
+        ],
+        footnotes: [
+          { footnoteId: 'fn-keep', refCount: 0, text: '原保留脚注' },
+          { footnoteId: 'fn-del', refCount: 1, text: '原待删脚注' },
+        ],
+      });
+      expect(afterRollbackRead.body.node.ir.unit).toBe('mm');
+      expect(JSON.stringify(afterRollbackRead.body.node.ir.caption)).toContain('旧参数表');
+      expect((await t.documents.findOne(created.id)).content).toEqual(beforeContent);
+    });
+
+    it('apply_template_operations 支持 patch_table 局部改表、占位变量实例化及模板单步回退', async () => {
+      const createdTpl = await mcp.call('create_template', {
+        name: '带表模板测试',
+        baseType: 'group',
+        defaultMeta: { stdPrefix: 'T/PATCH' },
+      });
+      expect(createdTpl.isError).toBe(false);
+      const templateId = createdTpl.body.templateId;
+      expect(createdTpl.body.revision).toBe(0);
+
+      const inserted = await mcp.call('apply_template_operations', {
+        templateId,
+        baseRevision: 0,
+        operations: [
+          {
+            op: 'insert',
+            parent: 'body',
+            position: 'end',
+            content: [
+              {
+                kind: 'chapter',
+                id: 'tpl-ch-req',
+                title: '技术要求',
+                children: [
+                  {
+                    kind: 'table',
+                    id: 'tpl-tbl',
+                    caption: '{{titleCn}}指标表',
+                    rows: [
+                      ['项目', '限值'],
+                      [
+                        '指标A',
+                        {
+                          content: [
+                            {
+                              text: '10',
+                              marks: [{ type: 'tableFootnoteRef', targetId: 'tpl-fn-1' }],
+                            },
+                          ],
+                        },
+                      ],
+                    ],
+                    notes: ['模板初注'],
+                    footnotes: [{ id: 'tpl-fn-1', content: '模板初脚注' }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      expect(inserted.isError).toBe(false);
+      expect(inserted.body.revision).toBe(1);
+
+      const badPatch = await mcp.call('apply_template_operations', {
+        templateId,
+        baseRevision: 1,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tpl-tbl',
+            patches: [{ action: 'delete_row', row: 9 }],
+          },
+        ],
+      });
+      expect(badPatch.isError).toBe(true);
+      expect(badPatch.body.status).toBe(422);
+
+      const patchedTpl = await mcp.call('apply_template_operations', {
+        templateId,
+        baseRevision: 1,
+        operations: [
+          {
+            op: 'patch_table',
+            nodeId: 'tpl-tbl',
+            patches: [
+              {
+                action: 'set_cell',
+                row: 1,
+                col: 1,
+                content: [
+                  {
+                    text: '{{titleCn}}—20',
+                    marks: [{ type: 'tableFootnoteRef', targetId: 'tpl-fn-1' }],
+                  },
+                ],
+              },
+              { action: 'insert_row', at: 'end', cells: ['指标B', '30'] },
+              { action: 'update_note', index: 0, content: '适用于{{proposer}}' },
+              { action: 'add_note', content: '新增模板表注' },
+              {
+                action: 'update_footnote',
+                footnoteId: 'tpl-fn-1',
+                content: '修订后模板脚注',
+              },
+              { action: 'set_caption', caption: '{{titleCn}}限值表' },
+              { action: 'set_unit', unit: 'MPa' },
+            ],
+          },
+        ],
+      });
+      expect(patchedTpl.isError).toBe(false);
+      expect(patchedTpl.body.revision).toBe(2);
+      expect(patchedTpl.body.operations[0]).toMatchObject({
+        op: 'patch_table',
+        patched: ['tpl-tbl'],
+      });
+
+      const docFromPatched = await mcp.call('create_document', {
+        templateId,
+        titleCn: '高速通信规程',
+        proposer: '标准委',
+        stdNo: '009—2026',
+      });
+      expect(docFromPatched.isError).toBe(false);
+
+      const tblRead = await mcp.call('get_node', {
+        documentId: docFromPatched.body.documentId,
+        nodeId: 'tpl-tbl',
+      });
+      expect(tblRead.isError).toBe(false);
+      expect(tblRead.body.node.tableLayout).toMatchObject({
+        rowCount: 3,
+        notes: [
+          { index: 0, text: '适用于标准委' },
+          { index: 1, text: '新增模板表注' },
+        ],
+        footnotes: [
+          { footnoteId: 'tpl-fn-1', label: 'a', refCount: 1, text: '修订后模板脚注' },
+        ],
+      });
+      expect(tblRead.body.node.ir.unit).toBe('MPa');
+      expect(JSON.stringify(tblRead.body.node.ir.caption)).toContain('高速通信规程限值表');
+      expect(JSON.stringify(tblRead.body.node.ir.rows[1].cells[1])).toContain('高速通信规程—20');
+
+      // 模板单步回退到 apply_template_operations(patch_table) 之前的状态，再实例化验证恢复结果
+      const reverted = await t.http
+        .post(`/api/templates/${templateId}/revert`)
+        .send({ baseRevision: 2 })
+        .expect(200);
+      expect(reverted.body.revision).toBe(3);
+      expect(reverted.body.hasPreviousContent).toBe(false);
+
+      const docAfterRevert = await mcp.call('create_document', {
+        templateId,
+        titleCn: '回退验证',
+        stdNo: '010—2026',
+      });
+      expect(docAfterRevert.isError).toBe(false);
+
+      const revertedTblRead = await mcp.call('get_node', {
+        documentId: docAfterRevert.body.documentId,
+        nodeId: 'tpl-tbl',
+      });
+      expect(revertedTblRead.isError).toBe(false);
+      expect(revertedTblRead.body.node.tableLayout).toMatchObject({
+        rowCount: 2,
+        notes: [{ index: 0, text: '模板初注' }],
+        footnotes: [{ footnoteId: 'tpl-fn-1', refCount: 1, text: '模板初脚注' }],
+      });
+      expect(revertedTblRead.body.node.tableLayout.notes).toHaveLength(1);
+      expect(revertedTblRead.body.node.ir.unit).toBeUndefined();
+      expect(JSON.stringify(revertedTblRead.body.node.ir.caption)).toContain('回退验证指标表');
     });
   });
 });

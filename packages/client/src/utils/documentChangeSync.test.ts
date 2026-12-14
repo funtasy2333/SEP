@@ -147,6 +147,18 @@ describe('订阅与清理', () => {
     sync.stop()
   })
 
+  it('preserves deletion invalidation when a later archive arrives in the same batch', async () => {
+    const gate = deferred<void>()
+    const { sync, changes } = setup({ settle: () => gate.promise })
+    latest().change({ revision: 5, source: 'human', lifecycle: 'deleted' })
+    latest().change({ revision: 6, source: 'human', lifecycle: 'restored' })
+    latest().change({ revision: 7, source: 'human', lifecycle: 'archived' })
+    gate.resolve()
+    await settleAll()
+    expect(changes).toEqual([{ revision: 7, source: 'human', lifecycle: 'restored' }])
+    sync.stop()
+  })
+
   it('生命周期事件透传给外部修改处理器', async () => {
     const { sync, changes } = setup()
     latest().change({ revision: 5, source: 'human', lifecycle: 'deleted' })

@@ -57,6 +57,17 @@ function childrenNamed(element: XmlElement, name: string): XmlElement[] {
 }
 
 describe('renderTableGrid', () => {
+  it('外框为 1 磅实线，普通内框为 0.5 磅实线', () => {
+    const tblEl = findChild(root(render(table()).xml), 'w:tbl')!
+    const borders = findChild(findChild(tblEl, 'w:tblPr')!, 'w:tblBorders')!
+    for (const side of ['top', 'left', 'bottom', 'right']) {
+      expect(findChild(borders, `w:${side}`)?.attrs).toMatchObject({ 'w:val': 'single', 'w:sz': '8' })
+    }
+    for (const side of ['insideH', 'insideV']) {
+      expect(findChild(borders, `w:${side}`)?.attrs).toMatchObject({ 'w:val': 'single', 'w:sz': '4' })
+    }
+  })
+
   it('扩展 colspan + rowspan 并在续行补齐带 gridSpan 的 vMerge 占位格', () => {
     const result = render(table())
     const tblEl = findChild(root(result.xml), 'w:tbl')!
@@ -100,20 +111,23 @@ describe('renderTableGrid', () => {
     expect(findChild(findChild(childrenNamed(tblEl, 'w:tr')[0]!, 'w:trPr')!, 'w:tblHeader')).toBeDefined()
   })
 
-  it('多个表头行都会重复，只有表头末行画粗下边框', () => {
+  it('多个表头行都会重复，粗线只沿表头区域外沿', () => {
     const result = render(table({
       headerRowCount: 2,
       rows: [
-        { id: 'h1', cells: [cell('h1c', '分组', { header: true })] },
-        { id: 'h2', cells: [cell('h2c', '单位', { header: true })] },
-        { id: 'body', cells: [cell('bodyc', '12')] },
+        { id: 'h1', cells: [cell('h1c', '分组', { header: true }), cell('h1d', '判定', { header: true })] },
+        { id: 'h2', cells: [cell('h2c', '单位', { header: true }), cell('h2d', '范围', { header: true })] },
+        { id: 'body', cells: [cell('bodyc', '项目', { header: true }), cell('bodyd', '12')] },
       ],
     }))
     const rows = childrenNamed(findChild(root(result.xml), 'w:tbl')!, 'w:tr')
     expect(rows.map((row) => findChild(findChild(row, 'w:trPr')!, 'w:tblHeader') !== undefined)).toEqual([true, true, false])
     expect(rows.every((row) => findChild(findChild(row, 'w:trPr')!, 'w:cantSplit') !== undefined)).toBe(true)
-    expect(findChild(findChild(childrenNamed(rows[0]!, 'w:tc')[0]!, 'w:tcPr')!, 'w:tcBorders')).toBeUndefined()
-    expect(findChild(findChild(childrenNamed(rows[1]!, 'w:tc')[0]!, 'w:tcPr')!, 'w:tcBorders')).toBeDefined()
+    const borders = rows.map(row => childrenNamed(row, 'w:tc').map(tc => {
+      const cellBorders = findChild(findChild(tc, 'w:tcPr')!, 'w:tcBorders')
+      return ['top', 'left', 'bottom', 'right'].filter(side => cellBorders && findChild(cellBorders, `w:${side}`))
+    }))
+    expect(borders).toEqual([[['top'], ['top']], [['bottom'], ['bottom']], [[], []]])
   })
 
   it('表格内没有表题行：第 1 行即首个表头行，tblHeader 只设在前 headerRowCount 行，逐行跨页', () => {
@@ -128,7 +142,7 @@ describe('renderTableGrid', () => {
     expect(xml).not.toContain('SesTblCap')
   })
 
-  it('strongTopBorder 给第 1 行（首个表头行）写粗上边框，使跨页重复的表头保留外框；缺省不写', () => {
+  it('表头始终带粗上边框，strongTopBorder 也可为无表头的首行补粗上边框', () => {
     const topBorder = (xml: string) => {
       const rows = childrenNamed(findChild(root(xml), 'w:tbl')!, 'w:tr')
       return childrenNamed(rows[0]!, 'w:tc').map((tc) => {
@@ -138,9 +152,9 @@ describe('renderTableGrid', () => {
     }
     const strong = topBorder(render(table(), undefined, undefined, true).xml)
     expect(strong).toHaveLength(2)
-    expect(strong.every((attrs) => attrs?.['w:sz'] === '6' && attrs['w:val'] === 'single')).toBe(true)
-    // 缺省时首行没有上边框覆盖（沿用 tblBorders 外框）。
-    const plain = topBorder(render(table(), undefined, undefined, false).xml)
+    expect(strong.every((attrs) => attrs?.['w:sz'] === '8' && attrs['w:val'] === 'single')).toBe(true)
+    // 无表头且未要求显式上边框时，沿用 tblBorders 外框。
+    const plain = topBorder(render(table({ headerRowCount: 0, rows: [{ id: 'body', cells: [cell('plain', '正文')] }] }), undefined, undefined, false).xml)
     expect(plain.every((attrs) => attrs === undefined)).toBe(true)
   })
 
@@ -151,15 +165,13 @@ describe('renderTableGrid', () => {
     const rows = childrenNamed(tblEl, 'w:tr')
     expect(rows).toHaveLength(3)
     const lastHeaderCellPr = findChild(childrenNamed(rows[0]!, 'w:tc')[1]!, 'w:tcPr')!
-    expect(findChild(lastHeaderCellPr, 'w:tcBorders')?.children[0]).toMatchObject({
-      kind: 'element', name: 'w:bottom', attrs: { 'w:sz': '6' },
-    })
+    expect(findChild(findChild(lastHeaderCellPr, 'w:tcBorders')!, 'w:bottom')?.attrs).toMatchObject({ 'w:sz': '8' })
     const noteCells = childrenNamed(rows[2]!, 'w:tc')
     expect(noteCells).toHaveLength(1)
     const notePr = findChild(noteCells[0]!, 'w:tcPr')!
     expect(findChild(notePr, 'w:gridSpan')?.attrs).toEqual({ 'w:val': '3' })
     expect(findChild(notePr, 'w:tcBorders')?.children[0]).toMatchObject({
-      kind: 'element', name: 'w:top', attrs: { 'w:sz': '6' },
+      kind: 'element', name: 'w:top', attrs: { 'w:sz': '8' },
     })
     expect(noteCells[0]!.children.some((child) => child.kind === 'element' && child.name === 'w:p')).toBe(true)
   })
@@ -176,12 +188,18 @@ describe('renderTableGrid', () => {
     const footnotePr = findChild(footnoteCell, 'w:tcPr')!
     expect(findChild(notePr, 'w:gridSpan')?.attrs).toEqual({ 'w:val': '3' })
     expect(findChild(notePr, 'w:tcMar')).toBeUndefined()
+    for (const cellPr of [notePr, footnotePr]) {
+      const borders = findChild(cellPr, 'w:tcBorders')!
+      for (const side of ['top', 'left', 'bottom', 'right']) {
+        expect(findChild(borders, `w:${side}`)?.attrs).toMatchObject({ 'w:val': 'single', 'w:sz': '8' })
+      }
+    }
     expect(findChild(footnotePr, 'w:gridSpan')?.attrs).toEqual({ 'w:val': '3' })
     expect(findChild(findChild(footnotePr, 'w:tcMar')!, 'w:left')?.attrs).toEqual({ 'w:w': '0', 'w:type': 'dxa' })
     expect(xml.indexOf('表注')).toBeLessThan(xml.indexOf('表脚注内容'))
   })
 
-  it.each(['absent', 'whitespace', 'empty-callback', 'with-notes'])('表脚注上边框按实际前置表注决定粗细：%s', (scenario) => {
+  it.each(['absent', 'whitespace', 'empty-callback', 'with-notes'])('表脚注上边框始终为 1 磅实线：%s', (scenario) => {
     const note = '<w:p><w:r><w:t>表注</w:t></w:r></w:p>'
     const footnote = '<w:p><w:pPr><w:pStyle w:val="SesTableFootnote"/></w:pPr><w:r><w:t>表脚注</w:t></w:r></w:p>'
     const notesXml = scenario === 'with-notes' ? note : scenario === 'whitespace' ? '  \n  ' : scenario === 'empty-callback' ? () => ' \n ' : undefined
@@ -193,7 +211,7 @@ describe('renderTableGrid', () => {
     expect(rows).toHaveLength(scenario === 'with-notes' ? 4 : 3)
     const finalCellPr = findChild(childrenNamed(rows[rows.length - 1]!, 'w:tc')[0]!, 'w:tcPr')!
     expect(findChild(findChild(finalCellPr, 'w:tcBorders')!, 'w:top')?.attrs).toMatchObject({
-      'w:val': 'single', 'w:sz': scenario === 'with-notes' ? '2' : '6',
+      'w:val': 'single', 'w:sz': '8',
     })
     expect(findChild(finalCellPr, 'w:gridSpan')?.attrs).toEqual({ 'w:val': '3' })
     expect(findChild(findChild(finalCellPr, 'w:tcMar')!, 'w:left')?.attrs).toEqual({ 'w:w': '0', 'w:type': 'dxa' })
@@ -229,17 +247,25 @@ describe('renderTableGrid', () => {
     })
   })
 
-  it('空单元格输出一字线，空内容和数字按居中段落处理', () => {
+  it('空表头、空数据格和补齐的网格占位格都保留空段落', () => {
     expect(tableCellParagraphStyle(cell('empty', ''))).toBe('SesTableCenter')
     expect(tableCellParagraphStyle(cell('decimal', '1.25 ± 0.2'))).toBe('SesTableCenter')
     expect(tableCellParagraphStyle(cell('words', '材料名称'))).toBe('SesTableText')
-    const rendered = render(table({ rows: [{ id: 'r', cells: [cell('empty', '')] }] }))
-    expect(rendered.xml).toContain('—')
-    const uneven = render(table({ rows: [
-      { id: 'wide', cells: [cell('a', '一'), cell('b', '二')] },
-      { id: 'short', cells: [cell('c', '三')] },
+    const { xml } = render(table({ rows: [
+      { id: 'wide', cells: [cell('header-empty', '', { header: true }), cell('header-2', '列 2', { header: true })] },
+      { id: 'short', cells: [cell('data-empty', '')] },
     ] }))
-    expect(uneven.xml).toContain('<w:pStyle w:val="SesTableCenter"/></w:pPr><w:r><w:t xml:space="preserve">—</w:t>')
+    const rows = childrenNamed(findChild(root(xml), 'w:tbl')!, 'w:tr')
+    const headerParagraph = findChild(childrenNamed(rows[0]!, 'w:tc')[0]!, 'w:p')!
+    expect(findChild(findChild(headerParagraph, 'w:pPr')!, 'w:pStyle')?.attrs['w:val']).toBe('SesTableHeader')
+    expect(findChild(headerParagraph, 'w:r')).toBeUndefined()
+    const dataCells = childrenNamed(rows[1]!, 'w:tc')
+    expect(dataCells).toHaveLength(2)
+    for (const cell of dataCells) {
+      const paragraph = findChild(cell, 'w:p')!
+      expect(findChild(findChild(paragraph, 'w:pPr')!, 'w:pStyle')?.attrs['w:val']).toBe('SesTableCenter')
+      expect(findChild(paragraph, 'w:r')).toBeUndefined()
+    }
   })
 
   it('IR 没有行时仍生成带单行占位的合法 w:tbl', () => {
@@ -281,5 +307,62 @@ describe('自定义列宽到Word网格', () => {
   it('超出版心的完整列宽按比例适配横排，网格与表宽一致', () => {
     const ir = table({ orientation: 'landscape', rows: [{ id: 'r', cells: [cell('a', '甲', { columnWidths: [400] }), cell('b', '乙', { columnWidths: [800] }), cell('c', '丙', { columnWidths: [1200] })] }] })
     expect(gridWidths(render(ir).xml)).toEqual([2381, 4762, 7144])
+  })
+})
+
+describe('单元格垂直对齐（默认居中与优先级）', () => {
+  const vAlignOf = (tc: XmlElement) =>
+    findChild(findChild(tc, 'w:tcPr')!, 'w:vAlign')?.attrs['w:val']
+
+  it('未显式指定时，表头、普通数据格及补齐空占位格均输出垂直居中 w:vAlign="center"', () => {
+    const ir = table({
+      rows: [
+        { id: 'h', cells: [cell('h1', '表头1', { header: true }), cell('h2', '表头2', { header: true })] },
+        { id: 'd', cells: [cell('d1', '文本')] }, // 缺第 2 列由 filler 补齐
+      ],
+    })
+    const xml = render(ir).xml
+    const tbl = findChild(root(xml), 'w:tbl')!
+    const rows = childrenNamed(tbl, 'w:tr')
+    expect(rows.map((trEl) => childrenNamed(trEl, 'w:tc').map(vAlignOf))).toEqual([
+      ['center', 'center'],
+      ['center', 'center'],
+    ])
+    assertChildOrder({
+      parts: { 'word/document.xml': `<w:document xmlns:w="${W_NS}"><w:body>${xml}</w:body></w:document>` },
+      binaries: {},
+      warnings: [],
+    })
+  })
+
+  it('尊重显式 verticalAlign 优先级：cell > row > column > table', () => {
+    const ir = table({
+      headerRowCount: 0,
+      style: { verticalAlign: 'bottom' },
+      columns: [{ verticalAlign: 'top' }, {}],
+      rows: [
+        {
+          id: 'r1',
+          style: { verticalAlign: 'middle' },
+          cells: [
+            cell('c11', '单元格覆盖', { style: { verticalAlign: 'bottom' } }),
+            cell('c12', '继承行'),
+          ],
+        },
+        {
+          id: 'r2',
+          cells: [
+            cell('c21', '继承列'),
+            cell('c22', '继承表'),
+          ],
+        },
+      ],
+    })
+    const tbl = findChild(root(render(ir).xml), 'w:tbl')!
+    const rows = childrenNamed(tbl, 'w:tr')
+    expect(rows.map((trEl) => childrenNamed(trEl, 'w:tc').map(vAlignOf))).toEqual([
+      ['bottom', 'center'],
+      ['top', 'bottom'],
+    ])
   })
 })

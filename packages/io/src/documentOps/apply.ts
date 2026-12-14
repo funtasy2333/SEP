@@ -10,7 +10,6 @@
  * nodeId 生成器可注入。
  */
 
-import katex from 'katex'
 import {
   describeAuthoringContext,
   fragmentContextRules,
@@ -31,11 +30,12 @@ import {
   analyzeReplaceability, buildInspectEnv, idsOutsideSubtree, RESERVED_IDS, usedIdsOf,
 } from './inspect'
 import {
-  CONTAINER_LABELS, firstBodyIndex, findEnclosingAddressable, indexDocument, isIntroductionClause, kindAllowedIn, KIND_LABELS,
-  nodeAtPath, parentPathOf, pathKey, rootInsertIndex, spliceAt, subtreeIds,
+  collectPmNodeIds, CONTAINER_LABELS, firstBodyIndex, findEnclosingAddressable, indexDocument, isIntroductionClause,
+  kindAllowedIn, KIND_LABELS, nodeAtPath, parentPathOf, pathKey, rootInsertIndex, spliceAt, subtreeIds,
   type DocIndex, type LocatedNode,
 } from './locator'
 import { parseOperations } from './operations'
+import { executeTablePatches, inlineFormulaLatexIssues } from './patchTable'
 import {
   DOCUMENT_CONTAINERS,
   type ApplyDocumentOperationsOptions,
@@ -48,6 +48,7 @@ import {
   type DocumentProblem,
   type InsertPosition,
   type OperationEffect,
+  type PatchTableOperation,
 } from './types'
 
 /** 参考文献容器新建时的标题，与 irToPm 一致。 */
@@ -284,37 +285,44 @@ function syncClauseTitles(node: PMJsonNode): PMJsonNode {
   }
 }
 
-/**
- * 行内公式（式中符号）的 LaTeX 必须能被 KaTeX 解析：导出端的 PDF 预渲染与 DOCX OMML 转换都基于 KaTeX，
- * 写入时拦截，避免坏符号进入文档后才在出件时降级。
- */
-function inlineFormulaLatexIssues(nodes: unknown, rootPath: string): { path: string; reason: string; nodeId?: string }[] {
-  const issues: { path: string; reason: string; nodeId?: string }[] = []
-  const visit = (value: unknown, path: string): void => {
-    if (Array.isArray(value)) {
-      value.forEach((item, index) => visit(item, `${path}[${index}]`))
-      return
-    }
-    if (value === null || typeof value !== 'object') return
-    const record = value as Record<string, unknown>
-    const formula = record.formula as { id?: unknown; latex?: unknown } | undefined
-    if (typeof record.text === 'string' && formula && typeof formula === 'object' && typeof formula.latex === 'string') {
-      try {
-        katex.renderToString(formula.latex, { displayMode: false, throwOnError: true, strict: 'ignore' })
-      } catch (error) {
-        const detail = error instanceof Error ? error.message.replace(/^KaTeX parse error:\s*/, '') : String(error)
-        issues.push({
-          path: `${path}.formula.latex`,
-          reason: `行内公式的 LaTeX 无法被 KaTeX 解析：${detail}`,
-          ...(typeof formula.id === 'string' ? { nodeId: formula.id } : {}),
-        })
-      }
-      return
-    }
-    for (const [key, child] of Object.entries(record)) visit(child, `${path}.${key}`)
+function runPatchTable(doc: PMJsonNode, op: PatchTableOperation, i: number, generateId: () => string): OpResult {
+  const index = indexDocument(doc)
+  const found = locateNode(index, op.nodeId, i, `operations[${i}].nodeId`)
+  if (!found.ok) return fail(found.issue)
+  const located = found.value
+  if (located.kind !== 'table') {
+    return fail(issueOf(
+      i,
+      `operations[${i}].nodeId`,
+      'not-a-table',
+      `「${op.nodeId}」是${KIND_LABELS[located.kind]}，不是表格；patch_table 只能用于表格节点`,
+      op.nodeId,
+    ))
   }
-  visit(nodes, rootPath)
-  return issues
+  const usedIds = new Set(usedIdsOf(doc, pmToIr(doc).doc))
+  const patched = executeTablePatches(located.node, op.patches, {
+    opIndex: i,
+    nodeId: op.nodeId,
+    usedIds,
+    reservedIds: RESERVED_ID_SET,
+    generateId,
+  })
+  if (!patched.ok) return fail(...patched.issues)
+  const nextDoc = spliceAt(doc, parentPathOf(located), located.pmIndex, 1, [patched.stdTable])
+  return {
+    ok: true,
+    doc: nextDoc,
+    effect: {
+      index: i,
+      op: 'patch_table',
+      inserted: [],
+      removed: [],
+      moved: [],
+      patched: [op.nodeId],
+      ...(patched.addedFootnoteIds.length > 0 ? { addedFootnoteIds: patched.addedFootnoteIds } : {}),
+    },
+    warnings: [],
+  }
 }
 
 function buildFragment(
@@ -633,6 +641,7 @@ function execute(doc: PMJsonNode, op: DocumentOperation, i: number, generateId: 
     case 'replace': return runReplace(doc, op, i, generateId)
     case 'delete': return runDelete(doc, op, i)
     case 'move': return runMove(doc, op, i, generateId)
+    case 'patch_table': return runPatchTable(doc, op, i, generateId)
   }
 }
 
@@ -765,10 +774,36 @@ export function applyDocumentOperations(
     doc = { ...doc, attrs: { ...doc.attrs, extensionVersion: 1 } }
   }
 
+  let cachedDoc: PMJsonNode | undefined
+  const patchedNodeDescendants = new Map<string, Set<string>>()
+  const isInPatchedTable = (patchedId: string, targetId: string): boolean => {
+    if (cachedDoc !== doc) {
+      cachedDoc = doc
+      patchedNodeDescendants.clear()
+    }
+    let ids = patchedNodeDescendants.get(patchedId)
+    if (!ids) {
+      const located = indexDocument(doc).byId.get(patchedId)
+      ids = located ? collectPmNodeIds(located.node) : new Set<string>()
+      patchedNodeDescendants.set(patchedId, ids)
+    }
+    return ids.has(targetId)
+  }
+
   const attribute = (nodeId: string | undefined): number | undefined => {
     if (!nodeId) return undefined
     let found: number | undefined
-    for (const effect of effects) if (effect.inserted.includes(nodeId) || effect.moved.includes(nodeId)) found = effect.index
+    for (const effect of effects) {
+      if (
+        effect.inserted.includes(nodeId)
+        || effect.moved.includes(nodeId)
+        || effect.patched?.includes(nodeId)
+        || effect.addedFootnoteIds?.includes(nodeId)
+        || effect.patched?.some(patchedId => isInPatchedTable(patchedId, nodeId))
+      ) {
+        found = effect.index
+      }
+    }
     return found
   }
 

@@ -2,11 +2,18 @@
 import { createApp, h, nextTick } from 'vue'
 import ElementPlus, { ElMessage } from 'element-plus'
 import { getSchema } from '@tiptap/core'
+import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PMJsonNode } from '@ses/shared'
+import { getBuiltinTemplate, type PMJsonNode } from '@ses/shared'
 import EditorView from './EditorView.vue'
 import { createEditorExtensions } from '../extensions/editorExtensions'
 import { checkExportGuard } from '@ses/io'
+
+// Retain the future PDF flow tests; the disabled default is covered separately.
+vi.mock('@ses/shared', async importOriginal => ({
+  ...await importOriginal<typeof import('@ses/shared')>(),
+  PDF_EXPORT_ENABLED: true,
+}))
 
 const mocks = vi.hoisted(() => ({
   store: {
@@ -23,6 +30,7 @@ const mocks = vi.hoisted(() => ({
     createDocument: vi.fn(),
   },
   documentApiUpdate: vi.fn(),
+  readExportCoverLayout: vi.fn(),
   exportPdf: vi.fn(),
   fetchVersions: vi.fn(),
   editor: null as any,
@@ -36,6 +44,7 @@ vi.mock('@/stores/version', () => ({ useVersionStore: () => ({ fetchVersions: mo
 vi.mock('@/api/document', () => ({
   documentApi: { update: mocks.documentApiUpdate, exportPdf: mocks.exportPdf },
 }))
+vi.mock('@/api/template', () => ({ templateApi: { readExportCoverLayout: mocks.readExportCoverLayout } }))
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: (guard: () => Promise<boolean> | boolean) => { mocks.routeGuard = guard },
   useRoute: () => ({ params: { id: '17' } }),
@@ -181,6 +190,7 @@ async function mountEditor(content = canonicalFixture()) {
   mocks.store.createDocument.mockReset()
   mocks.documentApiUpdate.mockReset()
   mocks.exportPdf.mockReset()
+  mocks.readExportCoverLayout.mockReset()
   mocks.fetchVersions.mockReset().mockResolvedValue([])
   mocks.routerPush.mockReset()
   mocks.editor = null
@@ -222,6 +232,43 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   document.body.innerHTML = ''
+})
+
+it.each([
+  { uid: 'template-uid', notice: '新封面声明', request: true },
+  { uid: getBuiltinTemplate('builtin:national')!.uid, notice: '旧封面声明', request: false },
+  { uid: 'offline-template-uid', notice: '旧封面声明', request: true, offline: true },
+])('DOCX uses the correct layout for $uid while exporting unsaved editor content', async ({ uid, notice, request, offline }) => {
+  const view = await mountEditor()
+  const download = vi.mocked(URL.createObjectURL)
+  const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close() {} }))
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  mocks.store.currentDocument.meta.sourceTemplateUid = uid
+  mocks.store.currentDocument.meta.coverLayout = { notice: { text: '旧封面声明', position: 'above_dates' } }
+  if (offline) mocks.readExportCoverLayout.mockRejectedValue(new Error('Network Error'))
+  else mocks.readExportCoverLayout.mockResolvedValue({ notice: { text: '新封面声明', position: 'above_dates' } })
+  try {
+    view.editor.commands.insertContent('浏览器中的未保存正文')
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="导出"]')?.click()
+    await flush()
+    const card = [...document.body.querySelectorAll<HTMLButtonElement>('.export-card')]
+      .find(candidate => candidate.textContent?.includes('DOCX'))
+    expect(card).toBeDefined()
+    card!.click()
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce())
+    if (request) expect(mocks.readExportCoverLayout).toHaveBeenCalledWith(uid)
+    else expect(mocks.readExportCoverLayout).not.toHaveBeenCalled()
+    const blob = download.mock.calls[0]![0] as Blob
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const xml = await zip.file('word/document.xml')!.async('string')
+    expect(xml).toContain(notice)
+    expect(xml).not.toContain(notice === '旧封面声明' ? '新封面声明' : '旧封面声明')
+    expect(xml).toContain('浏览器中的未保存正文')
+    if (offline) expect(warning).toHaveBeenCalledWith(expect.stringContaining('使用文档保存的版式'))
+    else expect(warning).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
 })
 
 describe('EditorView PDF 导出（服务端按文档 id 导出）', () => {
@@ -340,25 +387,27 @@ describe('EditorView PDF 导出（服务端按文档 id 导出）', () => {
     }
   })
 
-  it('服务端拒绝（422 导出前检查未通过 / 503 缺依赖 / 500）时显示原因，不下载', async () => {
-    for (const message of ['导出被阻止：脚注未定义', 'PDF 导出不可用：服务端 IR→HTML→PDF 管线缺少依赖：poppler', 'PDF 导出失败：vivliostyle 退出码 1']) {
-      const view = await mountEditor()
-      const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => undefined as any)
-      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
-      mocks.exportPdf.mockRejectedValueOnce(new Error(message))
-      try {
-        const card = await openPdfExport(view)
-        card?.click()
-        await flush()
-        expect(anchorClick).not.toHaveBeenCalled()
-        expect(error).toHaveBeenCalledOnce()
-        expect(String(error.mock.calls[0]?.[0])).toContain(message)
-        expect(String(error.mock.calls[0]?.[0])).toContain('PDF 导出失败：')
-        expect(document.body.textContent).toContain(message)
-      } finally {
-        view.unmount()
-        vi.restoreAllMocks()
-      }
+  it.each([
+    { status: 422, message: '导出被阻止：脚注未定义' },
+    { status: 503, message: 'PDF 导出不可用：服务端 IR→HTML→PDF 管线缺少依赖：poppler' },
+    { status: 500, message: 'PDF 导出失败：vivliostyle 退出码 1' },
+  ])('服务端拒绝（$status）时显示原因，不下载', async ({ message }) => {
+    const view = await mountEditor()
+    const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => undefined as any)
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    mocks.exportPdf.mockRejectedValueOnce(new Error(message))
+    try {
+      const card = await openPdfExport(view)
+      card?.click()
+      await flush()
+      expect(anchorClick).not.toHaveBeenCalled()
+      expect(error).toHaveBeenCalledOnce()
+      expect(String(error.mock.calls[0]?.[0])).toContain(message)
+      expect(String(error.mock.calls[0]?.[0])).toContain('PDF 导出失败：')
+      expect(document.body.textContent).toContain(message)
+    } finally {
+      view.unmount()
+      vi.restoreAllMocks()
     }
   })
 

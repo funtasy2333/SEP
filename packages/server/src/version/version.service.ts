@@ -5,9 +5,11 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
+import { detectLegacyXml46687, parseXml46687, validateXml46687 } from '@ses/shared';
 import { EntityManager, IsNull, Repository } from 'typeorm';
 import { WriteCoordinator } from '../common/write-coordinator';
 import { DocumentEntity } from '../document/document.entity';
+import { archivedConflict } from '../document/document.service';
 import { VERSION_SOURCES, VersionEntity } from './version.entity';
 
 /** client（写入方标识）的最大长度；operations 接口的 client 字段沿用同一上限。 */
@@ -15,13 +17,17 @@ export const MAX_CLIENT_LENGTH = 200;
 
 /**
  * 下一个版本号，规则与 client 的 `getNextVersionNo`（stores/version.ts）一致：
- * 取最新一条版本的 `major.minor`，minor 加 1；还没有版本时为 `1.0`。
+ * 取最新一条版本的 `major.minor`：同阶段 minor 加 1，阶段变化时 major 加 1 并重置 minor；还没有版本时为 `1.0`。
  * 修改这里时必须同步 client。
  */
-export function nextVersionNo(latestVersionNo: string | undefined): string {
-  if (latestVersionNo === undefined) return '1.0';
-  const parts = latestVersionNo.split('.');
+export function nextVersionNo(
+  latest: { versionNo: string; stage: string } | undefined,
+  nextStage: string,
+): string {
+  if (latest === undefined) return '1.0';
+  const parts = latest.versionNo.split('.');
   const major = parseInt(parts[0]) || 1;
+  if (nextStage !== latest.stage) return `${major + 1}.0`;
   const minor = (parseInt(parts[1]) || 0) + 1;
   return `${major}.${minor}`;
 }
@@ -127,6 +133,19 @@ export class VersionService {
     ) {
       throw new BadRequestException('baseContent 必须是 JSON 对象');
     }
+    if (data.xml != null) {
+      if (typeof data.xml !== 'string') {
+        throw new BadRequestException('XML 快照必须是字符串');
+      }
+      const parsed = parseXml46687(data.xml);
+      if (!parsed.tree) {
+        throw new BadRequestException(`XML 快照无效：${parsed.problems[0]?.message}`);
+      }
+      const legacy = detectLegacyXml46687(parsed.tree).find(problem => problem.severity === 'error');
+      if (legacy) throw new BadRequestException(legacy.message);
+      const invalid = validateXml46687(parsed.tree).problems.find(problem => problem.severity === 'error');
+      if (invalid) throw new BadRequestException(`XML 快照不符合 GB/T 46687.2—2026：${invalid.message}`);
+    }
     // 仅复制 API 允许的字段，尤其忽略 id/createdAt/document，避免客户端显式 id 触发 upsert。
     const version = this.versionRepo.create({
       uid: randomUUID(),
@@ -141,11 +160,13 @@ export class VersionService {
       baseContent: data.baseContent,
     });
     return this.writes.run(async () => {
-      const active = await this.documentRepo.exist({
+      const active = await this.documentRepo.findOne({
         where: { id: data.documentId, deletedAt: IsNull() },
+        select: { id: true, archivedAt: true },
       });
       if (!active)
         throw new NotFoundException(`Document #${data.documentId} not found`);
+      if (active.archivedAt) throw archivedConflict();
       return this.versionRepo.save(version);
     });
   }
@@ -167,12 +188,12 @@ export class VersionService {
     const latest = await repo.findOne({
       where: { documentId: input.documentId },
       order: { createdAt: 'DESC', id: 'DESC' },
-      select: { id: true, versionNo: true },
+      select: { id: true, versionNo: true, stage: true },
     });
     const version = repo.create({
       uid: randomUUID(),
       documentId: input.documentId,
-      versionNo: nextVersionNo(latest?.versionNo),
+      versionNo: nextVersionNo(latest ?? undefined, input.stage),
       stage: input.stage,
       content: input.content,
       baseContent: input.baseContent,

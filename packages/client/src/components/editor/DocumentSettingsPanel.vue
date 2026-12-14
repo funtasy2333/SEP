@@ -1,5 +1,5 @@
 <template>
-  <main class="settings-page ses-scroll" aria-label="文件设置">
+  <main ref="pageRef" class="settings-page ses-scroll" aria-label="文件设置">
     <div class="settings-layout">
       <aside class="settings-rail">
         <div class="rail-heading">
@@ -26,7 +26,7 @@
         </div>
       </aside>
 
-      <div class="settings-scroll" @scroll="onScroll">
+      <div ref="scrollContainerRef" class="settings-scroll">
         <header class="settings-heading">
           <div>
             <div class="settings-eyebrow">DOCUMENT PROFILE</div>
@@ -42,10 +42,16 @@
           <div class="preview-topline"><span>封面预览</span><span class="preview-live"><i />实时更新</span></div>
           <div class="preview-content">
             <div class="preview-main">
-              <div class="preview-standard-no">{{ draft.standardNo.trim() || '标准编号待填写' }}</div>
+              <div class="preview-standard-no">
+                <div v-for="(line, index) in previewStandardNumbers" :key="index">{{ line }}</div>
+                <div v-if="!previewStandardNumbers.length">标准编号待填写</div>
+              </div>
               <div v-if="coverDesignationPreview" class="preview-designation">{{ coverDesignationPreview }}</div>
               <div class="preview-title-cn">{{ draft.titleCn.trim() || '请输入标准中文名称' }}</div>
               <div class="preview-title-en">{{ draft.titleEn.trim() || 'English title (optional)' }}</div>
+              <div v-if="previewIssuers.length" class="preview-issuer">
+                <div v-for="(line, index) in previewIssuers" :key="index">{{ line }}</div>
+              </div>
             </div>
             <div class="preview-details">
               <span class="preview-type">{{ typeName }}</span>
@@ -58,7 +64,7 @@
           </div>
         </section>
 
-        <el-form :model="draft" label-position="top" class="settings-form" @submit.prevent="emit('save')">
+        <el-form :model="draft" label-position="top" class="settings-form" @submit.prevent="handleSaveSubmit">
           <section id="settings-basic" class="settings-card" aria-labelledby="settings-basic-title">
             <header class="card-heading">
               <span class="card-number">01</span>
@@ -105,11 +111,13 @@
               <el-form-item label="标准编号" class="field-span-2">
                 <el-input
                   v-model="draft.standardNo"
+                  type="textarea"
+                  :autosize="{ minRows: 1, maxRows: 6 }"
                   :disabled="saving"
                   placeholder="填写完整编号，如 GB/T 12345—2026"
                   aria-label="完整标准编号"
                 />
-                <div class="field-hint">按正式编号完整填写；系统不会推测编号或年份。</div>
+                <div class="field-hint">联合发布时，每行填写一个完整标准编号。</div>
               </el-form-item>
 
             </div>
@@ -123,12 +131,22 @@
             </header>
             <div class="field-grid">
               <el-form-item label="ICS 分类号">
-                <el-input v-model="draft.icsCode" :disabled="saving" placeholder="如 35.240.99" aria-label="ICS 分类号" />
-                <div class="field-hint">国际标准分类号</div>
+                <StandardClassificationSelect
+                  v-model="draft.icsCode"
+                  scheme="ics"
+                  :disabled="saving"
+                  aria-label="ICS 分类号"
+                  test-id="settings-ics-select"
+                />
               </el-form-item>
               <el-form-item label="CCS 分类号">
-                <el-input v-model="draft.ccsCode" :disabled="saving" placeholder="如 L 70" aria-label="CCS 分类号" />
-                <div class="field-hint">中国标准文献分类号</div>
+                <StandardClassificationSelect
+                  v-model="draft.ccsCode"
+                  scheme="ccs"
+                  :disabled="saving"
+                  aria-label="CCS 分类号"
+                  test-id="settings-ccs-select"
+                />
               </el-form-item>
               <el-form-item label="文档阶段" class="field-span-2">
                 <el-select v-model="draft.stage" :disabled="saving" class="full-width" aria-label="文档阶段">
@@ -155,11 +173,31 @@
             </header>
             <div class="field-grid">
               <el-form-item label="发布日期">
-                <el-input v-model="draft.publishDate" :disabled="saving" placeholder="如 2026-10-01；未知时留空" aria-label="发布日期" />
+                <StandardDateInput
+                  v-model="draft.publishDate"
+                  label="发布日期"
+                  :disabled="saving"
+                  test-id-prefix="publish-date"
+                  @validation-change="publishDateValidation = $event"
+                />
               </el-form-item>
               <el-form-item label="实施日期">
-                <el-input v-model="draft.implementDate" :disabled="saving" placeholder="如 2027-04-01；未知时留空" aria-label="实施日期" />
+                <StandardDateInput
+                  v-model="draft.implementDate"
+                  label="实施日期"
+                  :disabled="saving"
+                  test-id-prefix="implement-date"
+                  @validation-change="implementDateValidation = $event"
+                />
               </el-form-item>
+              <div
+                v-if="dateOrderWarning"
+                class="field-span-2 date-order-warning"
+                role="status"
+                data-testid="date-order-warning"
+              >
+                发布日期（{{ draft.publishDate }}）晚于实施日期（{{ draft.implementDate }}），请确认日期先后顺序。
+              </div>
               <el-form-item label="代替标准" class="field-span-2">
                 <el-input v-model="draft.replaces" :disabled="saving" placeholder="填写被代替的标准编号；没有时留空" aria-label="代替标准" />
               </el-form-item>
@@ -186,7 +224,8 @@
                 <el-input v-model="draft.technicalCommittee" :disabled="saving" placeholder="归口单位或技术委员会；没有时留空" aria-label="归口单位" />
               </el-form-item>
               <el-form-item label="发布单位" class="field-span-2">
-                <el-input v-model="draft.issuer" :disabled="saving" placeholder="标准发布单位；没有时留空" aria-label="发布单位" />
+                <el-input v-model="draft.issuer" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="saving" placeholder="标准发布单位；没有时留空" aria-label="发布单位" />
+                <div class="field-hint">联合发布时，每行填写一个发布单位。</div>
               </el-form-item>
               <el-form-item label="起草单位" class="field-span-2">
                 <el-input v-model="draft.applicant" :disabled="saving" placeholder="标准起草单位；没有时留空" aria-label="起草单位" />
@@ -195,14 +234,14 @@
           </section>
 
           <footer class="settings-actions">
-            <div class="action-status" :class="{ 'is-error': saveError }">
-              <el-icon v-if="saveError"><CircleCloseFilled /></el-icon>
+            <div class="action-status" :class="{ 'is-error': saveError || hasBlockingDateError }">
+              <el-icon v-if="saveError || hasBlockingDateError"><CircleCloseFilled /></el-icon>
               <el-icon v-else-if="!dirty && !saving"><CircleCheckFilled /></el-icon>
               <span>{{ statusText }}</span>
             </div>
             <div class="action-buttons">
               <el-button :disabled="saving || !dirty" @click="emit('reset')">重置为已保存内容</el-button>
-              <el-button type="primary" :loading="saving" :disabled="!dirty || !draft.titleCn.trim()" @click="emit('save')">
+              <el-button type="primary" :loading="saving" :disabled="!dirty || !draft.titleCn.trim() || hasBlockingDateError" @click="handleSaveSubmit">
                 <el-icon v-if="!saving"><Select /></el-icon>
                 {{ saving ? '正在保存…' : '保存设置' }}
               </el-button>
@@ -215,15 +254,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import {
   ArrowRight, Calendar, CircleCheckFilled, CircleCloseFilled, CollectionTag,
   Grid, InfoFilled, OfficeBuilding, Select, Setting,
 } from '@element-plus/icons-vue'
 import {
-  buildCoverDesignation, getCoverDesignation, getCoverDesignationName, getCoverDesignationParts,
+  buildCoverDesignation, downgradeCoverLayoutForStandardType, getCoverDesignation, getCoverDesignationName, getCoverDesignationParts, isPublishAfterImplement, metadataLines,
 } from '@ses/shared'
 import { STAGES, STAGE_LABELS, STAGE_SHORT, TYPE_DEFS, TYPE_LABELS } from '@/constants/standards'
+import StandardClassificationSelect from '@/components/StandardClassificationSelect.vue'
+import StandardDateInput, { type DateInputValidationState } from '@/components/StandardDateInput.vue'
 import StandardTypeNameInput from '@/components/StandardTypeNameInput.vue'
 import { useCoverDesignationDraft } from '@/composables/useCoverDesignationDraft'
 import type { DocumentSettingsDraft } from '@/utils/documentSettings'
@@ -247,8 +289,12 @@ const sections = [
   { id: 'settings-organizations', number: '04', label: '单位信息' },
 ]
 const activeSection = ref(sections[0].id)
+const scrollContainerRef = ref<HTMLElement | null>(null)
+const pageRef = ref<HTMLElement | null>(null)
 const knownTypes = new Set<string>(TYPE_DEFS.map((type) => type.id))
 const knownStages = new Set<string>(STAGES)
+const previewStandardNumbers = computed(() => metadataLines(props.draft.standardNo))
+const previewIssuers = computed(() => metadataLines(props.draft.issuer))
 const supportsCustomCoverDesignation = computed(() => getCoverDesignationParts(props.draft.standardType) !== undefined)
 const designationDraft = useCoverDesignationDraft({
   getDraft: () => props.draft,
@@ -271,6 +317,16 @@ const coverDesignationPreview = computed(() => {
   }
   return getCoverDesignation(coverDesignationMeta.value)
 })
+const publishDateValidation = ref<DateInputValidationState>({ valid: true, blocking: false, status: 'empty', message: '' })
+const implementDateValidation = ref<DateInputValidationState>({ valid: true, blocking: false, status: 'empty', message: '' })
+const dateOrderWarning = computed(() => isPublishAfterImplement(props.draft.publishDate, props.draft.implementDate))
+const hasBlockingDateError = computed(() => publishDateValidation.value.blocking || implementDateValidation.value.blocking)
+const firstBlockingDateError = computed(() => {
+  if (publishDateValidation.value.blocking) return `发布日期：${publishDateValidation.value.message}`
+  if (implementDateValidation.value.blocking) return `实施日期：${implementDateValidation.value.message}`
+  return ''
+})
+
 const typeName = computed(() => Object.prototype.hasOwnProperty.call(TYPE_LABELS, props.draft.standardType)
   ? TYPE_LABELS[props.draft.standardType]
   : `旧类型：${props.draft.standardType || '未设置'}`)
@@ -280,8 +336,17 @@ const stageName = computed(() => Object.prototype.hasOwnProperty.call(STAGE_LABE
 const statusText = computed(() => {
   if (props.saving) return '正在保存…'
   if (props.saveError) return '保存失败，草稿仍保留'
+  if (hasBlockingDateError.value) return '日期格式有误，请修正后再保存'
   return props.dirty ? '有尚未保存的修改' : '与已保存内容一致'
 })
+
+function handleSaveSubmit() {
+  if (hasBlockingDateError.value) {
+    ElMessage.warning(firstBlockingDateError.value)
+    return
+  }
+  emit('save')
+}
 
 function scrollToSection(id: string) {
   activeSection.value = id
@@ -290,17 +355,75 @@ function scrollToSection(id: string) {
 
 function onStandardTypeUpdate(type: string) {
   designationDraft.changeType(type)
+  const { coverLayout, downgraded } = downgradeCoverLayoutForStandardType(props.draft.coverLayout, type)
+  if (downgraded) {
+    props.draft.coverLayout = coverLayout
+    ElMessage.warning('国家标准和指导性技术文件禁止修改或替换右上角标志，已自动恢复默认标志并将徽标位置调整为左上角。')
+  }
 }
 
-function onScroll(event: Event) {
-  const container = event.currentTarget as HTMLElement
-  let current = sections[0].id
+let sectionObserver: IntersectionObserver | null = null
+let resizeObserver: ResizeObserver | null = null
+let lastBottomMargin: number | null = null
+let lastRoot: HTMLElement | null = null
+let mobileQuery: MediaQueryList | null = null
+const visibleSectionIds = new Set<string>()
+
+function syncSectionObserver(root: HTMLElement, rootHeight: number): void {
+  const bottomMargin = rootHeight > 0 ? Math.max(0, Math.floor(rootHeight * 0.75)) : 0
+  if (sectionObserver && root === lastRoot && bottomMargin === lastBottomMargin) return
+  lastRoot = root
+  lastBottomMargin = bottomMargin
+  sectionObserver?.disconnect()
+  visibleSectionIds.clear()
+  sectionObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) visibleSectionIds.add(entry.target.id)
+      else visibleSectionIds.delete(entry.target.id)
+    }
+    const lastVisible = [...sections].reverse().find((section) => visibleSectionIds.has(section.id))
+    activeSection.value = lastVisible ? lastVisible.id : sections[0].id
+  }, {
+    root,
+    rootMargin: `0px 0px -${bottomMargin}px 0px`,
+    threshold: 0,
+  })
   for (const section of sections) {
-    const element = document.getElementById(section.id)
-    if (element && element.getBoundingClientRect().top <= container.getBoundingClientRect().top + 150) current = section.id
+    const element = scrollContainerRef.value?.querySelector<HTMLElement>(`#${section.id}`)
+    if (element) sectionObserver.observe(element)
   }
-  activeSection.value = current
 }
+
+function refreshSectionObserver(): void {
+  const root = mobileQuery?.matches ? pageRef.value : scrollContainerRef.value
+  if (root) syncSectionObserver(root, root.clientHeight)
+}
+
+onMounted(() => {
+  const scrollContainer = scrollContainerRef.value
+  const page = pageRef.value
+  if (!scrollContainer || !page || typeof IntersectionObserver === 'undefined') return
+  mobileQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 760px)') : null
+  mobileQuery?.addEventListener('change', refreshSectionObserver)
+  refreshSectionObserver()
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(refreshSectionObserver)
+    resizeObserver.observe(scrollContainer)
+    resizeObserver.observe(page)
+  }
+})
+
+onBeforeUnmount(() => {
+  mobileQuery?.removeEventListener('change', refreshSectionObserver)
+  mobileQuery = null
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  sectionObserver?.disconnect()
+  sectionObserver = null
+  lastBottomMargin = null
+  lastRoot = null
+  visibleSectionIds.clear()
+})
 </script>
 
 <style scoped>
@@ -322,7 +445,7 @@ function onScroll(event: Event) {
 .rail-note { display: flex; gap: 8px; margin: 12px 2px 0; padding: 11px 10px; border: 1px solid var(--ses-line); border-radius: 9px; background: var(--ses-surface); }
 .note-icon { flex: 0 0 auto; margin-top: 1px; color: var(--ses-accent); font-size: 14px; }
 .rail-note p { margin: 0; color: var(--ses-ink-3); font-size: 10.5px; line-height: 1.65; }
-.settings-scroll { min-width: 0; min-height: 0; max-height: 100%; overflow: auto; padding: 30px clamp(18px, 4vw, 56px) 28px; scroll-behavior: smooth; }
+.settings-scroll { min-width: 0; min-height: 0; max-height: 100%; overflow: auto; scrollbar-gutter: stable; padding: 30px clamp(18px, 4vw, 56px) 28px; scroll-behavior: smooth; }
 .settings-heading { max-width: 940px; display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin: 0 auto 20px; }
 .settings-eyebrow { color: var(--ses-accent); font: 650 9.5px var(--ses-font-mono); letter-spacing: .11em; }
 .settings-heading h1 { margin: 5px 0 4px; color: var(--ses-ink); font-size: 23px; letter-spacing: -.025em; }
@@ -344,6 +467,7 @@ function onScroll(event: Event) {
 .preview-designation { max-width: min(100%, 440px); margin: 0 0 6px; color: var(--ses-ink-2); font-size: 11.5px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; word-break: break-word; }
 .preview-title-cn { max-width: 660px; color: var(--ses-ink); font-size: 17px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
 .preview-title-en { max-width: 660px; margin-top: 4px; color: var(--ses-ink-3); font: 11px/1.5 var(--ses-font-mono); overflow-wrap: anywhere; }
+.preview-issuer { margin-top: 8px; color: var(--ses-ink-3); font-size: 10.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .preview-details { flex: 0 1 180px; max-width: 180px; display: grid; justify-items: end; gap: 8px; overflow-wrap: anywhere; }
 .preview-type { max-width: 100%; padding: 4px 8px; border-radius: 5px; background: var(--ses-accent-soft); color: var(--ses-accent); font-size: 10px; font-weight: 650; overflow-wrap: anywhere; }
 .preview-stage { color: var(--ses-ink-2); font-size: 10.5px; }
@@ -362,6 +486,7 @@ function onScroll(event: Event) {
 .field-span-2 { grid-column: 1 / -1; }
 .full-width { width: 100%; }
 .field-hint { margin-top: 3px; color: var(--ses-ink-4); font-size: 10px; line-height: 1.5; }
+.date-order-warning { margin: -2px 0 12px; padding: 8px 11px; border: 1px solid color-mix(in oklch, var(--ses-warn) 45%, var(--ses-line)); border-radius: 7px; background: color-mix(in oklch, var(--ses-warn) 8%, var(--ses-surface)); color: var(--ses-warn); font-size: 11px; line-height: 1.5; }
 .type-option { display: flex; align-items: center; gap: 8px; }
 .type-option i { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: var(--ses-accent-soft); color: var(--ses-accent); font-style: normal; font-size: 10px; }
 .type-option small, .stage-option small { margin-left: auto; color: var(--ses-ink-4); font: 10px var(--ses-font-mono); }
@@ -382,6 +507,8 @@ function onScroll(event: Event) {
 :deep(.el-input__wrapper:hover), :deep(.el-select__wrapper:hover) { box-shadow: 0 0 0 1px color-mix(in oklch, var(--ses-accent) 45%, var(--ses-line)) inset; }
 :deep(.el-input__inner) { color: var(--ses-ink); font-size: 11.5px; }
 :deep(.el-input__inner::placeholder) { color: var(--ses-ink-4); }
+:deep(.el-textarea__inner) { min-height: 36px; border-radius: 7px; color: var(--ses-ink); font-size: 11.5px; box-shadow: 0 0 0 1px var(--ses-line) inset; }
+:deep(.el-textarea__inner::placeholder) { color: var(--ses-ink-4); }
 :deep(.el-button) { border-radius: 7px; font-size: 11px; }
 :deep(.el-button--primary) { --el-button-bg-color: var(--ses-accent); --el-button-border-color: var(--ses-accent); --el-button-hover-bg-color: var(--ses-accent-2); --el-button-hover-border-color: var(--ses-accent-2); }
 

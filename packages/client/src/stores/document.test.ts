@@ -13,6 +13,8 @@ vi.mock('@/api/document', () => ({
     delete: vi.fn(),
     listTrash: vi.fn(),
     restore: vi.fn(),
+    archive: vi.fn(),
+    unarchive: vi.fn(),
     permanentDelete: vi.fn(),
     emptyTrash: vi.fn(),
   },
@@ -69,6 +71,49 @@ const ok = <T>(data: T) => ({ data }) as never
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+})
+
+it('archive transitions update collection counts and current document', async () => {
+  const store = useDocumentStore() as any
+  api.list.mockResolvedValue(ok([doc(0), doc(2, { id: 8, archivedAt: '2026-01-01T00:00:00Z' } as any)]))
+  api.get.mockResolvedValue(ok(doc(0)))
+  await store.fetchDocuments()
+  await store.fetchDocument(7)
+  expect(store.activeDocuments).toHaveLength(1)
+  expect(store.archivedDocuments).toHaveLength(1)
+  ;(api as any).archive.mockResolvedValue(ok(doc(1, { archivedAt: '2026-01-02T00:00:00Z' } as any)))
+  await store.archiveDocument(7)
+  expect(store.currentDocument.archivedAt).toBeTruthy()
+  expect(store.activeDocuments).toHaveLength(0)
+  expect(store.archivedDocuments).toHaveLength(2)
+})
+
+it('a delayed archive response cannot resurrect a deleted document', async () => {
+  const store = useDocumentStore() as any
+  api.list.mockResolvedValue(ok([doc(0)]))
+  await store.fetchDocuments()
+  const pending = deferred<any>()
+  ;(api as any).archive.mockReturnValue(pending.promise)
+  api.delete.mockResolvedValue(ok(undefined))
+  const archive = store.archiveDocument(7)
+  await store.deleteDocument(7)
+  pending.resolve(ok(doc(1, { archivedAt: '2026-01-01' } as any)))
+  await archive
+  expect(store.documents).toHaveLength(0)
+})
+
+it('a delayed document read cannot overwrite a newer archive transition', async () => {
+  const store = useDocumentStore() as any
+  api.list.mockResolvedValue(ok([doc(0)]))
+  await store.fetchDocuments()
+  const pending = deferred<any>()
+  api.get.mockReturnValue(pending.promise)
+  const read = store.fetchDocument(7)
+  ;(api as any).archive.mockResolvedValue(ok(doc(1, { archivedAt: '2026-01-01' } as any)))
+  await store.archiveDocument(7)
+  pending.resolve(ok(doc(0)))
+  await read
+  expect(store.documents[0].archivedAt).toBeTruthy()
 })
 
 describe('文档 store 的 baseRevision', () => {

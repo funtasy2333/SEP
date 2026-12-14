@@ -108,6 +108,7 @@ interface PreviewBody {
   newVersions: number;
   localOnlyVersions: number;
   contentDiffers: boolean;
+  coverLayoutDiffers: boolean;
   versionNoCollisions: string[];
 }
 
@@ -649,10 +650,12 @@ describe('SES 文档包 HTTP 服务端验收', () => {
       expect(previewOnB).toEqual({
         match: null,
         inTrash: false,
+        inArchive: false,
         versionScope: 'all',
         newVersions: 3,
         localOnlyVersions: 0,
         contentDiffers: false,
+        coverLayoutDiffers: false,
         versionNoCollisions: [],
       });
       const importedB = await expectBody<ImportedDocument>(
@@ -763,10 +766,12 @@ describe('SES 文档包 HTTP 服务端验收', () => {
           revision: 0,
         },
         inTrash: false,
+        inArchive: false,
         versionScope: 'all',
         newVersions: 1,
         localOnlyVersions: 1,
         contentDiffers: true,
+        coverLayoutDiffers: false,
         versionNoCollisions: ['1.1'],
       });
 
@@ -828,7 +833,7 @@ describe('SES 文档包 HTTP 服务端验收', () => {
         (version) => version.note === '导入 .ses 文档包',
       );
       expect(importRecord).toMatchObject({
-        versionNo: '1.3',
+        versionNo: '2.2',
         stage: 'send_for_review',
         content: contentB,
         baseContent: initialContent,
@@ -843,7 +848,7 @@ describe('SES 文档包 HTTP 服务端验收', () => {
         (version) => version.uid === B_VERSION_UID,
       );
       expect(importedBVersion).toMatchObject({
-        versionNo: '1.2',
+        versionNo: '2.1',
         note: '原版本号 1.1；B 端新增版本',
         stage: 'send_for_review',
         content: contentB,
@@ -891,10 +896,12 @@ describe('SES 文档包 HTTP 服务端验收', () => {
           revision: updatedB.revision,
         },
         inTrash: false,
+        inArchive: false,
         versionScope: 'all',
         newVersions: 2,
         localOnlyVersions: 0,
         contentDiffers: false,
+        coverLayoutDiffers: false,
         versionNoCollisions: ['1.1'],
       });
       await postRaw(
@@ -921,10 +928,12 @@ describe('SES 文档包 HTTP 服务端验收', () => {
           revision: 1,
         },
         inTrash: false,
+        inArchive: false,
         versionScope: 'all',
         newVersions: 0,
         localOnlyVersions: 0,
         contentDiffers: false,
+        coverLayoutDiffers: false,
         versionNoCollisions: [],
       });
       const updatedASecondRound = await expectBody<ImportedDocument>(
@@ -1297,10 +1306,12 @@ describe('SES 文档包 HTTP 服务端验收', () => {
       ).toEqual({
         match: null,
         inTrash: false,
+        inArchive: false,
         versionScope: 'latest',
         newVersions: 0,
         localOnlyVersions: 0,
         contentDiffers: false,
+        coverLayoutDiffers: false,
         versionNoCollisions: [],
       });
 
@@ -1436,6 +1447,7 @@ describe('SES 文档包 HTTP 服务端验收', () => {
     expect(preview).toMatchObject({
       match: { id: original.id, title: '原文档标题', revision: 0 },
       inTrash: false,
+      inArchive: false,
       newVersions: 1,
       localOnlyVersions: 0,
       versionNoCollisions: ['1.0'],

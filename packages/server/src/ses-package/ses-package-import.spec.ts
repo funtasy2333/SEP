@@ -43,6 +43,7 @@ interface ImportPreviewBody {
   newVersions: number;
   localOnlyVersions: number;
   contentDiffers: boolean;
+  coverLayoutDiffers: boolean;
   versionNoCollisions: string[];
 }
 
@@ -220,10 +221,12 @@ describe('POST /api/documents/import/ses', () => {
         revision: beforeDoc.revision,
       },
       inTrash: false,
+      inArchive: false,
       versionScope: null,
       newVersions: 1,
       localOnlyVersions: 1,
       contentDiffers: false,
+      coverLayoutDiffers: false,
       versionNoCollisions: ['1.0'],
     });
 
@@ -256,12 +259,27 @@ describe('POST /api/documents/import/ses', () => {
     expect(response).toEqual({
       match: null,
       inTrash: false,
+      inArchive: false,
       versionScope: null,
       newVersions: 2,
       localOnlyVersions: 0,
       contentDiffers: false,
+      coverLayoutDiffers: false,
       versionNoCollisions: [],
     });
+  });
+
+  it('archived matches can only be imported as a new active copy', async () => {
+    const doc = await testApp.documents.create({ title: '定稿', meta: META, stage: 'working_draft', content: content('原文') });
+    await testApp.dataSource.getRepository(DocumentEntity).update(doc.id, { uid: DOC_UID });
+    await testApp.http.post(`/api/documents/${doc.id}/archive`).expect(200);
+    const preview = await expectBody<any>(postPackage(testApp, packageFixture(), 'mode=preview'), 200);
+    expect(preview).toMatchObject({ inArchive: true, inTrash: false });
+    await postPackage(testApp, packageFixture(), `mode=update&targetId=${doc.id}&baseRevision=1`).expect(409);
+    const original = await testApp.documents.findOne(doc.id);
+    expect(original.content).toEqual(content('原文'));
+    const copy = await expectBody<any>(postPackage(testApp, packageFixture(), 'mode=new'), 201);
+    expect(copy).toMatchObject({ archivedAt: null, deletedAt: null });
   });
 
   it('preview reports a matching trashed document and update refuses it', async () => {
@@ -443,6 +461,7 @@ describe('POST /api/documents/import/ses', () => {
           note: '已有身份的内容不得覆盖',
         }),
         packageVersion(ADDED_VERSION_UID, '1.0', {
+          stage: 'review_draft',
           note: '新增版本备注',
         }),
         packageVersion('a0000000-0000-4000-8000-000000000013', '8.0'),
@@ -513,7 +532,7 @@ describe('POST /api/documents/import/ses', () => {
       (version) => version.note === '导入 .ses 文档包',
     );
     expect(importRecord).toMatchObject({
-      versionNo: '2.3',
+      versionNo: '3.1',
       stage: 'review_draft',
       content: pkg.document.content,
       baseContent: localContent,
@@ -528,7 +547,7 @@ describe('POST /api/documents/import/ses', () => {
     const importedCollision = versionsAfterFirst.find(
       (version) => version.uid === ADDED_VERSION_UID,
     );
-    expect(importedCollision?.versionNo).toBe('2.2');
+    expect(importedCollision?.versionNo).toBe('3.0');
     expect(importedCollision?.note).toContain('原版本号 1.0');
     expect(importedCollision?.note).toContain('新增版本备注');
     expect(
@@ -979,5 +998,65 @@ describe('POST /api/documents/import/ses', () => {
       .set('Content-Type', SES_PACKAGE_MIME)
       .timeout({ response: 30_000 })
       .expect(200);
+  });
+
+  it('round-trips coverLayout in .ses packages, flags coverLayout-only diffs, and rejects malicious coverLayout', async () => {
+    const png =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const doc = await testApp.documents.create({
+      title: '含版式文档',
+      meta: {
+        ...META,
+        standardType: 'group',
+        coverLayout: {
+          logo: { dataUrl: png, position: 'replace_mark', widthMm: 30, heightMm: 15 },
+          notice: { text: '初始声明', position: 'above_dates' },
+        },
+      },
+      stage: 'working_draft',
+      content: content('版式正文'),
+    });
+
+    const exported = await testApp.http
+      .get(`/api/documents/${doc.id}/export/ses`)
+      .expect(200);
+    const pkg = JSON.parse(exported.text) as ReturnType<typeof packageFixture>;
+    expect((pkg.document.meta as Record<string, any>).coverLayout.notice.text).toBe('初始声明');
+
+    // Key order alone does not count as a change.
+    const layout = (pkg.document.meta as Record<string, any>).coverLayout;
+    (pkg.document.meta as Record<string, any>).coverLayout = reverseObjectKeys(layout);
+    let preview = await expectBody<ImportPreviewBody>(postPackage(testApp, pkg, 'mode=preview'), 200);
+    expect(preview).toMatchObject({ contentDiffers: false, coverLayoutDiffers: false });
+
+    // Cover changes and body changes are independently reported.
+    (pkg.document.meta as Record<string, any>).coverLayout.notice.text = '新版声明';
+    preview = await expectBody<ImportPreviewBody>(
+      postPackage(testApp, pkg, 'mode=preview'),
+      200,
+    );
+    expect(preview).toMatchObject({ contentDiffers: false, coverLayoutDiffers: true });
+    pkg.document.content = content('新版正文');
+    preview = await expectBody<ImportPreviewBody>(postPackage(testApp, pkg, 'mode=preview'), 200);
+    expect(preview).toMatchObject({ contentDiffers: true, coverLayoutDiffers: true });
+    pkg.document.content = doc.content!;
+    delete (pkg.document.meta as Record<string, any>).coverLayout;
+    preview = await expectBody<ImportPreviewBody>(postPackage(testApp, pkg, 'mode=preview'), 200);
+    expect(preview).toMatchObject({ contentDiffers: false, coverLayoutDiffers: true });
+
+    // A cover-only import overwrites metadata without creating a body version.
+    await postPackage(testApp, pkg, `mode=update&targetId=${doc.id}&baseRevision=${doc.revision}`).expect(200);
+    expect((await testApp.documents.findOne(doc.id)).meta).not.toHaveProperty('coverLayout');
+    expect(await testApp.dataSource.getRepository(VersionEntity).countBy({ documentId: doc.id })).toBe(0);
+
+    // Adding a cover is also reported, and does not change the body flag.
+    (pkg.document.meta as Record<string, any>).coverLayout = layout;
+    preview = await expectBody<ImportPreviewBody>(postPackage(testApp, pkg, 'mode=preview'), 200);
+    expect(preview).toMatchObject({ contentDiffers: false, coverLayoutDiffers: true });
+
+    // Malicious external URL inside coverLayout is rejected with 400
+    (pkg.document.meta as Record<string, any>).coverLayout.logo.dataUrl =
+      'https://evil.example/a.png';
+    await postPackage(testApp, pkg, 'mode=new').expect(400);
   });
 });

@@ -3,11 +3,13 @@ import type { SesImportPreview } from '@/api/document'
 export type SesImportPrompt =
   | { kind: 'new'; details: string[] }
   | { kind: 'trash'; details: string[] }
+  | { kind: 'archive'; details: string[] }
   | { kind: 'match'; details: string[] }
 
 /** 把 preview 数据转为确认框可直接展示的安全文本，不经过 HTML 插值。 */
 export function sesImportPromptOf(preview: SesImportPreview): SesImportPrompt {
   if (!preview.match) return { kind: 'new', details: [] }
+  if (preview.inArchive) return { kind: 'archive', details: ['文档已归档，请先取消归档后再导入更新，或另存为新文档。'] }
   if (preview.inTrash) {
     return {
       kind: 'trash',
@@ -20,13 +22,18 @@ export function sesImportPromptOf(preview: SesImportPreview): SesImportPrompt {
   const details = latestOnly
     ? ['此文档包只含最新稿，不含版本历史；本地已有版本全部保留。']
     : [`包中新增 ${preview.newVersions} 个版本；本地独有 ${preview.localOnlyVersions} 个版本。`]
-  details.push(
-    preview.contentDiffers
-      ? '正文不同：包正文成为当前正文。版本历史会记录本次导入，可查看本次修改或回滚到导入前。'
-      : latestOnly
-        ? '正文相同，导入不会追加版本，不改动当前正文。'
-        : '正文相同，导入只追加版本，不改动当前正文。',
-  )
+  if (preview.contentDiffers) {
+    details.push(preview.coverLayoutDiffers === undefined
+      ? '正文或封面版式可能不同。导入会覆盖当前内容和封面版式。正文变化时会记录导入版本，可回退正文。正文版本历史无法恢复封面版式。'
+      : '正文不同：包正文成为当前正文。版本历史会记录本次导入，可查看本次修改或回退正文到导入前。')
+  } else {
+    details.push(latestOnly
+      ? '正文相同，导入不会追加版本，不改动当前正文。'
+      : '正文相同，导入时保留当前正文。')
+  }
+  if (preview.coverLayoutDiffers) {
+    details.push('封面版式不同。导入会覆盖当前封面版式，正文版本历史无法恢复原封面版式。')
+  }
   if (preview.versionNoCollisions.length > 0) {
     details.push(`版本号冲突：${preview.versionNoCollisions.join('、')}；导入时会续编并在说明中保留原版本号。`)
   }

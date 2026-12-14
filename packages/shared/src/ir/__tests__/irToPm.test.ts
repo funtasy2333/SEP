@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { IRToPmError, irToPm, type IRToPmOptions } from '../irToPm'
+import { IRToPmError, irBlocksToPm, irInlinesToPm, irToPm, type IRToPmOptions } from '../irToPm'
 import { pmToIr, type PMJsonNode } from '../pmToIr'
 import { resolve } from '../resolve'
 import type { IRBlock, IRDoc, IRExample, IRList, IRNote, IRTable, IRTermEntry } from '../types'
@@ -517,4 +517,33 @@ it.each(['different', ''])('rejects conflicting native formula source text %j be
     }))
   }
   expect(JSON.stringify(input)).toBe(before)
+})
+
+describe('irInlinesToPm / irBlocksToPm', () => {
+  it('projects inline runs including tableFootnoteRef and rejects duplicate marks or missing ref ids', () => {
+    const pmInlines = irInlinesToPm([
+      { text: '数值', marks: [{ type: 'bold' }, { type: 'tableFootnoteRef', targetId: 'fn-1', id: 'ref-1' }] },
+      { text: '', formula: { id: 'f-1', latex: 'x_1' } },
+    ])
+    expect(pmInlines).toEqual([
+      { type: 'text', text: '数值', marks: [{ type: 'bold' }] },
+      { type: 'tableFootnoteRef', attrs: { nodeId: 'ref-1', targetId: 'fn-1' } },
+      { type: 'formulaInline', attrs: { nodeId: 'f-1', mathml: null, latex: 'x_1', source: null } },
+    ])
+
+    expect(() => irInlinesToPm([
+      { text: 'x', marks: [{ type: 'bold' }, { type: 'bold' }] },
+    ])).toThrow(IRToPmError)
+    expect(() => irInlinesToPm([
+      { text: '', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-1' }] },
+    ])).toThrow(IRToPmError)
+  })
+
+  it('projects block lists for table cells', () => {
+    const pmBlocks = irBlocksToPm([
+      { kind: 'paragraph', id: 'p-1', content: [{ text: '段1' }] },
+      simpleList('dash'),
+    ])
+    expect(pmBlocks.map(node => node.type)).toEqual(['stdParagraph', 'stdList'])
+  })
 })

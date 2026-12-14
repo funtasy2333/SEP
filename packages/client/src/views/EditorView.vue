@@ -49,13 +49,14 @@
             class="nav-btn"
             type="button"
             title="查看文档源码（XML / JSON / HTML）"
+            :disabled="archiving || ((parkedArchiveDraft || pendingArchiveRead) && !committedArchive)"
             @click="showXmlCode = true"
           ><span class="nav-glyph" aria-hidden="true">&lt;/&gt;</span><span class="nav-btn-label">源码</span></button>
           <button
             class="nav-btn"
             type="button"
             title="从 XML 文件导入，替换当前正文"
-            :disabled="documentUnavailable"
+            :disabled="documentUnavailable || writeLocked"
             @click="triggerXmlImport"
           ><el-icon><Upload /></el-icon><span class="nav-btn-label">导入 XML</span></button>
           <button
@@ -89,13 +90,19 @@
           </button>
         </div>
 
-        <el-button type="primary" aria-label="导出" @click="handleExport">
+        <el-button type="primary" aria-label="导出" :disabled="archiving" @click="handleExport">
           <el-icon><Download /></el-icon>
           <span>导出</span>
         </el-button>
       </div>
     </header>
 
+    <div v-if="isArchived" class="unavailable-banner" role="status">
+      <span>已归档 · 只读 <template v-if="archiveTime">（{{ new Date(archiveTime).toLocaleString('zh-CN') }}）</template></span>
+      <el-button size="small" :disabled="archiving || pendingArchiveRead" @click="handleUnarchive">取消归档并编辑</el-button>
+      <el-button size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button>
+    </div>
+    <div v-if="parkedArchiveDraft && !isArchived" class="unavailable-banner" role="status">草稿已保留，请处理冲突后继续编辑。<el-button size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button></div>
     <!-- 保存冲突：关闭对话框后仍保留，避免误以为已保存 -->
     <div v-if="saveConflict" class="conflict-banner" role="alert" aria-label="保存冲突提示">
       <el-icon class="conflict-banner-icon"><WarningFilled /></el-icon>
@@ -111,243 +118,43 @@
 
     <!-- =====================  EDIT TAB  ===================== -->
     <template v-if="activeTab === 'edit'">
-      <!-- 工具栏：只放正文编辑操作，按「历史 / 文字 / 设为 / 插入 / 对象」排列；放不下时换行，不再隐藏按钮 -->
-      <div class="ed-toolbar" role="toolbar" aria-label="正文编辑" :inert="documentUnavailable">
-        <div class="tbar-group">
-          <button
-            class="tbar-btn icon-btn"
-            :class="{ 'is-active': showOutline }"
-            :aria-pressed="showOutline"
-            :title="showOutline ? '隐藏文档结构' : '显示文档结构'"
-            :aria-label="showOutline ? '隐藏文档结构' : '显示文档结构'"
-            @click="showOutline = !showOutline"
-          ><el-icon><Memo /></el-icon></button>
-        </div>
-        <span class="tbar-sep" />
-
-        <div class="tbar-group">
-          <button class="tbar-btn icon-btn" :disabled="!editor?.can().undo()" @click="editor?.chain().focus().undo().run()" title="撤销（Ctrl+Z）" aria-label="撤销">
-            <el-icon><RefreshLeft /></el-icon>
-          </button>
-          <button class="tbar-btn icon-btn" :disabled="!editor?.can().redo()" @click="editor?.chain().focus().redo().run()" title="重做（Ctrl+Shift+Z）" aria-label="重做">
-            <el-icon><RefreshRight /></el-icon>
-          </button>
-        </div>
-        <span class="tbar-sep" />
-
-        <div class="tbar-group format-group">
-          <button class="tbar-btn icon-btn" :class="{ 'is-active': editor?.isActive('bold') }" title="加粗（Ctrl+B）" aria-label="加粗" @click="editor?.chain().focus().toggleBold().run()"><strong>B</strong></button>
-          <button class="tbar-btn icon-btn" :class="{ 'is-active': editor?.isActive('italic') }" title="斜体（Ctrl+I）" aria-label="斜体" @click="editor?.chain().focus().toggleItalic().run()"><em>I</em></button>
-          <button class="tbar-btn icon-btn" :class="{ 'is-active': editor?.isActive('underline') }" title="下划线（Ctrl+U）" aria-label="下划线" @click="toggleUnderline()"><u>U</u></button>
-          <button class="tbar-btn icon-btn" :class="{ 'is-active': editor?.isActive('strike') }" title="删除线" aria-label="删除线" @click="editor?.chain().focus().toggleStrike().run()"><s>S</s></button>
-        </div>
-        <span class="tbar-sep" />
-
-        <!-- 设为：改变光标所在段落的结构角色 -->
-        <div class="tbar-group" aria-label="将当前段落设为">
-          <span class="tbar-label">设为</span>
-          <button class="tbar-btn" title="将当前段落恢复为正文段落" @click="insertStdParagraph()">正文</button>
-          <el-dropdown trigger="click" @command="handleInsertClause">
-            <button class="tbar-btn" title="将当前段落或条标题设为所选层级的条">条 <el-icon><ArrowDownIcon /></el-icon></button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-for="lv in 5" :key="lv" :command="String(lv)">{{ ['一','二','三','四','五'][lv-1] }}级条</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <el-dropdown trigger="click" @command="handleInsertClauseNoTitle">
-            <button class="tbar-btn" title="将当前段落或条标题设为无题条">无题条 <el-icon><ArrowDownIcon /></el-icon></button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-for="lv in 4" :key="lv" :command="String(lv)">{{ ['一','二','三','四'][lv-1] }}级无题条</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <el-dropdown trigger="click" @command="handleInsertList">
-            <button class="tbar-btn" title="将当前段落设为列项">列项 <el-icon><ArrowDownIcon /></el-icon></button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="dash">破折号列项（一级）</el-dropdown-item>
-                <el-dropdown-item command="alpha">字母编号列项（一级）</el-dropdown-item>
-                <el-dropdown-item command="numeric">数字编号列项（二级）</el-dropdown-item>
-                <el-dropdown-item command="dot">间隔号列项（二级）</el-dropdown-item>
-                <el-dropdown-item divided command="numbering:continue" title="接续本条中前面最近的同类型列项，例如 a）、b） 之后从 c） 起">继续前一列项编号</el-dropdown-item>
-                <el-dropdown-item command="numbering:restart" title="本组列项从 a）、1） 起重新编号">重新编号</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
-        <span class="tbar-sep" />
-
-        <!-- 插入：在光标处加入内容要素 -->
-        <div class="tbar-group" aria-label="插入内容要素">
-          <span class="tbar-label">插入</span>
-          <ReferenceControl :editor="editor" />
-          <SourceControl :editor="editor" />
-          <el-dropdown trigger="click" @command="handleInsertNote">
-            <button class="tbar-btn" title="设置注或插入脚注">注 <el-icon><ArrowDownIcon /></el-icon></button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="note">注</el-dropdown-item>
-                <el-dropdown-item command="footnote">脚注（Ctrl+Shift+F）</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <button class="tbar-btn" title="在当前段落后插入示例" @click="handleInsertExample('example')">示例</button>
-          <el-dropdown trigger="click" @command="handleInsertTermDef">
-            <button class="tbar-btn" title="插入术语条目">术语 <el-icon><ArrowDownIcon /></el-icon></button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-for="lv in 5" :key="lv" :command="String(lv)">{{ ['一','二','三','四','五'][lv-1] }}级术语条</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <button class="tbar-btn" title="在当前段落后插入公式：单独成行，可编号；运算式请用公式输入" @click="handleInsertFormula()">公式</button>
-          <button
-            class="tbar-btn"
-            :disabled="!cursorAllowsInlineFormula"
-            title="在文字中输入带上下标的量或变量符号（如 qV、x²）；选中文字时转为符号（Ctrl/Cmd+Shift+M）。运算式请用「公式」"
-            @click="handleInlineFormula()"
-          >符号</button>
-          <TableMenu
-            :in-table="editor?.isActive('stdTable') || editor?.isActive('table') || false"
-            :in-cell="editor?.isActive('tableCell') || editor?.isActive('tableHeader') || false"
-            @open="rememberTableSelection"
-            @command="handleTableCommand"
-          />
-          <button class="tbar-btn" title="在当前段落后插入图" @click="handleInsertFigure()">图片</button>
-        </div>
-
-        <!-- 上下文工具：只在光标位于公式、图或表时出现 -->
-        <template v-if="cursorInFormula">
-          <span class="tbar-sep" />
-          <div class="tbar-group tbar-context" aria-label="公式">
-            <span class="tbar-label">公式</span>
-            <button class="tbar-btn" title="为光标所在公式添加一条式中符号说明" @click="handleAddWhereItem()">添加式中</button>
-          </div>
+      <StandardEditorToolbar :core="editorCore" :disabled="documentUnavailable || writeLocked" />
+      <StandardEditorCanvas :core="editorCore" :disabled="documentUnavailable || writeLocked" :unavailable="documentUnavailable">
+        <template #sidebar>
+          <transition name="slide-right">
+            <div class="version-sidebar" data-testid="version-sidebar" v-if="showVersionPanel">
+              <VersionPanel
+                :document-id="documentId"
+                :get-content="getEditorContent"
+                :get-doc="getEditorDoc"
+                :set-content="setEditorContent"
+                :read-only="documentUnavailable || writeLocked"
+                @close="showVersionPanel = false"
+                @conflict="handleVersionConflict"
+              />
+            </div>
+          </transition>
+          <transition name="slide-right">
+            <div class="version-sidebar validation-sidebar" v-if="showValidationPanel">
+              <ValidationPanel
+                :state="validation.state.value"
+                :report="validation.report.value"
+                :conversion="validation.conversion.value"
+                :anchors="validation.anchors.value"
+                :error="validation.error.value"
+                :can-run="validationCanRun"
+                @run="handleManualValidation"
+                @locate="validation.locate"
+                @close="showValidationPanel = false"
+              />
+            </div>
+          </transition>
         </template>
-        <template v-if="activeOrientationNodeType()">
-          <span class="tbar-sep" />
-          <div class="tbar-group tbar-context" aria-label="图表版面方向">
-            <span class="tbar-label">版面</span>
-            <button
-              class="tbar-btn"
-              :class="{ 'is-active': isActivePageOrientation('portrait') }"
-              title="将所选图或表设为纵向页面"
-              @click="setActivePageOrientation('portrait')"
-            >纵向</button>
-            <button
-              class="tbar-btn"
-              :class="{ 'is-active': isActivePageOrientation('landscape') }"
-              title="将所选图或表设为横向页面"
-              @click="setActivePageOrientation('landscape')"
-            >横向</button>
-          </div>
-        </template>
-        <template v-if="activeAppendixPos() !== undefined">
-          <span class="tbar-sep" />
-          <div class="tbar-group tbar-context" aria-label="附录版面方向" data-testid="appendix-orientation">
-            <span class="tbar-label">附录版面</span>
-            <button
-              class="tbar-btn"
-              :class="{ 'is-active': activeAppendixOrientation() === 'portrait' }"
-              title="整个附录排在纵向页面上"
-              @click="setActiveAppendixOrientation('portrait')"
-            >纵向</button>
-            <button
-              class="tbar-btn"
-              :class="{ 'is-active': activeAppendixOrientation() === 'landscape' }"
-              title="整个附录（编号、标题、引导文字和图表）从横向页面起排；仅用于 PDF/HTML 与 DOCX，XML 无法表达附录方向"
-              @click="setActiveAppendixOrientation('landscape')"
-            >横向</button>
-          </div>
-        </template>
-
-        <div class="tbar-search">
-          <el-input
-            v-model="searchText"
-            size="small"
-            placeholder="查找正文，回车下一处"
-            title="回车：下一处；Shift+回车：上一处；Esc：回到正文"
-            :prefix-icon="Search"
-            clearable
-            @keydown="handleSearchKeydown"
-            @clear="handleSearchClear"
-          >
-            <template v-if="searchStatus" #suffix>
-              <span class="tbar-search-count" data-testid="search-count">{{ searchStatus }}</span>
-            </template>
-          </el-input>
-        </div>
-      </div>
-
-      <!-- Editor body: outline + canvas + one optional sidebar -->
-      <div class="ed-body ses-scroll">
-        <transition name="slide-left">
-          <div v-show="showOutline" class="outline-host" :inert="documentUnavailable">
-            <DocumentOutline :editor="editor">
-              <template #actions>
-                <el-dropdown trigger="click" @command="handleAddStructure">
-                  <button class="outline-add-btn" title="添加前言、引言、章、附录或参考文献">
-                    <el-icon><Plus /></el-icon><span>添加</span>
-                  </button>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item command="foreword">前言</el-dropdown-item>
-                      <el-dropdown-item command="introduction">引言</el-dropdown-item>
-                      <el-dropdown-item command="chapter">章</el-dropdown-item>
-                      <el-dropdown-item divided command="appendixNorm">规范性附录</el-dropdown-item>
-                      <el-dropdown-item command="appendixInfo">资料性附录</el-dropdown-item>
-                      <el-dropdown-item divided command="bibliography">参考文献</el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
-                <button class="outline-icon-btn" title="隐藏文档结构" aria-label="隐藏文档结构" @click="showOutline = false">
-                  <el-icon><DArrowLeft /></el-icon>
-                </button>
-              </template>
-            </DocumentOutline>
-          </div>
-        </transition>
-        <div class="ed-main">
-          <SesEditorContent :editor="editor" />
-        </div>
-        <transition name="slide-right">
-          <div class="version-sidebar" data-testid="version-sidebar" v-if="showVersionPanel">
-            <VersionPanel
-              :document-id="documentId"
-              :get-content="getEditorContent"
-              :get-doc="getEditorDoc"
-              :set-content="setEditorContent"
-              :read-only="documentUnavailable"
-              @close="showVersionPanel = false"
-              @conflict="enterSaveConflict('version-save')"
-            />
-          </div>
-        </transition>
-        <transition name="slide-right">
-          <div class="version-sidebar validation-sidebar" v-if="showValidationPanel">
-            <ValidationPanel
-              :state="validation.state.value"
-              :report="validation.report.value"
-              :conversion="validation.conversion.value"
-              :anchors="validation.anchors.value"
-              :error="validation.error.value"
-              :can-run="validationCanRun"
-              @run="handleManualValidation"
-              @locate="validation.locate"
-              @close="showValidationPanel = false"
-            />
-          </div>
-        </transition>
-      </div>
-
-      <!-- Slash command (mounted globally) -->
-      <SlashMenu v-if="!documentUnavailable" @execute="handleSlashCommand" />
+      </StandardEditorCanvas>
     </template>
 
     <!-- Keep the independent settings draft mounted while switching tabs. -->
-    <div v-show="activeTab === 'settings'" class="settings-host" :inert="documentUnavailable">
+    <div v-show="activeTab === 'settings'" class="settings-host" :inert="documentUnavailable || writeLocked">
       <DocumentSettingsPanel
         v-if="settingsDraft"
         :draft="settingsDraft"
@@ -363,40 +170,44 @@
     <el-dialog v-model="showXmlCode" title="查看文档代码" width="900px" class="ses-code-dlg">
       <div class="code-dlg-head">
         <el-radio-group v-model="codeViewFormat" size="small">
-          <el-radio-button value="xml">XML · GB/T 37967</el-radio-button>
+          <el-radio-button value="xml">XML（GB/T 46687.2—2026）</el-radio-button>
           <el-radio-button value="json">语义 JSON</el-radio-button>
           <el-radio-button value="html">语义 HTML</el-radio-button>
           <el-radio-button value="raw">原始 JSON</el-radio-button>
         </el-radio-group>
         <div style="display: flex; gap: 8px">
-          <el-button size="small" :disabled="Boolean(codeViewError)" @click="copyCodeContent">复制</el-button>
-          <el-button size="small" :disabled="Boolean(codeViewError)" @click="downloadCodeContent">下载</el-button>
+          <el-button size="small" :disabled="codeViewActionDisabled" @click="copyCodeContent">复制</el-button>
+          <el-button size="small" :disabled="codeViewActionDisabled" @click="downloadCodeContent">下载</el-button>
         </div>
       </div>
       <pre class="xml-code">{{ codeViewContent }}</pre>
     </el-dialog>
 
-    <input ref="xmlFileInput" type="file" accept=".xml" style="display: none" @change="handleXmlFileImport" />
+    <input ref="xmlFileInput" type="file" accept=".xml,.zip" style="display: none" @change="handleXmlFileImport" />
 
     <!-- =====================  HELP DIALOG  ===================== -->
     <el-dialog v-model="showHelp" title="键盘快捷键 / 帮助" width="520px">
       <div class="help-content">
         <h4>快捷键</h4>
+        <p>在 macOS 上使用 <kbd>Cmd</kbd>（⌘）代替下列组合键中的 <kbd>Ctrl</kbd>。</p>
         <ul>
           <li><kbd>Ctrl</kbd> + <kbd>B</kbd> 加粗</li>
           <li><kbd>Ctrl</kbd> + <kbd>I</kbd> 斜体</li>
+          <li><kbd>Ctrl</kbd> + <kbd>U</kbd> 下划线</li>
           <li><kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销</li>
           <li><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> 重做</li>
           <li><kbd>Ctrl</kbd> + <kbd>S</kbd> 保存</li>
           <li><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> 插入脚注</li>
           <li><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> 插入符号</li>
+          <li><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 在表格后插入段落（光标位于表格内）</li>
+          <li><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> 粘贴纯文本</li>
           <li><kbd>/</kbd> 智能插入菜单</li>
         </ul>
         <h4>文档结构</h4>
-        <p>界面分三层：顶栏是整份文件的操作（源码、导入、版本历史、质量检查、导出）；工具栏只处理正文，「设为」改变当前段落的角色，「插入」加入新的内容要素；光标位于公式、图或表时，工具栏右侧会出现对应的上下文工具（添加式中、纵向/横向版面）；光标位于附录内时，可用「附录版面」把整个附录设为横向页面。</p>
-        <p>使用左侧「文档结构」面板的「添加」按钮添加章节结构（前言、引言、章、附录、参考文献）；工具栏最左侧的按钮可隐藏或显示该面板。点击正文段落或选中其中的文字后，使用“条”“无题条”设置整段格式；新条之后的正文归入该条，直到下一个同级条。一级条置于章或附录内，其他级别置于上一级条内。含子条时保留原层级，可切换有题/无题；先调整子条结构再改层级或段落。需要新条时，先回车建立空段再设置格式；光标在表格内时选择“条”“无题条”，会在表格之后新建条，也可用“表格”菜单的“表格后插入段落”（Ctrl/Cmd+Enter）在表格后继续书写。</p>
+        <p>界面分三层：顶栏是整份文件的操作（源码、导入、版本历史、质量检查、导出）；工具栏只处理正文，「设为」改变当前段落的角色，「插入」加入新的内容要素；光标位于公式、图或表时，编辑区右上角会出现对应的上下文工具（公式、当前图/当前表方向、图片尺寸），进入表格还会在右侧出现表格工具浮窗；光标位于附录内时，可用「整篇附录」把整个附录设为横向页面（仅用于 PDF/HTML 与 DOCX，此时内部图表随附录统一横排）。</p>
+        <p>使用左侧「文档结构」面板的「添加」按钮添加章节结构（前言、引言、章、附录、参考文献）；工具栏最左侧的按钮可隐藏或显示该面板。点击正文段落或选中其中的文字后，使用“条”“无题条”设置整段格式；新条之后的正文归入该条，直到下一个同级条。一级条置于章或附录内，其他级别置于上一级条内。含子条时保留原层级，可切换有题/无题；先调整子条结构再改层级或段落。需要新条时，先回车建立空段再设置格式；光标在表格内时选择“条”“无题条”，会在表格之后新建条，也可用右侧表格浮窗的「表后插段」（Ctrl/Cmd+Enter）在表格后继续书写。</p>
         <p>粘贴：在 SES 内复制的内容保留格式和结构；从 Word、网页等外部来源粘贴时自动转为纯文本，直接插入光标所在的段落并沿用该处格式，多行合并为一段，不会新建段落或条目（需要时按回车）。需要去掉格式时，用 Ctrl/Cmd+Shift+V 按纯文本粘贴。</p>
-        <p>术语中英文名称同列显示：Tab 从中文名进入英文名，Enter 进入定义；在定义中 Enter 新建续段，末尾空续段再次 Enter 退出术语。使用工具栏「设为」设置列项，「插入」加入注、示例、术语、公式、表格、图片等内容要素。一组列项被段落或二级列项隔开后，在「列项」菜单中选「继续前一列项编号」接着编号（如 a）、b） 后从 c） 起），选「重新编号」则从头开始。选中图或表后，可切换纵向或横向版面；宽表所在的附录可整体设为横向，附录标题、引导文字与图表同在横页，不再单独占一张竖页。</p>
+        <p>术语中英文名称同列显示：Tab 从中文名进入英文名，Enter 进入定义；在定义中 Enter 新建续段，末尾空续段再次 Enter 退出术语。使用工具栏「设为」设置列项，「插入」加入注、示例、术语、公式、表格、图片等内容要素。点击工具栏「表格」直接插入 3×3 表格，光标进入表格后可在右侧表格工具浮窗中调整列宽（均分列宽/自动列宽）、增删行列、合并拆分单元格与编辑表注/表脚注。一组列项被段落或二级列项隔开后，在「列项」菜单中选「继续前一列项编号」接着编号（如 a）、b） 后从 c） 起），选「重新编号」则从头开始。选中图或表后，可切换纵向或横向版面；宽表所在的附录可整体设为横向，附录标题、引导文字与图表同在横页，不再单独占一张竖页。</p>
         <p>符号：文字中带上下标的量或变量符号（如 q<sub>V</sub>、x<sup>2</sup>），在正文、列项、注、示例、表格单元格、术语定义中按 Ctrl/Cmd+Shift+M（或工具栏「符号」）插入；先选中这类文字再按，可把它转为符号。点击符号可重新编辑。运算式（含等号、分式、求和等）请用「公式」单独成行输入。</p>
         <p>交叉引用：工具栏「交叉引用」插入对本文件章、条、图、表、公式等的引用（如“见5.2”），编号随文档自动更新。引用其他标准、文件请直接写文件编号，或在参考文献、规范性引用文件中列出。</p>
       </div>
@@ -434,7 +245,7 @@
           <span class="ec-sub">{{ exportingFormat === 'docx' ? '正在生成…' : '测试版 · 真实文稿交付验收待完成' }}</span>
         </button>
         <button
-          v-if="capabilities.htmlToPdf"
+          v-if="PDF_EXPORT_ENABLED && capabilities.htmlToPdf"
           class="export-card"
           :disabled="exportingFormat !== null"
           @click="handleExportFormat('pdf')"
@@ -445,8 +256,8 @@
         </button>
         <button class="export-card" :disabled="exportingFormat !== null" @click="handleExportFormat('xml')">
           <span class="ec-glyph">&lt;/&gt;</span>
-          <span class="ec-label">XML</span>
-          <span class="ec-sub">GB/T 37967 元数据</span>
+          <span class="ec-label">XML（GB/T 46687.2—2026）</span>
+          <span class="ec-sub">{{ exportingFormat === 'xml' ? '正在生成…' : '标准机器语言表达' }}</span>
         </button>
         <button class="export-card" :disabled="exportingFormat !== null" @click="handleExportFormat('html')">
           <span class="ec-glyph">&#9636;</span>
@@ -521,79 +332,6 @@
         >重新加载</el-button>
       </template>
     </el-dialog>
-
-    <el-dialog
-      v-model="showFootnoteDialog"
-      :title="footnoteDialogTitle"
-      width="560px"
-      destroy-on-close
-      @closed="clearFootnoteDialog"
-    >
-      <div :inert="documentUnavailable">
-      <template v-if="footnoteDialogMode === 'table-reference'">
-        <el-form label-width="92px">
-          <el-form-item label="表脚注">
-          <el-select v-model="selectedTableFootnoteId" :disabled="documentUnavailable" placeholder="选择本表已有脚注" style="width: 100%">
-              <el-option
-                v-for="item in tableFootnoteOptions"
-                :key="item.id"
-                :label="`${item.label} ${item.text}`"
-                :value="item.id"
-              />
-            </el-select>
-          </el-form-item>
-        </el-form>
-      </template>
-      <template v-else>
-        <el-input
-          v-model="footnoteText"
-          :disabled="documentUnavailable"
-          type="textarea"
-          :rows="6"
-          :placeholder="footnoteDialogMode === 'body-new' ? '输入脚注正文' : '输入表脚注正文'"
-          maxlength="2000"
-          show-word-limit
-        />
-        <p v-if="footnoteDialogMode === 'body-new' || footnoteDialogMode === 'body-edit'" class="footnote-dialog-hint">
-          条文脚注仅提供附加信息，不应包含要求型或推荐型条款（GB/T 1.1—2020 9.12.1）。编号由前言起按全文顺序生成。
-        </p>
-        <p v-else class="footnote-dialog-hint">
-          表脚注可包含要求型条款；同一表脚注可多次引用（GB/T 1.1—2020 9.12.2）。编号按本表首次引用顺序生成。
-        </p>
-      </template>
-      </div>
-      <template #footer>
-        <el-button @click="showFootnoteDialog = false">取消</el-button>
-        <el-button
-          v-if="footnoteDialogMode === 'table-edit'"
-          type="danger"
-          plain
-          :disabled="documentUnavailable"
-          @click="deleteTableFootnoteDefinition"
-        >删除表脚注定义</el-button>
-        <el-button
-          v-if="footnoteDialogMode === 'body-edit'"
-          type="danger"
-          plain
-          :disabled="documentUnavailable"
-          @click="deleteBodyFootnote"
-        >删除脚注</el-button>
-        <el-button type="primary" :disabled="documentUnavailable" @click="saveFootnoteDialog">确定</el-button>
-      </template>
-    </el-dialog>
-
-    <WhereConversionDialog
-      v-model="showWhereConversion"
-      :rows="whereConversion?.rows ?? []"
-      @confirm="applyWhereConversion"
-    />
-
-    <MathInputDialog
-      v-model="showMathDialog"
-      :initial-latex="mathDialogLatex"
-      :title="mathDialogTitle"
-      @confirm="handleMathConfirm"
-    />
   </div>
 </template>
 
@@ -601,16 +339,17 @@
 <script setup lang="ts">
 import { getDocxExportFeedback } from '@/utils/docxExportFeedback'
 import { exportErrorViewOf, exportErrorViewOfText, type ExportErrorView } from '@/utils/exportErrorView'
-import { createDefaultDocumentContent, createDefaultForeword } from '@/utils/newDocument'
+import { formatXmlProblems } from '@/utils/xmlProblems'
+import { createDefaultDocumentContent } from '@/utils/newDocument'
 import {
   COVER_SETTINGS_KEYS,
+  cloneDocumentSettingsDraft,
   documentMetaFromSettingsDraft,
   documentSettingsDraftFromDocument,
+  sameDocumentSettingsDraft,
   synchronizeCoverMetadata,
   type DocumentSettingsDraft,
 } from '@/utils/documentSettings'
-import { insertParagraphAfterTable, setClauseFormat, setListFormat, setParagraphFormat, structureFailureMessage, type StructureAction, type StructureResult } from '@/utils/structureEditing'
-import { listNumberingMessage, setListNumbering, type ListNumberingMode } from '@/utils/listNumbering'
 import { countLegacyUntitledClauses } from '@/utils/untitledClause'
 import { createDocumentDuplicate } from '@/utils/duplicateDocument'
 import { isRevisionConflict } from '@/utils/documentConflict'
@@ -624,53 +363,39 @@ import {
   type ExternalCause,
 } from '@/utils/externalChange'
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { NodeSelection, TextSelection, type SelectionBookmark } from '@tiptap/pm/state'
-import type { Node as PMNode } from '@tiptap/pm/model'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-// Underline is included in StarterKit (tiptap v3)
-import { Plus, Search, RefreshLeft, RefreshRight, ArrowDown as ArrowDownIcon, Clock, Download, WarningFilled, Upload, CircleCheck, QuestionFilled, Memo, DArrowLeft } from '@element-plus/icons-vue'
+import { Clock, Download, WarningFilled, Upload, CircleCheck, QuestionFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, type DocumentData, type SesVersionScope } from '@/api/document'
+import { templateApi } from '@/api/template'
 import { useDocumentStore } from '@/stores/document'
 import { useVersionStore } from '@/stores/version'
-import SesEditorContent from '@/components/editor/EditorContent.vue'
-import TableMenu from '@/components/editor/TableMenu.vue'
-import ReferenceControl from '@/components/editor/ReferenceControl.vue'
-import SourceControl from '@/components/editor/SourceControl.vue'
 import SesLogo from '@/components/SesLogo.vue'
-import DocumentOutline from '@/components/editor/DocumentOutline.vue'
 import DocumentSettingsPanel from '@/components/editor/DocumentSettingsPanel.vue'
-import SlashMenu from '@/components/editor/SlashMenu.vue'
-import MathInputDialog from '@/components/editor/MathInputDialog.vue'
-import WhereConversionDialog from '@/components/editor/WhereConversionDialog.vue'
-import { convertLegacyWhereDescription, type WhereConversionRow } from '@/utils/whereListConversion'
+import StandardEditorToolbar from '@/components/editor/StandardEditorToolbar.vue'
+import StandardEditorCanvas from '@/components/editor/StandardEditorCanvas.vue'
 import VersionPanel from '@/components/version/VersionPanel.vue'
 import ValidationPanel from '@/components/editor/ValidationPanel.vue'
+import { useStandardEditorCore } from '@/composables/useStandardEditorCore'
 
-import { useEditor } from '@tiptap/vue-3'
 import { installRemoteDocument, replaceEditorDocument } from '@/utils/editorDocument'
-import { createEditorExtensions } from '@/extensions/editorExtensions'
-import { normalizePageOrientation } from '@/utils/orientation'
-import { SearchHighlight, SEARCH_CURRENT_CLASS, clearSearch, getSearchState, stepSearch } from '@/extensions/plugins/searchHighlight'
 import { createDocumentValidationExtension } from '@/extensions/plugins/documentValidation'
 import { useDocumentValidation } from '@/composables/useDocumentValidation'
 import { hasNodeIdIssues, normalizeNodeIds } from '@/extensions/plugins/ensureNodeId'
-import { canInsertBodyFootnote } from '@/extensions/nodes/footnotes'
 import {
-  formulaHasLegacyDescription, selectedFormula,
-} from '@/extensions/plugins/whereListEditing'
-import {
-  canInsertInlineFormula, INLINE_FORMULA_EVENT, sameInlineLocation, type InlineFormulaRequest,
-} from '@/extensions/plugins/inlineFormulaEditing'
-import { getTableFootnoteEntries } from '@/extensions/nodes/std-table'
-import {
-  serializeToXml, parseXmlToEditorJson,
   prepareXmlImportDocumentUpdate,
   exportSemanticJson, exportSemanticHtml,
   buildDocxBlob,
 } from '@/serializer'
-import { irMetaFromDocumentMeta, pmToIr, resolve, type DocumentMeta, type IRDocMeta, type PMJsonNode } from '@ses/shared'
-import { checkExportGuard, getFootnoteExportError } from '@ses/io'
+import { PDF_EXPORT_ENABLED, downgradeCoverLayoutForStandardType, getBuiltinTemplate, irMetaFromDocumentMeta, isRealDate, metadataLines, type DocumentMeta, type IRDocMeta, type PMJsonNode } from '@ses/shared'
+import {
+  buildXml46687Package,
+  checkExportGuard,
+  getFootnoteExportError,
+  importXml46687,
+  importXml46687Package,
+  type ContentValidator,
+} from '@ses/io'
 
 const route = useRoute()
 const router = useRouter()
@@ -704,12 +429,10 @@ const conflictDetail = computed(() => {
   return [externalConflictCauseSentence(conflict?.cause), bySource].filter(Boolean).join('')
 })
 const settingsDraft = ref<DocumentSettingsDraft | null>(null)
-const settingsBaseline = ref('')
+const settingsBaseline = ref<DocumentSettingsDraft | null>(null)
 const settingsSaveError = ref(false)
-const settingsDirty = computed(() => Boolean(settingsDraft.value)
-  && JSON.stringify(settingsDraft.value) !== settingsBaseline.value)
-const searchText = ref('')
-const searchStatus = ref('')
+const settingsDirty = computed(() => Boolean(settingsDraft.value && settingsBaseline.value)
+  && !sameDocumentSettingsDraft(settingsDraft.value!, settingsBaseline.value!))
 const showXmlCode = ref(false)
 const showHelp = ref(false)
 const showExport = ref(false)
@@ -721,40 +444,29 @@ const codeViewFormat = ref<'xml' | 'json' | 'html' | 'raw'>('xml')
 const xmlFileInput = ref<HTMLInputElement | null>(null)
 const showVersionPanel = ref(false)
 const showValidationPanel = ref(false)
-/** 文档结构面板：窄屏默认收起，把宽度留给正文 */
-const showOutline = ref(typeof window === 'undefined' || window.innerWidth > 960)
 const documentId = computed(() => Number(route.params.id))
+const archiveTime = ref<string | null>(null)
+const parkedArchiveDraft = ref(false)
+const committedArchive = ref<DocumentData | null>(null)
+const archiving = ref(false)
+const pendingArchiveRead = ref(false)
+const writeLocked = computed(() => Boolean(archiveTime.value) || parkedArchiveDraft.value || archiving.value || pendingArchiveRead.value)
+const isArchived = computed(() => Boolean(archiveTime.value))
 const documentUnavailable = computed(() => store.isDocumentUnavailable(documentId.value))
 const unavailableMessage = ref('文档已移入回收站或当前页面已失效。')
-const exportingFormat = ref<'docx' | 'pdf' | 'ses' | null>(null)
+const exportingFormat = ref<'docx' | 'pdf' | 'xml' | 'ses' | null>(null)
 /** 导出对话框中的错误提示：概述一行；导出被阻止时另有逐条明细（每条一行），其他导出错误没有明细。 */
 const exportError = ref('')
 const exportErrorItems = ref<string[]>([])
-type FootnoteDialogMode = 'body-new' | 'body-edit' | 'table-new' | 'table-edit' | 'table-reference' | null
-const showFootnoteDialog = ref(false)
-const footnoteDialogMode = ref<FootnoteDialogMode>(null)
-const footnoteDialogTitle = computed(() => ({
-  'body-new': '插入脚注',
-  'body-edit': '编辑脚注',
-  'table-new': '添加表脚注',
-  'table-edit': '编辑表脚注',
-  'table-reference': '引用已有表脚注',
-}[footnoteDialogMode.value || 'body-new']))
-const footnoteText = ref('')
-const footnoteNodeId = ref('')
-const footnoteOriginalContent = ref<PMJsonNode[]>([])
-const selectedTableFootnoteId = ref('')
-const tableFootnoteOptions = ref<Array<{ id: string; label: string; text: string }>>([])
 /** 出件能力（服务端探测）：htmlToPdf=Vivliostyle 管线 */
 const capabilities = ref<{ htmlToPdf: boolean }>({
-  htmlToPdf: true,
+  htmlToPdf: false,
 })
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
 const dirty = ref(false)
 const contentReady = ref(false)
 let importingXml = false
-let suppressEditorUpdate = false
 let bodyChangeVersion = 0
 let bodySavePromise: Promise<boolean> | null = null
 
@@ -763,7 +475,7 @@ watch(settingsDraft, () => {
 }, { deep: true })
 
 function scheduleAutoSave() {
-  if (!contentReady.value) return
+  if (!contentReady.value || writeLocked.value) return
   bodyChangeVersion += 1
   dirty.value = true
   queueAutoSave()
@@ -771,7 +483,7 @@ function scheduleAutoSave() {
 
 function queueAutoSave(delay = 3000) {
   // 冲突未解决前不安排自动保存：再保存只会得到同样的 409。
-  if (saveConflict.value || documentUnavailable.value) return
+  if (saveConflict.value || documentUnavailable.value || writeLocked.value) return
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
   autoSaveTimer = setTimeout(() => { void handleSave() }, delay)
 }
@@ -786,95 +498,29 @@ function enterSaveConflict(source: SaveConflictSource, cause?: ExternalCause) {
   conflictDialogVisible.value = true
 }
 
-function activeOrientationNodeType(): 'figure' | 'stdTable' | undefined {
-  const currentEditor = editor.value
-  if (!currentEditor) return undefined
-
-  const selection = currentEditor.state.selection
-  if (selection instanceof NodeSelection) {
-    if (selection.node.type.name === 'figure' || selection.node.type.name === 'stdTable') {
-      return selection.node.type.name
-    }
-  }
-
-  for (let depth = selection.$from.depth; depth >= 0; depth -= 1) {
-    const nodeType = selection.$from.node(depth).type.name
-    if (nodeType === 'figure' || nodeType === 'stdTable') return nodeType
-  }
-  return undefined
-}
-
-/** 光标所在附录的位置（#75 附录整体横页）；不在附录内时为 undefined。 */
-function activeAppendixPos(): number | undefined {
-  const currentEditor = editor.value
-  if (!currentEditor) return undefined
-  const { $from } = currentEditor.state.selection
-  for (let depth = $from.depth; depth > 0; depth -= 1) {
-    if ($from.node(depth).type.name === 'appendix') return $from.before(depth)
-  }
-  const selected = currentEditor.state.selection instanceof NodeSelection ? currentEditor.state.selection.node : null
-  return selected?.type.name === 'appendix' ? currentEditor.state.selection.from : undefined
-}
-
-function activeAppendixOrientation(): 'portrait' | 'landscape' | undefined {
-  const pos = activeAppendixPos()
-  if (pos === undefined || !editor.value) return undefined
-  return normalizePageOrientation(editor.value.state.doc.nodeAt(pos)?.attrs.orientation)
-}
-
-function setActiveAppendixOrientation(orientation: 'portrait' | 'landscape') {
-  const currentEditor = editor.value
-  const pos = activeAppendixPos()
-  if (!currentEditor || pos === undefined || activeAppendixOrientation() === orientation) return
-  // 纵向存为 null（缺省值），与未设置的旧文档完全一致。
-  currentEditor.chain().focus().command(({ tr }) => {
-    tr.setNodeAttribute(pos, 'orientation', orientation === 'landscape' ? 'landscape' : null)
-    return true
-  }).run()
-}
-
-function isActivePageOrientation(orientation: 'portrait' | 'landscape'): boolean {
-  const nodeType = activeOrientationNodeType()
-  const currentEditor = editor.value
-  if (!nodeType || !currentEditor) return false
-  return currentEditor.getAttributes(nodeType).orientation === orientation
-}
-
-function setActivePageOrientation(orientation: 'portrait' | 'landscape') {
-  const nodeType = activeOrientationNodeType()
-  if (nodeType) editor.value?.chain().focus().updateAttributes(nodeType, { orientation }).run()
-}
-
-const editor = useEditor({
-  extensions: [...createEditorExtensions(), createDocumentValidationExtension(), SearchHighlight],
-  content: '',
-  onTransaction() {
-    syncSearchStatus()
-  },
-  onUpdate() {
-    if (!suppressEditorUpdate) scheduleAutoSave()
-  },
-  editorProps: {
-    handleKeyDown(_view, event) {
-      if ((event.ctrlKey || event.metaKey) && event.key === 's') {
-        event.preventDefault()
-        handleSave()
-        return true
-      }
-      return false
-    },
-  },
+const editorCore = useStandardEditorCore({
+  extraExtensions: [createDocumentValidationExtension()],
+  onUpdate: scheduleAutoSave,
+  onSaveShortcut: () => { void handleSave() },
+  getForewordMeta: () => store.currentDocument?.meta,
+  getUnavailable: () => documentUnavailable.value || writeLocked.value,
+  getResourceKey: () => documentId.value,
 })
+const { editor, docRevision, hasUnappliedLandscapeEdits, setSuppressUpdate } = editorCore
 
+const validationUnavailable = computed(() => archiving.value || documentUnavailable.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value))
 const validation = useDocumentValidation({
   editor,
   documentId,
-  documentMeta: () => store.currentDocument?.meta,
+  documentMeta: () => committedArchive.value?.meta ?? store.currentDocument?.meta,
+  snapshot: () => parkedArchiveDraft.value && committedArchive.value ? { content: (committedArchive.value.content ?? createDefaultDocumentContent(committedArchive.value.meta)) as unknown as PMJsonNode, meta: committedArchive.value.meta } : null,
   contentReady,
-  documentUnavailable,
+  documentUnavailable: validationUnavailable,
 })
 const validationCanRun = computed(() => contentReady.value
   && !documentUnavailable.value
+  && !archiving.value
+  && (!(parkedArchiveDraft.value || pendingArchiveRead.value) || Boolean(committedArchive.value))
   && validation.state.value !== 'running')
 const validationRunLabel = computed(() => validation.state.value === 'running' ? '检查中…'
   : validation.state.value === 'current' || validation.state.value === 'stale' ? '重新检查'
@@ -900,7 +546,7 @@ function toggleValidationPanel() {
 function hydrateSettingsDraft(document = store.currentDocument) {
   if (!document) {
     settingsDraft.value = null
-    settingsBaseline.value = ''
+    settingsBaseline.value = null
     return
   }
   const draft = documentSettingsDraftFromDocument(document as {
@@ -910,7 +556,7 @@ function hydrateSettingsDraft(document = store.currentDocument) {
     content: Record<string, unknown>
   })
   settingsDraft.value = draft
-  settingsBaseline.value = JSON.stringify(draft)
+  settingsBaseline.value = cloneDocumentSettingsDraft(draft)
   settingsSaveError.value = false
 }
 
@@ -920,19 +566,21 @@ function resetSettingsDraft() {
   ElMessage.success('已恢复为最近一次保存的设置')
 }
 
-/** Update just the cover attributes so body nodes, selection and undo history stay intact. */
-function synchronizeEditorCover(meta: DocumentMeta): Record<string, unknown> {
+/** Update the cover and edited metadata while retaining the body, selection and undo history. */
+function synchronizeEditorCover(meta: DocumentMeta, edited: { standardNo?: boolean; issuer?: boolean } = {}): Record<string, unknown> {
   const currentEditor = editor.value
   if (!currentEditor) return {}
-  const synchronizedJson = synchronizeCoverMetadata(currentEditor.getJSON(), meta)
+  const synchronizedJson = synchronizeCoverMetadata(currentEditor.getJSON(), meta, edited)
   const synchronizedDoc = currentEditor.schema.nodeFromJSON(synchronizedJson)
   const state = currentEditor.state
   const transaction = state.tr
   let coverPosition = -1
+  let metadataPosition = -1
   state.doc.forEach((node, position) => {
     if (coverPosition < 0 && node.type.name === 'coverPage') {
       coverPosition = position
     }
+    if (metadataPosition < 0 && node.type.name === 'metadataBlock') metadataPosition = position
   })
 
   const nextCoverIndex = synchronizedDoc.content.content.findIndex((node) => node.type.name === 'coverPage')
@@ -944,20 +592,34 @@ function synchronizeEditorCover(meta: DocumentMeta): Record<string, unknown> {
     transaction.insert(0, nextCover)
   }
 
-  for (const key of COVER_SETTINGS_KEYS) {
+  if ((edited.standardNo || edited.issuer) && metadataPosition >= 0) {
+    const nextMetadata = synchronizedDoc.content.content.find((node) => node.type.name === 'metadataBlock')
+    const currentMetadata = state.doc.nodeAt(metadataPosition)
+    if (nextMetadata && currentMetadata && !nextMetadata.eq(currentMetadata)) {
+      const from = transaction.mapping.map(metadataPosition)
+      transaction.replaceWith(from, from + currentMetadata.nodeSize, nextMetadata)
+    }
+  }
+
+  const rootKeys: readonly string[] = [
+    ...COVER_SETTINGS_KEYS,
+    ...(edited.standardNo ? ['identifiers'] : []),
+    ...(edited.issuer ? ['publishers'] : []),
+  ]
+  for (const key of rootKeys) {
     if (Object.prototype.hasOwnProperty.call(state.doc.attrs, key)
-      && state.doc.attrs[key] !== synchronizedDoc.attrs[key]) {
+      && JSON.stringify(state.doc.attrs[key]) !== JSON.stringify(synchronizedDoc.attrs[key])) {
       transaction.setDocAttribute(key, synchronizedDoc.attrs[key])
     }
   }
 
   if (transaction.docChanged) {
     transaction.setMeta('addToHistory', false)
-    suppressEditorUpdate = true
+    setSuppressUpdate(true)
     try {
       currentEditor.view.dispatch(transaction)
     } finally {
-      suppressEditorUpdate = false
+      setSuppressUpdate(false)
     }
   }
   return synchronizeCoverMetadata(currentEditor.getJSON(), meta)
@@ -965,9 +627,10 @@ function synchronizeEditorCover(meta: DocumentMeta): Record<string, unknown> {
 
 function getSynchronizedEditorDoc() {
   const currentEditor = editor.value
-  const currentDocument = store.currentDocument
+  const currentDocument = parkedArchiveDraft.value ? committedArchive.value : store.currentDocument
   if (!currentEditor || !currentDocument) return currentEditor?.state.doc ?? null
-  const synchronizedJson = synchronizeCoverMetadata(currentEditor.getJSON(), currentDocument.meta)
+  const sourceContent = parkedArchiveDraft.value ? (currentDocument.content ?? createDefaultDocumentContent(currentDocument.meta)) : currentEditor.getJSON()
+  const synchronizedJson = synchronizeCoverMetadata(sourceContent, currentDocument.meta)
   return currentEditor.schema.nodeFromJSON(synchronizedJson)
 }
 
@@ -979,7 +642,7 @@ function clearAutoSaveTimer() {
 }
 
 async function handleSettingsSave() {
-  if (documentUnavailable.value) return
+  if (documentUnavailable.value || writeLocked.value) return
   const currentDocument = store.currentDocument
   const draft = settingsDraft.value
   const currentEditor = editor.value
@@ -999,15 +662,29 @@ async function handleSettingsSave() {
     return
   }
 
+  for (const [field, label] of [['publishDate', '发布日期'], ['implementDate', '实施日期']] as const) {
+    const val = draft[field].trim()
+    const baseVal = (settingsBaseline.value?.[field] ?? '').trim()
+    if (val !== '' && val !== baseVal && !isRealDate(val)) {
+      ElMessage.warning(`${label}「${val}」不是有效的日历日期（YYYY-MM-DD），请修正或留空后再保存`)
+      return
+    }
+  }
+
   const draftSnapshot = { ...draft, titleCn: title }
   const meta = documentMetaFromSettingsDraft(currentDocument.meta, draftSnapshot)
+  const baseline = settingsBaseline.value
+  const edited = {
+    standardNo: baseline !== null && meta.standardNo !== metadataLines(baseline.standardNo).join('\n'),
+    issuer: baseline !== null && meta.issuer !== metadataLines(baseline.issuer).join('\n'),
+  }
   clearAutoSaveTimer()
   persistenceOperation.value = 'settings-save'
   saving.value = true
   settingsSaveError.value = false
   const bodyVersionAtSave = bodyChangeVersion
   try {
-    const content = synchronizeCoverMetadata(currentEditor.getJSON(), meta)
+    const content = synchronizeCoverMetadata(currentEditor.getJSON(), meta, edited)
     // Validate the candidate against the live production schema without changing editor state.
     const validatedContent = currentEditor.schema.nodeFromJSON(content)
     validatedContent.check()
@@ -1017,8 +694,10 @@ async function handleSettingsSave() {
       stage: draftSnapshot.stage,
       content,
     })
-    // Apply only cover attributes after persistence succeeds; the request may have overlapped body edits.
-    synchronizeEditorCover(meta)
+    // An archive event can lock the editor while this request is in flight.
+    if (writeLocked.value || documentUnavailable.value) return
+    // Apply metadata after persistence succeeds because the request may have overlapped body edits.
+    synchronizeEditorCover(meta, edited)
     hydrateSettingsDraft(updated)
     if (bodyChangeVersion === bodyVersionAtSave) dirty.value = false
     else dirty.value = true
@@ -1027,7 +706,7 @@ async function handleSettingsSave() {
   } catch (error) {
     settingsSaveError.value = true
     // 409：设置草稿与正文都保留，由冲突提示接管，不再弹出泛化的失败消息。
-    if (isRevisionConflict(error)) enterSaveConflict('settings-save')
+    if (isRevisionConflict(error)) { enterSaveConflict('settings-save'); void resyncArchivedConflict(error) }
     else ElMessage.error(`设置保存失败，草稿已保留${error instanceof Error ? `：${error.message}` : ''}`)
   } finally {
     persistenceOperation.value = null
@@ -1036,34 +715,110 @@ async function handleSettingsSave() {
   }
 }
 
-const codeViewResult = computed(() => {
-  if (!editor.value) return { content: '', error: '' }
+const xmlCodeView = ref<{
+  content: string
+  error: string
+  loading: boolean
+  bytes?: Uint8Array
+  hasResources?: boolean
+}>({
+  content: '',
+  error: '',
+  loading: false,
+})
+let xmlCodeViewRequestId = 0
+
+async function refreshXmlCodeView() {
+  const requestId = ++xmlCodeViewRequestId
+  if (archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)) {
+    xmlCodeView.value = { content: '', error: '', loading: true }
+    return
+  }
+  if (!showXmlCode.value || codeViewFormat.value !== 'xml' || !editor.value) {
+    if (!showXmlCode.value || codeViewFormat.value !== 'xml') {
+      xmlCodeView.value = { content: '', error: '', loading: false }
+    }
+    return
+  }
+  const doc = getSynchronizedEditorDoc() || editor.value.state.doc
+  const guardFailure = checkExportGuard(doc, 'xml')
+  if (guardFailure) {
+    if (requestId === xmlCodeViewRequestId) {
+      xmlCodeView.value = { content: '', error: `XML 导出错误：${guardFailure.detail}`, loading: false }
+    }
+    return
+  }
+  xmlCodeView.value = { content: '', error: '', loading: true }
+  try {
+    const result = await buildXml46687Package({
+      pmDoc: doc,
+      documentMeta: committedArchive.value?.meta ?? store.currentDocument?.meta,
+    })
+    if (requestId !== xmlCodeViewRequestId) return
+    const errorProblems = result.problems.filter((problem) => problem.severity === 'error')
+    if (!result.xml || errorProblems.length > 0) {
+      const detail = errorProblems.length ? formatXmlProblems(errorProblems) : '生成 GB/T 46687.2 XML 失败'
+      xmlCodeView.value = { content: '', error: `XML 导出错误：${detail}`, loading: false }
+      return
+    }
+    xmlCodeView.value = {
+      content: result.xml,
+      error: '',
+      loading: false,
+      bytes: result.bytes,
+      hasResources: result.manifest.entries.length > 0,
+    }
+  } catch (error) {
+    if (requestId !== xmlCodeViewRequestId) return
+    const detail = error instanceof Error ? error.message : String(error)
+    xmlCodeView.value = { content: '', error: `XML 导出错误：${detail}`, loading: false }
+  }
+}
+
+watch(
+  [showXmlCode, codeViewFormat, docRevision, () => store.currentDocument?.meta, committedArchive, pendingArchiveRead, parkedArchiveDraft, archiving],
+  () => { void refreshXmlCodeView() },
+  { immediate: true },
+)
+
+const syncCodeViewResult = computed(() => {
+  void docRevision.value
+  if (!editor.value || archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)) return { content: '', error: '' }
+  const format = codeViewFormat.value
+  if (format === 'xml') return { content: '', error: '' }
   const doc = getSynchronizedEditorDoc() || editor.value.state.doc
   try {
-    const format = codeViewFormat.value
-    const content = format === 'xml' ? serializeToXml(doc)
-      : format === 'json' ? JSON.stringify(exportSemanticJson(doc), null, 2)
+    const content = format === 'json' ? JSON.stringify(exportSemanticJson(doc), null, 2)
       : format === 'html' ? exportSemanticHtml(doc)
       : JSON.stringify(doc.toJSON(), null, 2)
     return { content, error: '' }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    return { content: '', error: `${codeViewFormat.value.toUpperCase()} 导出错误：${detail}` }
+    return { content: '', error: `${format.toUpperCase()} 导出错误：${detail}` }
   }
 })
-const codeViewError = computed(() => codeViewResult.value.error)
-const codeViewContent = computed(() => codeViewResult.value.error || codeViewResult.value.content)
+const codeViewError = computed(() => (
+  codeViewFormat.value === 'xml' ? xmlCodeView.value.error : syncCodeViewResult.value.error
+))
+const codeViewActionDisabled = computed(() => (
+  archiving.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value)
+  || Boolean(codeViewError.value) || (codeViewFormat.value === 'xml' && xmlCodeView.value.loading)
+))
+const codeViewContent = computed(() => {
+  if (codeViewFormat.value === 'xml') {
+    if (xmlCodeView.value.loading) return '正在生成 GB/T 46687.2 XML…'
+    return xmlCodeView.value.error || xmlCodeView.value.content
+  }
+  return syncCodeViewResult.value.error || syncCodeViewResult.value.content
+})
 
 onMounted(async () => {
-  window.addEventListener('ses:request-footnote-dialog', openBodyFootnoteDialog)
-  window.addEventListener(INLINE_FORMULA_EVENT, handleInlineFormulaEvent)
-  window.addEventListener('ses:edit-footnote', handleFootnoteEditEvent)
-  window.addEventListener('ses:paste-reference-error', handleAmbiguousPasteReference)
-  window.addEventListener('ses:reference-missing', handleMissingReference)
   window.addEventListener('beforeunload', guardUnsavedSettings)
   const id = Number(route.params.id)
   try {
     await store.fetchDocument(id)
+    archiveTime.value = store.currentDocument?.archivedAt ?? null
+    editor.value?.setEditable(!writeLocked.value, false)
     documentLoaded.value = true
     const updatedAt = store.currentDocument?.updatedAt
     lastSaved.value = updatedAt ? new Date(updatedAt).toLocaleTimeString('zh-CN') : ''
@@ -1077,7 +832,8 @@ onMounted(async () => {
         candidate.check()
         needsNodeIdPersistence = hasNodeIdIssues(candidate)
         legacyUntitledClauses = countLegacyUntitledClauses(candidate)
-        replaceEditorDocument(editor.value, store.currentDocument.content)
+        // 打开文件建立撤销起点，第一次编辑或粘贴只撤回用户自己的改动。
+        replaceEditorDocument(editor.value, store.currentDocument.content, true, false)
       }
     } else {
       // 新文档加载默认结构
@@ -1086,7 +842,7 @@ onMounted(async () => {
         const candidate = editor.value.schema.nodeFromJSON(initialContent)
         candidate.check()
         needsNodeIdPersistence = hasNodeIdIssues(candidate)
-        replaceEditorDocument(editor.value, initialContent)
+        replaceEditorDocument(editor.value, initialContent, true, false)
       }
     }
     contentReady.value = true
@@ -1094,7 +850,7 @@ onMounted(async () => {
     // 补上「读取文档」与「订阅生效」之间可能错过的修改。连接失败不影响编辑。
     startChangeSync()
     noteLegacyUntitledClauses(legacyUntitledClauses)
-    if (needsNodeIdPersistence) {
+    if (needsNodeIdPersistence && !writeLocked.value) {
       // The NodeId plugin has already normalized the live editor state. Persist
       // that exact document now so a cold reopen does not generate new anchors.
       scheduleAutoSave()
@@ -1117,11 +873,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   finishSesScopeChoice(null)
-  window.removeEventListener('ses:request-footnote-dialog', openBodyFootnoteDialog)
-  window.removeEventListener(INLINE_FORMULA_EVENT, handleInlineFormulaEvent)
-  window.removeEventListener('ses:edit-footnote', handleFootnoteEditEvent)
-  window.removeEventListener('ses:paste-reference-error', handleAmbiguousPasteReference)
-  window.removeEventListener('ses:reference-missing', handleMissingReference)
   window.removeEventListener('beforeunload', guardUnsavedSettings)
   changeSyncStopped = true
   changeSync?.stop()
@@ -1129,7 +880,7 @@ onBeforeUnmount(() => {
   releaseIdleWaiters()
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
   // 冲突状态下内容已无法写回服务端（会得到同样的 409），离开前已由路由守卫确认放弃。
-  if (dirty.value && !importingXml && !saveConflict.value && !documentUnavailable.value && editor.value && store.currentDocument) {
+  if (dirty.value && !importingXml && !saveConflict.value && !documentUnavailable.value && !writeLocked.value && editor.value && store.currentDocument) {
     const content = synchronizeCoverMetadata(editor.value.getJSON(), store.currentDocument.meta)
     const currentId = store.currentDocument.id
     const baseRevision = store.currentDocument.revision
@@ -1149,28 +900,20 @@ onBeforeUnmount(() => {
 })
 
 function guardUnsavedSettings(event: BeforeUnloadEvent) {
-  if (!dirty.value && !settingsDirty.value) return
+  if (!dirty.value && !settingsDirty.value && !hasUnappliedLandscapeEdits()) return
   event.preventDefault()
   event.returnValue = ''
 }
 
-function handleAmbiguousPasteReference(event: Event) {
-  const message = event instanceof CustomEvent && typeof event.detail?.message === 'string'
-    ? event.detail.message
-    : '粘贴内容含重复引用目标，无法确定关联，请先修正源内容'
-  ElMessage.error(message)
-}
-
-function handleMissingReference() {
-  ElMessage.warning('找不到被引用的内容，目标可能已删除；请重新选择引用目标')
-}
-
 onBeforeRouteLeave(async () => {
   if (documentUnavailable.value) {
-    if (!dirty.value && !settingsDirty.value) return true
+    const landscapeDirty = hasUnappliedLandscapeEdits()
+    if (!dirty.value && !settingsDirty.value && !landscapeDirty) return true
     try {
       await ElMessageBox.confirm(
-        '文档已不可用，本页尚未保存的正文和文件设置将在离开后丢失。',
+        landscapeDirty
+          ? '文档已不可用，离开后将丢失本页未保存的修改，包括横页表格中尚未应用的修改。'
+          : '文档已不可用，本页尚未保存的正文和文件设置将在离开后丢失。',
         '离开不可用文档？',
         { confirmButtonText: '离开并放弃修改', cancelButtonText: '继续查看', type: 'warning' },
       )
@@ -1182,14 +925,19 @@ onBeforeRouteLeave(async () => {
   // 冲突状态下无法保存：只能让用户确认放弃，或留下来选择重新加载 / 另存为副本。
   if (saveConflict.value) return await confirmLeaveWithSaveConflict()
   if (!await saveDirtyBodyBeforeRouteLeave()) return false
-  if (!settingsDirty.value) return true
+  const landscapeDirty = hasUnappliedLandscapeEdits()
+  if (!settingsDirty.value && !landscapeDirty) return true
+  const pendingEdits = [
+    settingsDirty.value ? '文件设置中有尚未保存的修改' : '',
+    landscapeDirty ? '横页表格中有尚未应用的修改' : '',
+  ].filter(Boolean).join('，')
   try {
     await ElMessageBox.confirm(
-      '文件设置中有尚未保存的修改，离开后这些修改将丢失。',
-      '离开文件设置？',
+      `${pendingEdits}，离开后这些修改将丢失。`,
+      landscapeDirty ? '离开并放弃修改？' : '离开文件设置？',
       { confirmButtonText: '离开并放弃修改', cancelButtonText: '继续编辑', type: 'warning' },
     )
-    // The user can still edit the body while the settings confirmation is open.
+    // The user can still edit the body while the confirmation is open.
     return await saveDirtyBodyBeforeRouteLeave()
   } catch {
     return false
@@ -1231,7 +979,7 @@ async function saveDirtyBodyBeforeRouteLeave(): Promise<boolean> {
 }
 
 function handleSave(): Promise<boolean> {
-  if (!editor.value || !store.currentDocument || importingXml || documentUnavailable.value) return Promise.resolve(false)
+  if (!editor.value || !store.currentDocument || importingXml || documentUnavailable.value || writeLocked.value) return Promise.resolve(false)
   if (saveConflict.value) {
     // 冲突未解决：再保存只会得到同样的 409，改为重新弹出冲突提示。
     conflictDialogVisible.value = true
@@ -1267,7 +1015,7 @@ function handleSave(): Promise<boolean> {
       return true
     } catch (error) {
       // 409：编辑器内容基于过期的修订号，暂停自动保存并让用户选择如何处理；内容仍保留在编辑器中。
-      if (isRevisionConflict(error)) enterSaveConflict('body-save')
+      if (isRevisionConflict(error)) { enterSaveConflict('body-save'); void resyncArchivedConflict(error) }
       else ElMessage.error('保存失败；正文仍保留在编辑器中')
       return false
     } finally {
@@ -1321,13 +1069,17 @@ async function handleConflictReload() {
     // 所以直接装入读到的文档（与原先 fetchDocument 的结果一致）。上面已确认仍是同一份文档，不会冲掉别的文档。
     if (!store.adoptDocument(latest)) store.currentDocument = latest
     hydrateSettingsDraft(latest)
+    parkedArchiveDraft.value = false
+    committedArchive.value = null
+    archiveTime.value = latest.archivedAt ?? null
+    currentEditor.setEditable(!writeLocked.value && !documentUnavailable.value, false)
     dirty.value = false
     lastSaved.value = latest.updatedAt ? new Date(latest.updatedAt).toLocaleTimeString('zh-CN') : ''
     saveConflict.value = null
     conflictDialogVisible.value = false
     ElMessage.success('已载入最新内容')
     // 与首次打开一致：规范化补出的 nodeId 需要立即持久化，冲突已解除，自动保存恢复。
-    if (needsNodeIdPersistence) scheduleAutoSave()
+    if (needsNodeIdPersistence && !writeLocked.value) scheduleAutoSave()
     noteLegacyUntitledClauses(legacyUntitledClauses)
   } catch (error) {
     ElMessage.error(`重新加载失败，本页内容保持不变${error instanceof Error ? `：${error.message}` : ''}`)
@@ -1362,7 +1114,7 @@ async function handleConflictSaveAsCopy() {
     conflictDialogVisible.value = false
     dirty.value = false
     clearAutoSaveTimer()
-    if (settingsDraft.value) settingsBaseline.value = JSON.stringify(settingsDraft.value)
+    if (settingsDraft.value) settingsBaseline.value = cloneDocumentSettingsDraft(settingsDraft.value)
     // 进入副本的编辑器（App.vue 的 router-view 以路径为 key，会重建编辑器页面）。
     void router.push({ name: 'editor', params: { id: copy.id! } })
   } catch (error) {
@@ -1383,8 +1135,8 @@ let changeSync: DocumentChangeSync | null = null
 let changeSyncStopped = false
 const idleWaiters: Array<() => void> = []
 
-watch(persistenceOperation, (operation) => {
-  if (operation === null) releaseIdleWaiters()
+watch([persistenceOperation, archiving], ([operation, transitioning]) => {
+  if (operation === null && !transitioning) releaseIdleWaiters()
 })
 
 function releaseIdleWaiters() {
@@ -1399,7 +1151,7 @@ async function waitForLocalWrites(): Promise<void> {
   const id = documentId.value
   while (!changeSyncStopped) {
     await store.waitForPendingUpdates(id)
-    if (persistenceOperation.value === null) return
+    if (persistenceOperation.value === null && !archiving.value) return
     await new Promise<void>((resolve) => { idleWaiters.push(resolve) })
   }
 }
@@ -1407,8 +1159,10 @@ async function waitForLocalWrites(): Promise<void> {
 function hasUnsavedLocalChanges(): boolean {
   // store 里排队或进行中的写入（如版本面板的保存）不经过 persistenceOperation。读取最新内容期间才开始的这类写入，
   // 带的是读取之前的本地内容：此时再载入外部修改并前移 revision，它的 PUT 会静默覆盖外部修改，所以同样视为本地有未落定的修改。
+  // 横页表格展开编辑弹窗内如有未应用改动，同样视为本地未落定修改，避免外部修订在背后静默替换主文档。
   return dirty.value || settingsDirty.value || persistenceOperation.value !== null || importingXml
     || store.hasPendingUpdates(documentId.value)
+    || hasUnappliedLandscapeEdits()
 }
 
 function startChangeSync() {
@@ -1422,6 +1176,22 @@ function startChangeSync() {
     settle: waitForLocalWrites,
     onExternalChange: handleExternalChange,
     onEvent(event) {
+      if (event.lifecycle === 'archived' && event.revision > (store.currentDocument?.revision ?? -1)) {
+        archiveTime.value = event.at ?? new Date().toISOString()
+        pendingArchiveRead.value = true
+        committedArchive.value = null
+        clearAutoSaveTimer()
+        editor.value?.setEditable(false, false)
+        void waitForLocalWrites().then(() => {
+          const latest = store.currentDocument
+          if (changeSyncStopped || latest?.id !== id || latest.revision < event.revision) return
+          pendingArchiveRead.value = false
+          archiveTime.value = latest.archivedAt ?? null
+          if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) {
+            editor.value?.setEditable(true, false)
+          }
+        })
+      }
       // AI 与 SES 导入都会在同一事务里追加版本记录；版本面板开着时立即刷新列表。
       if ((event.source !== 'ai' && event.source !== 'import') || !showVersionPanel.value) return
       void useVersionStore().fetchVersions(id, { silent: true }).catch(() => undefined)
@@ -1439,6 +1209,22 @@ async function handleExternalChange(change: ExternalChange): Promise<boolean> {
     return true
   }
   if (change.revision <= current.revision) return true
+  if (change.lifecycle === 'archived' || change.lifecycle === 'unarchived' || change.source === 'unknown') {
+    let latest: DocumentData
+    try { latest = await store.readDocument(current.id) } catch (error) {
+      if (isNotFoundError(error)) { markDocumentUnavailable(); return true }
+      return false
+    }
+    if (changeSyncStopped || store.currentDocument?.id !== current.id || latest.revision < (store.currentDocument?.revision ?? 0)) return true
+    const wasLocked = writeLocked.value
+    if (latest.archivedAt || wasLocked) {
+      await adoptLifecycleResponse(latest, externalCauseOf(change))
+      return true
+    }
+    pendingArchiveRead.value = false
+    archiveTime.value = null
+    if (change.source !== 'system' && !hasUnsavedLocalChanges() && !saveConflict.value) return await loadExternalRevision(externalCauseOf(change), latest)
+  }
   const cause = externalCauseOf(change)
 
   if (saveConflict.value) {
@@ -1461,13 +1247,13 @@ async function handleExternalChange(change: ExternalChange): Promise<boolean> {
   return await loadExternalRevision(cause)
 }
 
-async function loadExternalRevision(cause: ExternalCause): Promise<boolean> {
+async function loadExternalRevision(cause: ExternalCause, alreadyRead?: DocumentData): Promise<boolean> {
   const currentEditor = editor.value
   const id = store.currentDocument?.id
   if (!currentEditor || !id) return false
   let latest: DocumentData
   try {
-    latest = await store.readDocument(id)
+    latest = alreadyRead ?? await store.readDocument(id)
   } catch (error) {
     if (isNotFoundError(error)) {
       markDocumentUnavailable()
@@ -1506,15 +1292,56 @@ async function loadExternalRevision(cause: ExternalCause): Promise<boolean> {
     return false
   }
   installRemoteDocument(currentEditor, content)
+  archiveTime.value = latest.archivedAt ?? null
+  parkedArchiveDraft.value = false
+  committedArchive.value = null
+  currentEditor.setEditable(!writeLocked.value && !documentUnavailable.value, false)
   store.adoptDocument(latest)
   hydrateSettingsDraft(latest)
   dirty.value = false
   lastSaved.value = latest.updatedAt ? new Date(latest.updatedAt).toLocaleTimeString('zh-CN') : ''
   ElMessage.info({ message: externalUpdateNotice(cause), grouping: true })
   // 与首次打开一致：规范化补出的 nodeId 需要持久化。
-  if (needsNodeIdPersistence) scheduleAutoSave()
+  if (needsNodeIdPersistence && !writeLocked.value) scheduleAutoSave()
   noteLegacyUntitledClauses(legacyUntitledClauses)
   return true
+}
+
+function handleVersionConflict(error?: unknown) {
+  const code = (error as { response?: { data?: { code?: string } } })?.response?.data?.code
+  enterSaveConflict(code === 'document-archived' ? 'external' : 'version-save')
+  if (error) void resyncArchivedConflict(error)
+}
+
+/** A parked snapshot is safe for read flows only when its content passes the editor schema. */
+function validatedParkedSnapshot(doc: DocumentData): DocumentData | null {
+  try {
+    const content = doc.content && Object.keys(doc.content).length > 0
+      ? doc.content : createDefaultDocumentContent(doc.meta)
+    const candidate = editor.value?.schema.nodeFromJSON(content)
+    if (!candidate) return null
+    candidate.check()
+    return doc
+  } catch {
+    return null
+  }
+}
+
+async function resyncArchivedConflict(error: unknown) {
+  const response = (error as { response?: { data?: { code?: string } } })?.response
+  if (response?.data?.code !== 'document-archived') return
+  const id = documentId.value
+  archiveTime.value = new Date().toISOString()
+  parkedArchiveDraft.value = true
+  clearAutoSaveTimer()
+  editor.value?.setEditable(false, false)
+  try {
+    const latest = await store.readDocument(id)
+    if (documentId.value === id && store.currentDocument?.id === id && latest.revision >= store.currentDocument.revision) {
+      archiveTime.value = latest.archivedAt ?? null
+      committedArchive.value = validatedParkedSnapshot(latest)
+    }
+  } catch { /* Keep draft locked for recovery. */ }
 }
 
 function isNotFoundError(error: unknown): boolean {
@@ -1548,156 +1375,64 @@ watch(documentUnavailable, (unavailable) => {
   stopChangeSync()
 })
 
+/** Install a lifecycle response only after the editor has accepted the same content and settings. */
+async function adoptLifecycleResponse(doc: DocumentData, cause = externalCauseOf({ source: 'unknown' })): Promise<void> {
+  const current = store.currentDocument
+  if (changeSyncStopped || documentUnavailable.value || !current || current.id !== documentId.value || current.id !== doc.id) return
+  if (doc.revision <= current.revision) {
+    // Another asynchronous path advanced the store without this installation.
+    // Do not assume the editor and its settings match that revision.
+    archiveTime.value = current.archivedAt ?? null
+    pendingArchiveRead.value = false
+    parkedArchiveDraft.value = true
+    committedArchive.value = null
+    enterSaveConflict('external', cause)
+    editor.value?.setEditable(false, false)
+    return
+  }
+
+  archiveTime.value = doc.archivedAt ?? null
+  pendingArchiveRead.value = true
+  clearAutoSaveTimer()
+  editor.value?.setEditable(false, false)
+  if (hasUnsavedLocalChanges() || saveConflict.value) {
+    pendingArchiveRead.value = false
+    parkedArchiveDraft.value = true
+    committedArchive.value = validatedParkedSnapshot(doc)
+    enterSaveConflict('external', cause)
+    return
+  }
+
+  const adopted = await loadExternalRevision(cause, doc)
+  if (changeSyncStopped || documentUnavailable.value || store.currentDocument?.id !== doc.id) return
+  if (!adopted || store.currentDocument.revision !== doc.revision) {
+    // A transition already committed, but its content could not be loaded. Do not
+    // expose the old body as the committed archive or advance its revision.
+    parkedArchiveDraft.value = true
+    committedArchive.value = null
+    enterSaveConflict('external', cause)
+  }
+  pendingArchiveRead.value = false
+  if (!writeLocked.value && !saveConflict.value) editor.value?.setEditable(true, false)
+}
+
+async function handleUnarchive() {
+  const id = store.currentDocument?.id
+  if (!id || archiving.value || pendingArchiveRead.value || documentUnavailable.value || !isArchived.value || exportingFormat.value !== null || sesScopeResolver) return
+  archiving.value = true
+  try {
+    const doc = await store.unarchiveDocument(id, false)
+    await adoptLifecycleResponse(doc)
+  } catch (error) {
+    ElMessage.error(`取消归档失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    archiving.value = false
+    if (!writeLocked.value && !saveConflict.value && !documentUnavailable.value) editor.value?.setEditable(true, false)
+  }
+}
+
 function goHome() {
   router.push('/')
-}
-
-// === 左侧 "+" 按钮：插入章节结构 ===
-/**
- * 查找文档中各结构元素的位置，用于智能插入
- */
-function findStructurePositions() {
-  if (!editor.value) return null
-  const doc = editor.value.state.doc
-  let firstChapterPos = -1
-  let lastChapterEnd = -1
-  let lastAppendixEnd = -1
-  let hasForeword = false
-  let hasIntroduction = false
-  let hasBibliography = false
-  let forewordEnd = -1
-
-  doc.forEach((node, offset) => {
-    const name = node.type.name
-    if (name === 'foreword') {
-      hasForeword = true
-      forewordEnd = offset + node.nodeSize
-    } else if (name === 'introduction') {
-      hasIntroduction = true
-    } else if (name === 'chapter') {
-      if (firstChapterPos === -1) firstChapterPos = offset
-      lastChapterEnd = offset + node.nodeSize
-    } else if (name === 'appendix') {
-      lastAppendixEnd = offset + node.nodeSize
-    } else if (name === 'bibliography') {
-      hasBibliography = true
-    }
-  })
-
-  return { firstChapterPos, lastChapterEnd, lastAppendixEnd, hasForeword, hasIntroduction, hasBibliography, forewordEnd }
-}
-
-function handleAddStructure(command: string) {
-  if (!editor.value) return
-  const pos = findStructurePositions()
-  if (!pos) return
-
-  switch (command) {
-    case 'foreword':
-      if (pos.hasForeword) {
-        ElMessage.warning('前言已存在')
-        return
-      }
-      // 隐藏封面保持最前；新前言与新建模板一致。
-      {
-        const cover = editor.value.state.doc.firstChild
-        const insertAt = cover?.type.name === 'coverPage' ? cover.nodeSize : 0
-        editor.value.chain().focus().insertContentAt(insertAt, createDefaultForeword(store.currentDocument?.meta)).run()
-      }
-      break
-    case 'introduction':
-      if (pos.hasIntroduction) {
-        ElMessage.warning('引言已存在')
-        return
-      }
-      // 引言插入在前言之后、第一章之前
-      {
-        const insertAt = pos.forewordEnd > 0 ? pos.forewordEnd : (pos.firstChapterPos > 0 ? pos.firstChapterPos : 0)
-        editor.value.chain().focus().insertContentAt(insertAt, {
-          type: 'introduction',
-          content: [{ type: 'paragraph' }],
-        }).run()
-      }
-      break
-    case 'chapter':
-      // 章插入到最后一章之后（附录之前）
-      {
-        const insertAt = pos.lastChapterEnd > 0 ? pos.lastChapterEnd : editor.value.state.doc.content.size
-        editor.value.chain().focus().insertContentAt(insertAt, {
-          type: 'chapter',
-          content: [
-            { type: 'chapterTitle' },
-            { type: 'stdParagraph' },
-          ],
-        }).setTextSelection(insertAt + 2).scrollIntoView().run()
-      }
-      break
-    case 'appendixNorm':
-    case 'appendixInfo':
-      // 附录插入到最后一个附录之后，或最后一章之后
-      {
-        const insertAt = pos.lastAppendixEnd > 0 ? pos.lastAppendixEnd : (pos.lastChapterEnd > 0 ? pos.lastChapterEnd : editor.value.state.doc.content.size)
-        const isNorm = command === 'appendixNorm'
-        editor.value.chain().focus().insertContentAt(insertAt, {
-          type: 'appendix',
-          attrs: { normative: isNorm },
-          content: [
-            { type: 'appendixLabel', content: [{ type: 'text', text: isNorm ? '（规范性）' : '（资料性）' }] },
-            { type: 'appendixTitle' },
-            { type: 'stdParagraph' },
-          ],
-        }).setTextSelection(insertAt + 2 + (isNorm ? '（规范性）'.length : '（资料性）'.length) + 2).run()
-      }
-      break
-    case 'bibliography':
-      if (pos.hasBibliography) {
-        ElMessage.warning('参考文献已存在')
-        return
-      }
-      // 参考文献插入到文档末尾
-      editor.value.chain().focus().insertContentAt(editor.value.state.doc.content.size, {
-        type: 'bibliography',
-        content: [
-          { type: 'bibliographyTitle', content: [{ type: 'text', text: '参考文献' }] },
-          { type: 'bibEntry' },
-        ],
-      }).run()
-      break
-  }
-}
-
-// isInsideChapterOrClause / findInsertPosInChapterOrClause removed (unused)
-
-// === 获取插入位置（如果光标在空段落中，返回替换范围；否则返回插入点） ===
-function getInsertRange(): { from: number; to: number } | null {
-  if (!editor.value) return null
-  const { $from } = editor.value.state.selection
-  // 检查光标是否在空的 stdParagraph 中
-  if ($from.parent.type.name === 'stdParagraph' && $from.parent.textContent === '') {
-    for (let d = $from.depth; d > 0; d--) {
-      if ($from.node(d).type.name === 'stdParagraph') {
-        return { from: $from.before(d), to: $from.after(d) }
-      }
-    }
-  }
-  // 否则，在当前块之后插入
-  const insertPos = getInsertAfterCurrentBlock()
-  if (insertPos === null) return null
-  return { from: insertPos, to: insertPos }
-}
-
-// === 工具栏：条 ===
-/** 结构格式命令失败时按原因码给出不同提示（缺少上级、跳级、悬置段落、无题条分条、位置不允许……）。 */
-function warnStructureFailure(result: StructureResult, action: StructureAction = 'clause') {
-  if (!result.ok) ElMessage.warning(structureFailureMessage(result.reason, action))
-}
-
-function handleInsertClause(level: string) {
-  if (editor.value) warnStructureFailure(setClauseFormat(editor.value, Number(level)))
-}
-
-function handleInsertClauseNoTitle(level: string) {
-  if (editor.value) warnStructureFailure(setClauseFormat(editor.value, Number(level), false))
 }
 
 /** 旧稿的无题条（条文放在 clauseTitle）已由编辑器规范化为 IR 模型：需要持久化，并告知用户。 */
@@ -1706,650 +1441,6 @@ function noteLegacyUntitledClauses(count: number) {
   scheduleAutoSave()
   ElMessage.info(`已将 ${count} 处无题条的条文移入正文段`)
 }
-
-// === 工具栏：表格 ===
-let tableSelection: { doc: PMNode; bookmark: SelectionBookmark } | null = null
-function rememberTableSelection() {
-  if (editor.value) tableSelection = { doc: editor.value.state.doc, bookmark: editor.value.state.selection.getBookmark() }
-}
-function handleTableCommand(command: string) {
-  if (!editor.value) return
-  // Dropdown focus can turn a rectangular CellSelection into its native text range.
-  // Restore the selection captured before opening, only while the document is unchanged.
-  if (tableSelection && editor.value.state.doc.eq(tableSelection.doc)) {
-    editor.value.view.dispatch(editor.value.state.tr.setSelection(tableSelection.bookmark.resolve(editor.value.state.doc)))
-  }
-  tableSelection = null
-  const chain = editor.value.chain().focus()
-  switch (command) {
-    case 'insert': {
-      const pos = getInsertAfterCurrentBlock()
-      if (pos !== null) {
-        editor.value.chain().focus().insertContentAt(pos, {
-          type: 'stdTable',
-          content: [
-            { type: 'tableCaption' },
-            { type: 'table', content: Array.from({ length: 3 }, (_, r) => ({
-              type: 'tableRow',
-              content: Array.from({ length: 3 }, () => ({
-                type: r === 0 ? 'tableHeader' : 'tableCell',
-                content: [{ type: 'paragraph' }],
-              })),
-            })) },
-          ],
-        }).run()
-      }
-      break
-    }
-    case 'paragraphAfter':
-      warnStructureFailure(insertParagraphAfterTable(editor.value), 'table')
-      break
-    case 'addRowBefore':
-      chain.addRowBefore().run()
-      break
-    case 'addRowAfter':
-      chain.addRowAfter().run()
-      break
-    case 'deleteRow':
-      chain.deleteRow().run()
-      break
-    case 'addColBefore':
-      chain.addColumnBefore().run()
-      break
-    case 'addColAfter':
-      chain.addColumnAfter().run()
-      break
-    case 'deleteCol':
-      chain.deleteColumn().run()
-      break
-    case 'mergeCells':
-      chain.mergeCells().run()
-      break
-    case 'splitCell':
-      chain.splitCell().run()
-      break
-    case 'deleteTable':
-      if (!chain.deleteTable().run()) ElMessage.warning('请将光标置于表格内或选中整张表格')
-      break
-    case 'addTableNote':
-      if (!chain.addTableNote().run()) ElMessage.warning('请将光标置于标准表格的单元格内')
-      break
-    case 'addTableFootnote':
-      openTableFootnoteDialog('table-new')
-      break
-    case 'referenceTableFootnote':
-      openTableFootnoteDialog('table-reference')
-      break
-    case 'deleteTableFootnoteRef':
-      if (!chain.deleteSelectedTableFootnoteRef().run()) ElMessage.warning('请先选中要删除的表脚注上标')
-      break
-  }
-}
-
-// === 工具栏：列项 ===
-// 列项是格式命令：选中的列项/段落转为目标类型，空段落处保持插入新列表。
-function handleInsertList(listType: string) {
-  if (listType.startsWith('numbering:')) {
-    handleListNumbering(listType === 'numbering:continue' ? 'continue' : 'restart')
-    return
-  }
-  if (editor.value) warnStructureFailure(setListFormat(editor.value, listType), 'list')
-}
-
-// 列项编号：继续前一列项编号／重新编号（issue #70）。只改光标所在列表的设置，可撤销，随文档保存。
-function handleListNumbering(mode: ListNumberingMode) {
-  const e = editor.value
-  if (!e) return
-  const tr = e.state.tr
-  const result = setListNumbering(e.state, tr, mode)
-  if (result.ok && result.changed) {
-    e.view.dispatch(tr.scrollIntoView())
-    e.view.focus()
-  }
-  const message = listNumberingMessage(result, mode)
-  if (result.ok) ElMessage.success(message)
-  else ElMessage.warning(message)
-}
-
-// === 工具栏：注 ===
-function handleInsertNote(command: string) {
-  if (command === 'note') {
-    if (editor.value && !editor.value.chain().focus().insertNote().run()) {
-      ElMessage.warning('请在段落或列项中设置注；当前选区的原文已保留')
-    }
-  } else if (command === 'footnote') {
-    openBodyFootnoteDialog()
-  }
-}
-
-function plainTextFromInlines(content: PMJsonNode[]): string {
-  return content.map((node) => {
-    if (node.type === 'text') return node.text || ''
-    if (node.type === 'hardBreak') return '\n'
-    if (node.type === 'footnoteRef' && Array.isArray(node.attrs?.content)) return plainTextFromInlines(node.attrs.content as PMJsonNode[])
-    return ''
-  }).join('')
-}
-
-function inlineContentFromText(text: string): PMJsonNode[] {
-  const content: PMJsonNode[] = []
-  text.split(/\r?\n/).forEach((line, index) => {
-    if (index > 0) content.push({ type: 'hardBreak' })
-    if (line) content.push({ type: 'text', text: line })
-  })
-  return content
-}
-
-function currentTableLocation(): { node: import('@tiptap/pm/model').Node; pos: number } | null {
-  if (!editor.value) return null
-  const { $from } = editor.value.state.selection
-  for (let depth = $from.depth; depth > 0; depth -= 1) {
-    const node = $from.node(depth)
-    if (node.type.name === 'stdTable') return { node, pos: $from.before(depth) }
-  }
-  return null
-}
-
-function selectionIsInTableCell(): boolean {
-  if (!editor.value) return false
-  const { $from, $to } = editor.value.state.selection
-  if ($from.parent !== $to.parent) return false
-  let foundCell = false
-  for (let depth = $from.depth; depth > 0; depth -= 1) {
-    const type = $from.node(depth).type.name
-    if (type === 'tableCell' || type === 'tableHeader') foundCell = true
-    if (type === 'stdTable') return foundCell
-  }
-  return false
-}
-
-function collectTableFootnotes(): Array<{ id: string; label: string; text: string }> {
-  const table = currentTableLocation()
-  if (!table || !editor.value) return []
-  const { doc: irDoc } = pmToIr(editor.value.getJSON() as PMJsonNode)
-  const labels = resolve(irDoc).labels
-  const result: Array<{ id: string; label: string; text: string }> = []
-  getTableFootnoteEntries(table.node).forEach((node) => {
-    const id = typeof node.attrs.nodeId === 'string' ? node.attrs.nodeId : ''
-    if (!id) return
-    result.push({
-      id,
-      label: labels[id]?.label || '?',
-      text: plainTextFromInlines((node.toJSON().content || []) as PMJsonNode[]),
-    })
-  })
-  return result
-}
-
-function openBodyFootnoteDialog() {
-  if (documentUnavailable.value) return
-  const currentEditor = editor.value
-  if (!currentEditor) return
-  const selection = currentEditor.state.selection
-  if (selection instanceof NodeSelection && selection.node.type.name === 'footnoteRef') {
-    const nodeId = String(selection.node.attrs.nodeId || '')
-    if (nodeId) openFootnoteById(nodeId, false)
-    return
-  }
-  if (!canInsertBodyFootnote(selection)) {
-    const $from = selection.$from
-    const ancestors = Array.from({ length: $from.depth + 1 }, (_, index) => $from.node(index).type.name)
-    const reason = ancestors.includes('stdTable') || ancestors.includes('table')
-      ? '表格内请使用“添加表脚注”或“引用已有表脚注”。'
-      : ancestors.includes('termDef') || ancestors.includes('termDefinition') || ancestors.includes('termName')
-        ? '术语条及其定义中不能插入条文脚注。'
-        : '请将光标或选区置于正文普通段落中；标题和封面不支持脚注。'
-    ElMessage.warning(reason)
-    return
-  }
-  footnoteDialogMode.value = 'body-new'
-  footnoteNodeId.value = ''
-  footnoteOriginalContent.value = []
-  footnoteText.value = ''
-  showFootnoteDialog.value = true
-}
-
-function openTableFootnoteDialog(mode: 'table-new' | 'table-reference') {
-  if (documentUnavailable.value) return
-  if (!editor.value || !selectionIsInTableCell()) {
-    ElMessage.warning('请将光标置于标准表格的单元格内')
-    return
-  }
-  const options = collectTableFootnotes()
-  if (mode === 'table-reference' && options.length === 0) {
-    ElMessage.info('当前表格还没有可引用的表脚注')
-    return
-  }
-  footnoteDialogMode.value = mode
-  footnoteNodeId.value = ''
-  footnoteOriginalContent.value = []
-  footnoteText.value = ''
-  tableFootnoteOptions.value = options
-  selectedTableFootnoteId.value = options[0]?.id || ''
-  showFootnoteDialog.value = true
-}
-
-function openFootnoteById(nodeId: string, table: boolean) {
-  if (documentUnavailable.value) return
-  if (!editor.value) return
-  const found: { target: import('@tiptap/pm/model').Node | null } = { target: null }
-  editor.value.state.doc.descendants((node) => {
-    if (table) {
-      if (node.type.name === 'tableFootnoteEntry' && node.attrs.nodeId === nodeId) found.target = node
-    } else if (node.type.name === 'footnoteRef' && node.attrs.nodeId === nodeId) found.target = node
-  })
-  if (!found.target) {
-    ElMessage.warning('找不到对应脚注内容；请检查脚注引用与定义。')
-    return
-  }
-  const json = found.target.toJSON() as PMJsonNode
-  const content = table
-    ? (json.content || [])
-    : (Array.isArray(json.attrs?.content) ? json.attrs.content as PMJsonNode[] : [])
-  footnoteDialogMode.value = table ? 'table-edit' : 'body-edit'
-  footnoteNodeId.value = nodeId
-  footnoteOriginalContent.value = content
-  footnoteText.value = plainTextFromInlines(content)
-  showFootnoteDialog.value = true
-}
-
-function handleFootnoteEditEvent(event: Event) {
-  const detail = (event as CustomEvent<{ nodeId?: string; table?: boolean }>).detail
-  if (detail?.nodeId) openFootnoteById(detail.nodeId, detail.table === true)
-}
-
-function clearFootnoteDialog() {
-  footnoteDialogMode.value = null
-  footnoteNodeId.value = ''
-  footnoteOriginalContent.value = []
-  footnoteText.value = ''
-  selectedTableFootnoteId.value = ''
-  tableFootnoteOptions.value = []
-}
-
-function saveFootnoteDialog() {
-  if (documentUnavailable.value) return
-  const currentEditor = editor.value
-  const mode = footnoteDialogMode.value
-  if (!currentEditor || !mode) return
-
-  if (mode === 'table-reference') {
-    if (!selectedTableFootnoteId.value || !currentEditor.commands.insertTableFootnoteRef({ targetId: selectedTableFootnoteId.value })) {
-      ElMessage.warning('无法在当前表格插入引用，请确认光标仍位于原表格内。')
-      return
-    }
-    currentEditor.view.focus()
-    showFootnoteDialog.value = false
-    return
-  }
-
-  if (!footnoteText.value.trim()) {
-    ElMessage.warning('脚注内容不能为空')
-    return
-  }
-  const content = footnoteText.value === plainTextFromInlines(footnoteOriginalContent.value)
-    ? footnoteOriginalContent.value
-    : inlineContentFromText(footnoteText.value)
-  let saved = false
-  if (mode === 'body-new') {
-    saved = currentEditor.commands.insertFootnoteRef({ content })
-  } else if (mode === 'body-edit') {
-    saved = currentEditor.commands.updateFootnoteRef({ nodeId: footnoteNodeId.value, content })
-  } else if (mode === 'table-new') {
-    saved = currentEditor.commands.insertTableFootnote({ content })
-  } else if (mode === 'table-edit') {
-    saved = replaceTableFootnoteContent(footnoteNodeId.value, content)
-  }
-  if (!saved) {
-    ElMessage.warning(mode.startsWith('table-')
-      ? '无法在当前表格保存表脚注，请确认光标仍位于原表格内。'
-      : '脚注所在段落已变化，请重新选择正文段落后再试。')
-    return
-  }
-  currentEditor.view.focus()
-  showFootnoteDialog.value = false
-}
-
-function replaceTableFootnoteContent(nodeId: string, content: PMJsonNode[]): boolean {
-  const currentEditor = editor.value
-  if (!currentEditor) return false
-  const found: { target: { node: import('@tiptap/pm/model').Node; pos: number } | null } = { target: null }
-  currentEditor.state.doc.descendants((node, pos) => {
-    if (node.type.name === 'tableFootnoteEntry' && node.attrs.nodeId === nodeId) found.target = { node, pos }
-  })
-  if (!found.target) return false
-  const nodes = content.map((item) => currentEditor.schema.nodeFromJSON(item))
-  const tr = currentEditor.state.tr.replaceWith(found.target.pos + 1, found.target.pos + found.target.node.nodeSize - 1, nodes)
-  currentEditor.view.dispatch(tr)
-  return true
-}
-
-async function deleteBodyFootnote() {
-  if (documentUnavailable.value) return
-  const currentEditor = editor.value
-  if (!currentEditor || !footnoteNodeId.value) return
-  const deleted = currentEditor.commands.deleteFootnoteRef({ nodeId: footnoteNodeId.value })
-  if (!deleted) {
-    ElMessage.warning('脚注已不存在，请重新打开脚注编辑框。')
-    return
-  }
-  currentEditor.view.focus()
-  showFootnoteDialog.value = false
-}
-
-async function deleteTableFootnoteDefinition() {
-  if (documentUnavailable.value) return
-  const currentEditor = editor.value
-  if (!currentEditor || !footnoteNodeId.value) return
-  const deleted = currentEditor.commands.deleteTableFootnoteEntry({ nodeId: footnoteNodeId.value })
-  if (!deleted) {
-    ElMessage.warning('该表脚注仍有上标引用。请先删除对应上标引用，再删除定义。')
-    return
-  }
-  currentEditor.view.focus()
-  showFootnoteDialog.value = false
-}
-
-// === 工具栏：示例 ===
-function handleInsertExample(command: string) {
-  if (command === 'example') {
-    const pos = getInsertAfterCurrentBlock()
-    if (pos === null) return
-    editor.value?.chain().focus().insertContentAt(pos, { type: 'example' }).run()
-  }
-}
-
-// === 工具栏：术语定义 ===
-function handleInsertTermDef(level: string) {
-  const range = getInsertRange()
-  if (range === null) {
-    ElMessage.warning('请先将光标置于章节内部再插入术语定义')
-    return
-  }
-  const lv = Number(level)
-  const { tr } = editor.value!.state
-  const schema = editor.value!.state.schema
-  // 手动构建节点以避免 insertContentAt 自动补充额外节点
-  const termDefNode = schema.nodes.termDef.create(
-    { level: lv },
-    [
-      schema.nodes.termName.create(null, []),
-      schema.nodes.termDefinition.create(null, []),
-    ],
-  )
-  tr.replaceWith(range.from, range.to, termDefNode)
-  // 光标设置到 termName 内部: from + termDef(+1) + termName(+1)
-  tr.setSelection(TextSelection.create(tr.doc, range.from + 2))
-  editor.value!.view.dispatch(tr)
-  editor.value!.view.focus()
-}
-
-/**
- * 在当前块之后（同一结构节点内）插入内容
- */
-function getInsertAfterCurrentBlock(): number | null {
-  if (!editor.value) return null
-  const { $from } = editor.value.state.selection
-  for (let d = $from.depth; d > 0; d--) {
-    const parentName = $from.node(d).type.name
-    if (['chapter', 'clause', 'foreword', 'introduction', 'appendix'].includes(parentName)) {
-      return $from.after(d + 1 <= $from.depth ? d + 1 : d)
-    }
-  }
-  return $from.after($from.depth)
-}
-
-// === 段落：格式覆盖保留条正文，已是段落时不新增空段 ===
-function insertStdParagraph() {
-  if (editor.value) warnStructureFailure(setParagraphFormat(editor.value), 'paragraph')
-}
-
-// === 公式 ===
-function handleInsertFormula() {
-  const pos = getInsertAfterCurrentBlock()
-  if (pos === null) return
-  editor.value!.chain().focus().insertContentAt(pos, {
-    type: 'formula',
-    content: [
-      { type: 'formulaContent', content: [{ type: 'text', text: 'E = mc^2' }] },
-    ],
-  }).run()
-}
-
-// === 行内公式与式中符号（docs/phase7-inline-formula.md）===
-const showMathDialog = ref(false)
-const mathDialogLatex = ref('')
-const mathDialogRequest = ref<InlineFormulaRequest | null>(null)
-// 打开弹窗时的文档（不放进响应式：确认时要按对象身份判断文档是否被替换过）。
-let mathDialogDoc: PMNode | null = null
-const cursorInFormula = computed(() => !!editor.value && selectedFormula(editor.value.state) !== null)
-const cursorAllowsInlineFormula = computed(() => !!editor.value && canInsertInlineFormula(editor.value.state))
-const mathDialogTitle = computed(() => {
-  const request = mathDialogRequest.value
-  const inWhereTerm = request?.mode === 'where' || editor.value?.state.doc.resolve(Math.min(request?.pos ?? 0, editor.value.state.doc.content.size)).parent.type.name === 'whereTerm'
-  const noun = inWhereTerm ? '式中符号' : '符号'
-  return request?.mode === 'edit' ? `编辑${noun}` : request?.mode === 'replace' ? `转为${noun}` : `插入${noun}`
-})
-
-function openMathDialog(request: InlineFormulaRequest) {
-  mathDialogRequest.value = request
-  mathDialogDoc = editor.value?.state.doc ?? null
-  mathDialogLatex.value = request.latex
-  showMathDialog.value = true
-}
-
-function handleInlineFormulaEvent(event: Event) {
-  const detail = (event as CustomEvent<InlineFormulaRequest>).detail
-  if (detail) openMathDialog(detail)
-}
-
-/** 工具栏「符号」（行内公式）：与 Ctrl/Cmd+Shift+M 相同，无选区时插入，选中文字时转为符号。 */
-function handleInlineFormula() {
-  const ed = editor.value
-  if (!ed) return
-  if (!ed.commands.requestInlineFormula()) {
-    ElMessage.info('符号只能放在正文、列项、注、示例、表格单元格、术语定义等位置；选中文字转为符号时，选区不能跨段或包含其他符号、公式、脚注')
-  }
-}
-
-function handleAddWhereItem() {
-  const ed = editor.value
-  if (!ed) return
-  const formula = selectedFormula(ed.state)
-  if (!formula) {
-    ElMessage.info('请先把光标放在公式内')
-    return
-  }
-  if (formulaHasLegacyDescription(formula.node)) {
-    openWhereConversion(formula.pos)
-    return
-  }
-  // 条目在确认时才写入（handleMathConfirm 的 where 分支），取消输入不会留下空条目。
-  if (!ed.can().addWhereItem({ pos: formula.pos })) return
-  openMathDialog({ mode: 'where', pos: formula.pos, nodeId: formula.node.attrs.nodeId ?? undefined, latex: '' })
-}
-
-const showWhereConversion = ref(false)
-const whereConversion = ref<{ pos: number; source: string; formula: PMJsonNode; rows: WhereConversionRow[] } | null>(null)
-
-function openWhereConversion(formulaPos: number) {
-  const node = editor.value?.state.doc.nodeAt(formulaPos)
-  if (!node || node.type.name !== 'formula') return
-  const source = node.toJSON() as PMJsonNode
-  const { formula, rows } = convertLegacyWhereDescription(source)
-  if (!rows.length) return
-  whereConversion.value = { pos: formulaPos, source: JSON.stringify(source), formula, rows }
-  showWhereConversion.value = true
-}
-
-function applyWhereConversion() {
-  const ed = editor.value
-  const pending = whereConversion.value
-  whereConversion.value = null
-  if (!ed || !pending) return
-  const node = ed.state.doc.nodeAt(pending.pos)
-  // 弹窗期间公式被修改（含远端同步）时不覆盖，避免丢失新内容。
-  if (!node || JSON.stringify(node.toJSON()) !== pending.source) {
-    ElMessage.warning('公式已被修改，请重新转换')
-    return
-  }
-  const replacement = ed.schema.nodeFromJSON(pending.formula)
-  ed.view.dispatch(ed.state.tr.replaceWith(pending.pos, pending.pos + node.nodeSize, replacement).scrollIntoView())
-  ed.commands.focus()
-  ElMessage.success('已转换为结构化式中')
-}
-
-function handleMathConfirm(latex: string) {
-  const ed = editor.value
-  const request = mathDialogRequest.value
-  const openedDoc = mathDialogDoc
-  mathDialogRequest.value = null
-  mathDialogDoc = null
-  if (!ed || !request) return
-  // 弹窗期间可能载入了外部修订（整篇替换文档）：插入与替换只认原来那一处，位置之前有增删时拒绝。
-  const located = (pos: number) => !!openedDoc && sameInlineLocation(openedDoc, ed.state.doc, pos)
-  let applied = false
-  if (request.mode === 'where') {
-    // 弹窗期间公式可能被远端修订挪走或删除：只认原来那个公式。
-    const node = ed.state.doc.nodeAt(request.pos)
-    applied = node?.type.name === 'formula' && (node.attrs.nodeId ?? undefined) === request.nodeId
-      && ed.chain().focus().addWhereItem({ pos: request.pos, latex }).run()
-  } else if (request.mode === 'edit') {
-    applied = ed.chain().focus().updateFormulaInline({ pos: request.pos, latex, nodeId: request.nodeId }).run()
-  } else if (request.mode === 'replace') {
-    applied = located(request.pos) && located(request.to ?? request.pos) && ed.chain().focus().replaceSelectionWithFormula({
-      from: request.pos, to: request.to ?? request.pos, text: request.text ?? '', latex,
-    }).run()
-  } else if (located(request.pos)) {
-    applied = ed.chain().focus().setTextSelection(request.pos).insertInlineFormula({ latex }).run()
-  }
-  if (!applied) ElMessage.warning('文档已变化，未能写入公式，请重新选择位置')
-}
-
-// === 图片 ===
-function handleInsertFigure() {
-  const pos = getInsertAfterCurrentBlock()
-  if (pos === null) return
-  editor.value!.chain().focus().insertContentAt(pos, {
-    type: 'figure',
-    content: [
-      { type: 'figureImage', attrs: { src: '' } },
-      { type: 'figureCaption' },
-    ],
-  }).run()
-}
-
-// === Slash Command ===
-function handleSlashCommand(command: string) {
-  if (!editor.value) return
-  // 删除输入的 / 字符
-  const { from } = editor.value.state.selection
-  const textBefore = editor.value.state.doc.textBetween(Math.max(0, from - 1), from)
-  if (textBefore === '/') {
-    editor.value.chain().focus().deleteRange({ from: from - 1, to: from }).run()
-  }
-
-  if (command.startsWith('clause:')) {
-    const level = command.split(':')[1]
-    handleInsertClause(level)
-  } else if (command.startsWith('clauseNoTitle:')) {
-    const level = command.split(':')[1]
-    handleInsertClauseNoTitle(level)
-  } else if (command.startsWith('termDef:')) {
-    const level = command.split(':')[1]
-    handleInsertTermDef(level)
-  } else if (command.startsWith('list:')) {
-    const listType = command.split(':')[1]
-    handleInsertList(listType)
-  } else {
-    switch (command) {
-      case 'paragraph': insertStdParagraph(); break
-      case 'table': handleTableCommand('insert'); break
-      case 'formula': handleInsertFormula(); break
-      case 'whereItem': handleAddWhereItem(); break
-      case 'figure': handleInsertFigure(); break
-      case 'note': handleInsertNote('note'); break
-      case 'footnote': handleInsertNote('footnote'); break
-      case 'example': handleInsertExample('example'); break
-      case 'termDef': handleInsertTermDef('1'); break
-    }
-  }
-}
-
-// === 下划线 ===
-function toggleUnderline() {
-  editor.value?.chain().focus().toggleUnderline().run()
-}
-
-// === 查找 ===
-// 查找只用装饰高亮命中，焦点留在查找框，不改正文和选区（#76）；只有按 Esc 才回到正文。
-function syncSearchStatus() {
-  const currentEditor = editor.value
-  if (!currentEditor) { searchStatus.value = ''; return }
-  const state = getSearchState(currentEditor.state)
-  searchStatus.value = !state.query ? '' : state.matches.length === 0 ? '0/0' : `${state.current + 1}/${state.matches.length}`
-}
-
-function scrollToCurrentMatch() {
-  const element = editor.value?.view.dom.querySelector<HTMLElement>(`.${SEARCH_CURRENT_CLASS}`)
-  element?.scrollIntoView?.({ block: 'center' })
-}
-
-function runSearch(direction: 1 | -1) {
-  const currentEditor = editor.value
-  const text = searchText.value
-  if (!currentEditor || !text) return
-  const { state, wrapped } = stepSearch(currentEditor.view, text, direction)
-  syncSearchStatus()
-  if (state.matches.length === 0) {
-    ElMessage.info('未找到匹配内容')
-    return
-  }
-  scrollToCurrentMatch()
-  if (wrapped) {
-    ElMessage.info(state.matches.length === 1 ? '仅有 1 处匹配' : direction === 1 ? '已到最后一处，回到第一处' : '已到第一处，回到最后一处')
-  }
-}
-
-function handleSearchKeydown(event: Event | KeyboardEvent) {
-  if (!(event instanceof KeyboardEvent)) return
-  // 中文输入法用回车确认候选词时不查找（isComposing / keyCode 229）。
-  if (event.isComposing || event.keyCode === 229) return
-  if (event.key === 'Enter') {
-    event.preventDefault()
-    runSearch(event.shiftKey ? -1 : 1)
-  } else if (event.key === 'Escape') {
-    event.preventDefault()
-    returnToEditorFromSearch()
-  }
-}
-
-/** 明确回到正文：光标放在当前命中之后（不选中文字），再清除高亮。 */
-function returnToEditorFromSearch() {
-  const currentEditor = editor.value
-  if (!currentEditor) return
-  const state = getSearchState(currentEditor.state)
-  const match = state.current >= 0 ? state.matches[state.current] : null
-  clearSearch(currentEditor.view)
-  syncSearchStatus()
-  const chain = currentEditor.chain().focus()
-  if (match) chain.setTextSelection(match.to)
-  chain.run()
-}
-
-function handleSearchClear() {
-  if (editor.value) clearSearch(editor.value.view)
-  syncSearchStatus()
-}
-
-watch(searchText, (text) => {
-  // 查询词改了，旧高亮作废；下一次回车按新词从头查找。
-  const currentEditor = editor.value
-  if (currentEditor && getSearchState(currentEditor.state).query && getSearchState(currentEditor.state).query !== text) {
-    clearSearch(currentEditor.view)
-    syncSearchStatus()
-  }
-})
 
 // === 查看历史（占位） ===
 function handleViewHistory() {
@@ -2369,7 +1460,7 @@ function getEditorDoc() {
 
 /** 设置编辑器内容（用于版本回滚） */
 function setEditorContent(content: Record<string, unknown>) {
-  if (editor.value) replaceEditorDocument(editor.value, content)
+  if (editor.value && !writeLocked.value && !documentUnavailable.value) replaceEditorDocument(editor.value, content)
 }
 
 // === 导出 ===
@@ -2383,11 +1474,13 @@ function clearExportError() {
 }
 
 function handleExport() {
+  if (archiving.value) return
+  if ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value) { ElMessage.warning('正在读取已归档正文，请稍后再导出。'); return }
   if (persistenceOperation.value !== null) {
     ElMessage.warning('文档保存或导入完成后再导出')
     return
   }
-  if (settingsDirty.value) {
+  if (settingsDirty.value && !committedArchive.value) {
     ElMessage.warning('文件设置有未保存修改，请先保存或重置')
     activeTab.value = 'settings'
     return
@@ -2398,7 +1491,7 @@ function handleExport() {
 
 /** 从文档元数据构建 IR 元数据覆盖项 */
 function buildDocMeta(): Partial<IRDocMeta> {
-  return irMetaFromDocumentMeta(store.currentDocument?.meta)
+  return irMetaFromDocumentMeta(committedArchive.value?.meta ?? store.currentDocument?.meta)
 }
 
 /** 读取上次选择的 SES 导出范围；localStorage 不可用或值不认识时回退为全部历史快照。 */
@@ -2435,6 +1528,8 @@ function finishSesScopeChoice(scope: SesVersionScope | null) {
 }
 
 async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'json' | 'ses') {
+  if (archiving.value) return
+  if ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value) return
   if (!editor.value) return
   if (exportingFormat.value !== null) return
   if (sesScopeResolver) return
@@ -2442,7 +1537,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     ElMessage.warning('文档保存或导入完成后再导出')
     return
   }
-  if (settingsDirty.value) {
+  if (settingsDirty.value && !committedArchive.value) {
     ElMessage.warning('文件设置有未保存修改，请先保存或重置')
     activeTab.value = 'settings'
     showExport.value = false
@@ -2462,7 +1557,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     exportingFormat.value = 'ses'
     clearExportError()
     try {
-      if (dirty.value) {
+      if (dirty.value && !committedArchive.value) {
         const saved = await handleSave()
         if (!saved) return
       }
@@ -2473,13 +1568,13 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
         documentId.value !== requestedDocumentId
         || currentDocument?.id !== requestedDocumentId
         || documentUnavailable.value
-        || saveConflict.value
+        || (saveConflict.value && !committedArchive.value)
       ) return
-      if (dirty.value) {
+      if (dirty.value && !committedArchive.value) {
         ElMessage.warning('正文仍有未保存修改，请保存后再导出')
         return
       }
-      if (settingsDirty.value) {
+      if (settingsDirty.value && !committedArchive.value) {
         ElMessage.warning('文件设置有未保存修改，请先保存或重置')
         activeTab.value = 'settings'
         return
@@ -2524,10 +1619,29 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     exportingFormat.value = format
     clearExportError()
     try {
+      const exportEditor = editor.value
+      const current = store.currentDocument
+      let documentMeta = committedArchive.value?.meta ?? current?.meta
+      const sourceUid = documentMeta?.sourceTemplateUid?.trim()
+      if (documentMeta && sourceUid && !getBuiltinTemplate(sourceUid)) {
+        const requestDocumentId = documentId.value
+        const { layout, failed } = await templateApi.readExportCoverLayout(sourceUid).then(
+          (layout) => ({ layout, failed: false }),
+          () => ({ layout: undefined, failed: true }),
+        )
+        if (documentId.value !== requestDocumentId || editor.value !== exportEditor || exportEditor.isDestroyed) return
+        if (failed) {
+          ElMessage.warning('无法读取最新模板版式，本次 Word 导出将使用文档保存的版式')
+        } else if (layout !== undefined) {
+          const { coverLayout } = downgradeCoverLayoutForStandardType(layout ?? undefined, documentMeta.standardType)
+          documentMeta = { ...documentMeta, coverLayout }
+        }
+      }
       const { blob, warnings } = await buildDocxBlob({
         pmDoc: doc,
-        documentMeta: store.currentDocument?.meta,
-        stage: store.currentDocument?.stage,
+        editorView: exportEditor.view,
+        documentMeta,
+        stage: committedArchive.value?.stage ?? current?.stage,
       })
 
       downloadBlob(blob, `${docTitle}.docx`)
@@ -2553,7 +1667,7 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     exportingFormat.value = 'pdf'
     clearExportError()
     try {
-      if (dirty.value) {
+      if (dirty.value && !committedArchive.value) {
         const saved = await handleSave()
         if (!saved) return
       }
@@ -2564,13 +1678,13 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
         documentId.value !== requestedDocumentId
         || currentDocument?.id !== requestedDocumentId
         || documentUnavailable.value
-        || saveConflict.value
+        || (saveConflict.value && !committedArchive.value)
       ) return
-      if (dirty.value) {
+      if (dirty.value && !committedArchive.value) {
         ElMessage.warning('正文仍有未保存修改，请保存后再导出')
         return
       }
-      if (settingsDirty.value) {
+      if (settingsDirty.value && !committedArchive.value) {
         ElMessage.warning('文件设置有未保存修改，请先保存或重置')
         activeTab.value = 'settings'
         return
@@ -2594,17 +1708,73 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
     return
   }
 
+  if (format === 'xml') {
+    exportingFormat.value = 'xml'
+    clearExportError()
+    try {
+      const result = await buildXml46687Package({
+        pmDoc: doc,
+        documentMeta: committedArchive.value?.meta ?? store.currentDocument?.meta,
+      })
+      const errorProblems = result.problems.filter((problem) => problem.severity === 'error')
+      if (!result.xml || errorProblems.length > 0) {
+        if (errorProblems.length > 0) {
+          const items = errorProblems.map((problem) => {
+            const location = [
+              problem.nodeId ? `节点 ${problem.nodeId}` : '',
+              problem.path ? `位置 ${problem.path}` : '',
+            ].filter(Boolean).join('，')
+            return `${problem.message}${location ? `【${location}】` : ''}`
+          })
+          const firstProblem = errorProblems[0]!
+          const message = errorProblems.length > 1
+            ? `导出被阻止：${firstProblem.message}（另有 ${errorProblems.length - 1} 项，详见导出详情）`
+            : `导出被阻止：${firstProblem.message}`
+          setExportError({
+            summary: `导出被阻止：XML 有 ${errorProblems.length} 处内容暂不能导出`,
+            items,
+          })
+          ElMessage.error(message)
+        } else {
+          setExportError(exportErrorViewOfText('XML 导出失败'))
+          ElMessage.error(exportError.value)
+        }
+        return
+      }
+
+      if (result.manifest.entries.length > 0) {
+        downloadBlob(new Blob([result.bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${docTitle}.zip`)
+      } else {
+        downloadFile(result.xml, `${docTitle}.xml`, 'application/xml')
+      }
+      showExport.value = false
+      const warnings = result.problems.filter((problem) => problem.severity === 'warning')
+      if (warnings.length > 0) {
+        const firstMsg = warnings[0]?.message
+        ElMessage.warning(
+          warnings.length === 1 && firstMsg
+            ? `XML 文件已导出：${firstMsg}`
+            : `XML 文件已导出（含 ${warnings.length} 条兼容性提示：${firstMsg ?? ''}）`,
+        )
+      } else {
+        ElMessage.success('XML 文件已导出')
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      setExportError(exportErrorViewOfText(`XML 导出失败：${detail}`))
+      ElMessage.error(exportError.value)
+    } finally {
+      exportingFormat.value = null
+    }
+    return
+  }
+
   try {
     let content = ''
     let filename = ''
     let mimeType = ''
 
     switch (format) {
-      case 'xml':
-        content = serializeToXml(doc)
-        filename = `${docTitle}.xml`
-        mimeType = 'application/xml'
-        break
       case 'html':
         content = exportSemanticHtml(doc)
         filename = `${docTitle}.html`
@@ -2647,7 +1817,7 @@ function downloadBlob(blob: Blob, filename: string) {
 
 /** 复制代码内容 */
 function copyCodeContent() {
-  if (codeViewError.value) return
+  if (codeViewActionDisabled.value) return
   if (persistenceOperation.value !== null || settingsDirty.value) {
     ElMessage.warning(settingsDirty.value ? '文件设置有未保存修改，请先保存或重置' : '文档保存或导入完成后再复制')
     return
@@ -2670,7 +1840,7 @@ function copyCodeContent() {
 
 /** 下载代码内容 */
 function downloadCodeContent() {
-  if (codeViewError.value) return
+  if (codeViewActionDisabled.value) return
   if (persistenceOperation.value !== null || settingsDirty.value) {
     ElMessage.warning(settingsDirty.value ? '文件设置有未保存修改，请先保存或重置' : '文档保存或导入完成后再下载')
     return
@@ -2691,11 +1861,42 @@ function downloadCodeContent() {
     }
   }
   const titleCn = store.currentDocument?.meta?.titleCn || store.currentDocument?.title || '标准文件'
+  if (codeViewFormat.value === 'xml' && xmlCodeView.value.hasResources && xmlCodeView.value.bytes?.length) {
+    downloadBlob(new Blob([xmlCodeView.value.bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${titleCn}.zip`)
+    return
+  }
   downloadFile(codeViewContent.value, `${titleCn}.${info.ext}`, info.mime)
+}
+
+async function readImportFileBytes(file: File): Promise<Uint8Array> {
+  if (typeof file.arrayBuffer === 'function') {
+    return new Uint8Array(await file.arrayBuffer())
+  }
+  return await new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = reader.result
+      if (result instanceof ArrayBuffer) resolve(new Uint8Array(result))
+      else reject(new Error('无法读取 XML 文件内容'))
+    }
+    reader.onerror = () => reject(new Error('XML 文件读取失败'))
+    reader.readAsArrayBuffer(file)
+  })
+}
+
+function isZipImportFile(file: File, bytes: Uint8Array): boolean {
+  const name = file.name.toLowerCase()
+  const type = file.type.toLowerCase()
+  const hasPkMagic = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b
+  return name.endsWith('.zip')
+    || type === 'application/zip'
+    || type === 'application/x-zip-compressed'
+    || hasPkMagic
 }
 
 // === 导入 XML ===
 function triggerXmlImport() {
+  if (writeLocked.value) return
   xmlFileInput.value?.click()
 }
 
@@ -2705,7 +1906,7 @@ function handleXmlFileImport(event: Event) {
   const currentEditor = editor.value
   const currentDocument = store.currentDocument
   if (!file || !currentEditor) return
-  if (documentUnavailable.value) {
+  if (documentUnavailable.value || writeLocked.value) {
     input.value = ''
     ElMessage.warning('文档已不可用，不能导入 XML')
     return
@@ -2746,7 +1947,7 @@ function handleXmlFileImport(event: Event) {
 
   let persisted = false
   const finishImport = () => {
-    if (!currentEditor.isDestroyed && !documentUnavailable.value) currentEditor.setEditable(wasEditable)
+    if (!currentEditor.isDestroyed && !documentUnavailable.value && !writeLocked.value) currentEditor.setEditable(wasEditable)
     importingXml = false
     persistenceOperation.value = null
     saving.value = false
@@ -2754,22 +1955,45 @@ function handleXmlFileImport(event: Event) {
     if (!persisted && wasDirty && !currentEditor.isDestroyed && !documentUnavailable.value) scheduleAutoSave()
   }
 
-  const reader = new FileReader()
-  reader.onload = async (e) => {
+  void (async () => {
     try {
-      const xmlString = e.target?.result
-      if (typeof xmlString !== 'string') throw new Error('无法读取 XML 文件内容')
-      const pmJson = parseXmlToEditorJson(xmlString, currentEditor.schema.topNodeType.name)
-      // Parse against the live production schema before making any persistent or editor changes.
-      const validatedDoc = currentEditor.schema.nodeFromJSON(pmJson)
+      const bytes = await readImportFileBytes(file)
+      // Parse against the live production schema without altering generated nodeIds before importXml46687 checks roundtrip parity.
+      const validateContent: ContentValidator = (candidate) => {
+        try {
+          const validatedDoc = currentEditor.schema.nodeFromJSON(candidate)
+          validatedDoc.check()
+          return { ok: true, content: validatedDoc.toJSON() as PMJsonNode }
+        } catch (error) {
+          return {
+            ok: false,
+            code: 'xml-schema-invalid',
+            message: error instanceof Error ? error.message : String(error),
+          }
+        }
+      }
+      const importResult = isZipImportFile(file, bytes)
+        ? await importXml46687Package(bytes, { validateContent })
+        : await importXml46687(new TextDecoder('utf-8', { fatal: true }).decode(bytes), { validateContent })
+
+      const importErrors = importResult.problems.filter((problem) => problem.severity === 'error')
+      if (!importResult.pmDoc || importErrors.length > 0) {
+        const reason = importErrors.length > 0
+          ? formatXmlProblems(importErrors)
+          : '无法解析 GB/T 46687.2 XML 文档'
+        throw new Error(reason)
+      }
+
+      const validatedDoc = currentEditor.schema.nodeFromJSON(importResult.pmDoc)
       validatedDoc.check()
-      const validatedJson = normalizeNodeIds(validatedDoc).toJSON()
+      const validatedJson = normalizeNodeIds(validatedDoc).toJSON() as PMJsonNode
       if (currentEditor.isDestroyed || store.currentDocument?.id !== currentDocumentId) {
         throw new Error('当前文档已切换，请重新导入')
       }
+      if (writeLocked.value || documentUnavailable.value) return
       const update = prepareXmlImportDocumentUpdate(validatedJson, currentDocument.meta)
       const meta = { ...currentDocument.meta, ...update.meta }
-      const content = synchronizeCoverMetadata(validatedJson, meta)
+      const content = synchronizeCoverMetadata(validatedJson as unknown as Record<string, unknown>, meta)
       const finalCandidate = currentEditor.schema.nodeFromJSON(content)
       finalCandidate.check()
       const normalizedContent = normalizeNodeIds(finalCandidate).toJSON()
@@ -2785,29 +2009,26 @@ function handleXmlFileImport(event: Event) {
       // The candidate has already passed the production schema and NodeId rules.
       // Install only after persistence succeeds so a failed request cannot alter
       // the live selection or undo history.
+      if (writeLocked.value || documentUnavailable.value) return
       replaceEditorDocument(currentEditor, normalizedContent, false)
       hydrateSettingsDraft(updated)
       dirty.value = false
       lastSaved.value = new Date().toLocaleTimeString('zh-CN')
       ElMessage.success('XML 文件导入成功')
+      if (update.coverLayoutDowngraded) {
+        ElMessage.warning('国家标准和指导性技术文件禁止替换右上角标志，已将封面徽标位置调整为左上角。')
+      }
     } catch (err) {
       // 409：导入结果没有写入文档，编辑器内容保持不变；由冲突提示接管。
-      if (isRevisionConflict(err)) enterSaveConflict('xml-import')
-      else ElMessage.error(`XML 导入失败: ${err}`)
+      if (isRevisionConflict(err)) {
+        enterSaveConflict('xml-import')
+        void resyncArchivedConflict(err)
+      }
+      else ElMessage.error(`XML 导入失败: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       finishImport()
     }
-  }
-  reader.onerror = () => {
-    ElMessage.error('XML 文件读取失败')
-    finishImport()
-  }
-  try {
-    reader.readAsText(file, 'UTF-8')
-  } catch (err) {
-    ElMessage.error(`XML 文件读取失败: ${err}`)
-    finishImport()
-  }
+  })()
 }
 </script>
 
@@ -2957,133 +2178,6 @@ function handleXmlFileImport(event: Event) {
 .conflict-detail { margin: 0 0 8px; color: var(--ses-ink-2); line-height: 1.7; }
 .conflict-options { margin: 8px 0 0; padding-left: 18px; color: var(--ses-ink-2); font-size: 13px; line-height: 1.8; }
 
-/* === toolbar：正文编辑 === */
-.ed-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 2px;
-  min-height: 44px;
-  padding: 6px 12px;
-  background: var(--ses-surface);
-  border-bottom: 1px solid var(--ses-line);
-  box-shadow: 0 1px 2px oklch(0.21 0.014 270 / 0.03);
-  flex-shrink: 0;
-  position: relative;
-  z-index: 2;
-}
-
-.tbar-group {
-  display: flex; align-items: center; gap: 1px;
-  height: 32px;
-  flex-shrink: 0;
-}
-.tbar-sep {
-  flex: 0 0 auto;
-  width: 1px; height: 18px;
-  margin: 0 6px;
-  background: var(--ses-line-2);
-}
-.tbar-label {
-  margin: 0 4px 0 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ses-ink-4);
-  white-space: nowrap;
-  user-select: none;
-}
-.tbar-group :deep(.tbar-btn) {
-  display: inline-flex; align-items: center; gap: 3px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ses-ink-2);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  font-family: inherit;
-  white-space: nowrap;
-  transition: background 0.1s ease, color 0.1s ease;
-}
-.tbar-group :deep(.tbar-btn .el-icon) { font-size: 11px; color: var(--ses-ink-4); }
-.tbar-group :deep(.tbar-btn:hover) {
-  background: var(--ses-surface-3);
-  color: var(--ses-ink);
-}
-.tbar-btn.is-active { background: var(--ses-accent-soft); color: var(--ses-accent); }
-.tbar-btn.is-active .el-icon { color: var(--ses-accent); }
-.tbar-btn[disabled] { opacity: 0.38; pointer-events: none; }
-.tbar-btn.icon-btn { width: 28px; padding: 0; justify-content: center; }
-.tbar-group :deep(.tbar-btn.icon-btn .el-icon) { font-size: 15px; color: inherit; }
-
-/* 上下文工具：浅色底与常驻工具区分，提示它们只作用于当前公式、图或表 */
-.tbar-context {
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--ses-accent-soft);
-}
-.tbar-context .tbar-label { color: var(--ses-accent); }
-
-.format-group strong, .format-group em, .format-group u, .format-group s {
-  font-family: var(--ses-font-zh-hei);
-}
-
-.tbar-search { width: 200px; margin-left: auto; flex-shrink: 0; }
-:deep(.tbar-search .el-input__wrapper) {
-  border-radius: 6px;
-}
-.tbar-search-count {
-  font-size: 12px;
-  color: var(--ses-ink-3, #8a8a8a);
-  font-variant-numeric: tabular-nums;
-}
-
-/* === body === */
-.ed-body {
-  flex: 1;
-  display: flex;
-  overflow: hidden;
-  position: relative;
-}
-.outline-host {
-  display: flex;
-  flex-shrink: 0;
-  min-height: 0;
-}
-.outline-add-btn {
-  display: inline-flex; align-items: center; gap: 4px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--ses-line-2);
-  border-radius: 6px;
-  background: var(--ses-surface);
-  color: var(--ses-ink-2);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.outline-add-btn:hover { border-color: var(--ses-accent); color: var(--ses-accent); }
-.outline-icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px;
-  border: 0; border-radius: 6px;
-  background: transparent;
-  color: var(--ses-ink-3);
-  cursor: pointer;
-}
-.outline-icon-btn:hover { background: var(--ses-surface-2); color: var(--ses-ink); }
-.ed-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at 50% 0%, oklch(0.92 0.02 285 / 0.25), transparent 600px),
-    var(--ses-bg);
-}
-
 /* === version sidebar slide === */
 .version-sidebar {
   width: 380px;
@@ -3121,16 +2215,6 @@ function handleXmlFileImport(event: Event) {
 :deep(.ProseMirror .ses-validation-suggestion) { color: #2865a5; --ses-validation-badge: #2865a5; }
 .slide-right-enter-active, .slide-right-leave-active { transition: all 0.3s ease; }
 .slide-right-enter-from,  .slide-right-leave-to     { transform: translateX(100%); opacity: 0; }
-.slide-left-enter-active, .slide-left-leave-active { transition: transform 0.2s ease, opacity 0.2s ease; }
-.slide-left-enter-from,  .slide-left-leave-to     { transform: translateX(-24px); opacity: 0; }
-
-/* 窄屏：结构面板与侧栏浮在正文上方，不再挤占纸面宽度 */
-@media (max-width: 960px) {
-  .ed-body > .outline-host { position: absolute; top: 0; left: 0; bottom: 0; z-index: 20; box-shadow: 8px 0 24px #1d213322; }
-}
-@media (max-width: 1100px) {
-  .ed-body > .version-sidebar { position: absolute; top: 0; right: 0; bottom: 0; z-index: 20; width: min(92vw, 380px); min-width: min(92vw, 320px); box-shadow: -8px 0 24px #1d213322; }
-}
 
 /* === settings tab === */
 .settings-host { flex: 1; min-height: 0; display: flex; overflow: hidden; }

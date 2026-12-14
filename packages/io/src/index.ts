@@ -74,8 +74,11 @@ export {
   parseDocumentOperations,
   readContainer,
   readNode,
+  TABLE_PATCH_ACTIONS,
 } from './documentOps'
 export type {
+  AddFootnoteTablePatch,
+  AddNoteTablePatch,
   ApplyDocumentOperationsFailure,
   ApplyDocumentOperationsOptions,
   ApplyDocumentOperationsResult,
@@ -83,7 +86,10 @@ export type {
   ContentValidationFailure,
   ContentValidationResult,
   ContentValidator,
+  DeleteFootnoteTablePatch,
+  DeleteNoteTablePatch,
   DeleteOperation,
+  DeleteRowTablePatch,
   DocumentContainer,
   DocumentOperation,
   DocumentOperationIssue,
@@ -96,6 +102,7 @@ export type {
   FrontMatterOutline,
   InsertOperation,
   InsertPosition,
+  InsertRowTablePatch,
   MoveOperation,
   NodeKind,
   NotReplaceableReason,
@@ -104,12 +111,24 @@ export type {
   OutlineKind,
   ParentRef,
   ParseDocumentOperationsResult,
+  PatchTableOperation,
   ReadContainerInfo,
   ReadContainerResult,
   ReadNodeInfo,
   ReadNodeResult,
+  ReadTableCellLayout,
+  ReadTableLayout,
+  ReadTableRowLayout,
   ReplaceOperation,
+  SetCaptionTablePatch,
+  SetCellTablePatch,
+  SetUnitTablePatch,
+  TablePatch,
+  TablePatchAction,
+  UpdateFootnoteTablePatch,
+  UpdateNoteTablePatch,
 } from './documentOps'
 
-export * from './xml46687Import'
+export { importXml46687 } from './xml46687Import'
+export type { Xml46687ImportOptions, Xml46687ImportResult, Xml46687ResourceRequest } from './xml46687Import'
 export { importXml46687Package } from './xml46687PackageImport'

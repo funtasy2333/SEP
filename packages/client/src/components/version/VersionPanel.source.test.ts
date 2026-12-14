@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   },
   getContent: vi.fn(),
   documentStore: {
-    currentDocument: { stage: 'working_draft' },
+    currentDocument: { stage: 'working_draft', meta: { titleCn: '版本测试文档' } },
     updateDocument: vi.fn(),
     // 与真实 store 一致：task 通过传入的 put 写文档（这里 put 就是 updateDocument，方便断言写入内容）。
     runDocumentWrite: vi.fn(),
@@ -27,8 +27,8 @@ vi.mock('@/stores/version', () => ({ useVersionStore: () => mocks.versionStore }
 vi.mock('@/stores/document', () => ({ useDocumentStore: () => mocks.documentStore }))
 
 async function flushMicrotasks() {
-  for (let index = 0; index < 10; index += 1) {
-    await Promise.resolve()
+  for (let index = 0; index < 8; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
     await nextTick()
   }
 }
@@ -42,6 +42,18 @@ const version = (id: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
+const makeDoc = (text = '正文') => ({
+  type: 'doc',
+  content: [{
+    type: 'chapter',
+    attrs: { nodeId: 'ch-1' },
+    content: [
+      { type: 'chapterTitle', content: [{ type: 'text', text: '范围' }] },
+      { type: 'stdParagraph', attrs: { nodeId: 'p-1' }, content: [{ type: 'text', text }] },
+    ],
+  }],
+})
+
 async function mountPanel(onConflict = vi.fn()) {
   mocks.versionStore.loading = false
   mocks.versionStore.sortedVersions = [
@@ -53,7 +65,7 @@ async function mountPanel(onConflict = vi.fn()) {
   mocks.versionStore.versions = [...mocks.versionStore.sortedVersions]
   mocks.versionStore.fetchVersions.mockReset().mockResolvedValue(undefined)
   mocks.versionStore.createVersion.mockReset().mockResolvedValue({})
-  mocks.getContent.mockReset().mockReturnValue({ type: 'doc', content: [{ type: 'paragraph' }] })
+  mocks.getContent.mockReset().mockReturnValue(makeDoc())
   mocks.documentStore.updateDocument.mockReset()
   mocks.documentStore.runDocumentWrite.mockReset().mockImplementation(
     (id: number, task: (put: (doc: unknown) => unknown) => unknown) =>
@@ -122,7 +134,7 @@ it('创建版本时传 source=human，并在写文档成功后正常结束', asy
       documentId: 17,
       source: 'human',
     })
-    expect(mocks.documentStore.updateDocument).toHaveBeenCalledWith(17, { content: { type: 'doc', content: [{ type: 'paragraph' }] } })
+    expect(mocks.documentStore.updateDocument).toHaveBeenCalledWith(17, { content: makeDoc() })
     expect(success).toHaveBeenCalledWith('版本保存成功')
     expect(onConflict).not.toHaveBeenCalled()
   } finally {
@@ -185,7 +197,7 @@ it('保存版本整个流程登记为文档的一次写入：排到这次写入�
     expect(mocks.versionStore.createVersion).not.toHaveBeenCalled()
 
     // 排队期间编辑器内容又变了：快照取的是轮到这次写入时的内容
-    const latest = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '最新输入' }] }] }
+    const latest = makeDoc('最新输入')
     mocks.getContent.mockReturnValue(latest)
     startTask()
     await flushMicrotasks()
@@ -207,6 +219,39 @@ it('版本创建失败：不写文档，提示失败', async () => {
     expect(mocks.documentStore.updateDocument).not.toHaveBeenCalled()
     expect(String(error.mock.calls[0]?.[0])).toContain('版本保存失败')
   } finally {
+    view.unmount()
+  }
+})
+
+it('打开时同步文档阶段，阶段变化更新自动建议但保留手动输入', async () => {
+  mocks.versionStore.getNextVersionNo.mockImplementation((stage?: string) => stage === 'review_draft' ? '2.0' : '1.3')
+  const view = await mountPanel()
+  try {
+    mocks.documentStore.currentDocument.stage = 'review_draft'
+    view.root.querySelector<HTMLButtonElement>('.header-actions button')!.click()
+    await flushMicrotasks()
+    const dialog = document.body.querySelector<HTMLElement>('.el-dialog')!
+    const input = dialog.querySelector<HTMLInputElement>('.el-input input')!
+    expect(input.value).toBe('2.0')
+    expect(mocks.versionStore.getNextVersionNo).toHaveBeenLastCalledWith('review_draft')
+    const selectStage = async (label: string) => {
+      dialog.querySelector<HTMLElement>('.el-select')!.click()
+      await flushMicrotasks()
+      const option = [...document.body.querySelectorAll<HTMLElement>('.el-select-dropdown__item')]
+        .find(item => item.textContent?.trim() === label)!
+      option.click()
+      await flushMicrotasks()
+    }
+    await selectStage('工作草案')
+    expect(input.value).toBe('1.3')
+    input.value = '7.7'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushMicrotasks()
+    await selectStage('送审稿')
+    expect(input.value).toBe('7.7')
+  } finally {
+    mocks.documentStore.currentDocument.stage = 'working_draft'
+    mocks.versionStore.getNextVersionNo.mockImplementation(() => '1.3')
     view.unmount()
   }
 })

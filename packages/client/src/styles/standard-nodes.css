@@ -277,6 +277,23 @@
 }
 
 /* 标准表格 */
+.tiptap tr.std-table-header-end {
+  border-bottom: 1.5px solid #000;
+}
+
+.tiptap tr.std-table-header-end > th,
+.tiptap tr.std-table-header-end > td {
+  border-bottom: 1.5px solid #000;
+}
+
+.tiptap .std-table-wrapper table td {
+  text-align: left;
+}
+
+.tiptap .std-table-wrapper table td.ses-table-cell-numeric {
+  text-align: center;
+}
+
 .std-table-wrapper {
   margin: 16px 0;
 }
@@ -406,15 +423,12 @@
 .ProseMirror .std-table-footnote-row {
   margin: 8px 0;
   padding: 8px 14px 10px;
-  border: 1px solid #d7e4ef;
-  border-left: 3px solid #6288aa;
+  border: 1pt solid #000;
   border-radius: 6px;
   background: #f5f9fc;
 }
 
 .ProseMirror .std-table-footnote-row {
-  border-color: #ded8ee;
-  border-left-color: #8870b4;
   background: #f8f6fc;
 }
 
@@ -576,6 +590,19 @@
   max-height: none;
 }
 
+.std-table td .std-inline-image:not([data-size]),
+.std-table th .std-inline-image:not([data-size]) {
+  max-height: none;
+}
+
+.std-inline-image[src=''],
+.std-inline-image:not([src]) {
+  min-width: 60px;
+  min-height: 36px;
+  background: #f5f5f5;
+  border: 1px dashed #ccc;
+}
+
 .std-inline-image.ProseMirror-selectednode {
   outline: 2px solid #8ab4f8;
   outline-offset: 1px;
@@ -594,23 +621,39 @@
   align-items: center;
 }
 
+.std-formula-children {
+  display: contents;
+}
+
 .std-formula-content {
-  font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 13px;
-  text-align: center;
-  padding: 6px 12px;
-  min-height: 24px;
   width: 100%;
   text-indent: 0;
-  background: #f8f8f8;
-  border: 1px dashed #ddd;
-  border-radius: 4px;
 }
 
 .std-formula-preview {
+  display: block;
+  width: 100%;
   text-align: center;
-  padding: 8px 0;
+  padding: 8px 12px;
   font-size: 16px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  overflow-x: auto;
+}
+
+.tiptap[contenteditable='true'] .std-formula-preview {
+  cursor: pointer;
+}
+
+.tiptap[contenteditable='true'] .std-formula-preview:hover,
+.std-formula:has(> .std-formula-children > .ProseMirror-selectednode:first-child) > .std-formula-content .std-formula-preview {
+  background: var(--ses-accent-soft);
+}
+
+.std-formula-preview .katex-display {
+  margin: 0;
 }
 
 .std-formula-description {
@@ -850,6 +893,29 @@
   padding-top: 8px;
 }
 .std-appendix[data-orientation="landscape"]::before {
+  content: '整节横向（仅 PDF / DOCX）';
+  position: absolute;
+  top: -10px;
+  right: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ses-ink-3, #8a8a8a);
+  background: var(--ses-surface, #fff);
+  border: 1px dashed var(--ses-ink-4, #c4c4c4);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+/* 单图 / 单表横向页面标识：与横向附录视觉对称；置于横向附录内时隐藏子标识，避免重复。 */
+.std-table-wrapper[data-orientation="landscape"],
+.std-figure[data-orientation="landscape"] {
+  position: relative;
+  border-top: 1px dashed var(--ses-ink-4, #c4c4c4);
+  padding-top: 10px;
+}
+.std-table-wrapper[data-orientation="landscape"]::before,
+.std-figure[data-orientation="landscape"]::before {
   content: '横向页面';
   position: absolute;
   top: -10px;
@@ -862,6 +928,15 @@
   border: 1px dashed var(--ses-ink-4, #c4c4c4);
   border-radius: 4px;
   pointer-events: none;
+}
+.std-appendix[data-orientation="landscape"] .std-table-wrapper[data-orientation="landscape"],
+.std-appendix[data-orientation="landscape"] .std-figure[data-orientation="landscape"] {
+  border-top: none;
+  padding-top: 0;
+}
+.std-appendix[data-orientation="landscape"] .std-table-wrapper[data-orientation="landscape"]::before,
+.std-appendix[data-orientation="landscape"] .std-figure[data-orientation="landscape"]::before {
+  display: none;
 }
 
 /* 附录中的图编号：图A.1, 图A.2 等 */
@@ -1170,7 +1245,13 @@
   content: none;
 }
 
-/* 查找命中（#76）：只用装饰高亮，不改选区；当前命中加深。 */
+/* 查找命中（#76）：高亮不改选区，当前命中加深。 */
+.ProseMirror::highlight(ses-search-match) {
+  background-color: oklch(0.88 0.12 90 / 0.55);
+}
+.ProseMirror::highlight(ses-search-current) {
+  background-color: oklch(0.78 0.16 70 / 0.85);
+}
 .ProseMirror .ses-search-match {
   background: oklch(0.88 0.12 90 / 0.55);
   border-radius: 2px;
@@ -1182,6 +1263,8 @@
 @media print {
   .ProseMirror .ses-search-match,
   .ProseMirror .ses-search-current { background: none; box-shadow: none; }
+  .ProseMirror::highlight(ses-search-match),
+  .ProseMirror::highlight(ses-search-current) { background-color: transparent; }
 }
 
 /* ProseMirror selects cells as a rectangle; native text selection is collapsed. */
@@ -1209,3 +1292,34 @@
 .ProseMirror.resize-cursor {
   cursor: col-resize;
 }
+
+/* 旧文档中的空图片可点击补选；仅影响编辑器中的空节点。 */
+.std-figure-image[src=''],
+.std-figure-image:not([src]),
+.std-inline-image[src=''],
+.std-inline-image:not([src]) {
+  width: 280px;
+  height: 80px;
+  max-width: 100%;
+  min-height: 80px;
+  border: 1px dashed #9ca3af;
+  cursor: pointer;
+  background: #f3f4f6 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='80'%3E%3Ctext x='140' y='46' text-anchor='middle' font-size='15' fill='%234b5563'%3E%E7%82%B9%E5%87%BB%E9%80%89%E6%8B%A9%E5%9B%BE%E7%89%87%3C/text%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* A cell containing only one image uses the available merged-cell content box. */
+.std-table-wrapper td.ses-image-only-cell, .std-table-wrapper th.ses-image-only-cell {
+  text-align: center;
+  vertical-align: middle;
+}
+.std-table-wrapper .ses-image-only-cell .std-table-cell-content > p,
+.std-table-wrapper .ses-image-only-cell > p { text-align: center; }
+.std-table-wrapper .ses-image-only-cell .std-inline-image:not([data-size]):not([src=''])[src] {
+  max-width: 80%; max-height: 50mm; width: auto; height: auto;
+}
+.ses-figure-image-view { position: relative; width: 100%; margin-bottom: 8px; }
+.ses-figure-image-frame { position: relative; display: inline-block; max-width: 100%; text-align: center; }
+.ses-figure-image-frame .std-figure-image { height: auto; max-width: 100%; margin-bottom: 0; }
+.ses-figure-resize-handle { display: none; position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; background: #467bdd; border: 1px solid white; }
+.ses-figure-image-view.ProseMirror-selectednode:not(.is-empty) .ses-figure-resize-handle { display: block; }
+.ses-figure-image-view:not(.is-empty) .std-figure-image { min-height: 0; }

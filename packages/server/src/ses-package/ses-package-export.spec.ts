@@ -74,6 +74,15 @@ describe('GET /api/documents/:id/export/ses', () => {
     await testApp.app.close();
   });
 
+  it('exports archived documents without leaking archive state into the package', async () => {
+    const document = await testApp.documents.create({ title: '归档标准', meta: { titleCn: '归档标准', standardType: 'national' }, stage: 'working_draft', content: fixtureContent() });
+    await testApp.http.post(`/api/documents/${document.id}/archive`).expect(200);
+    const response = await testApp.http.get(EXPORT_PATH(document.id)).expect(200);
+    const pkg = typeof response.body === 'object' && Object.keys(response.body).length ? response.body : JSON.parse(response.text);
+    expect(pkg.document).not.toHaveProperty('archivedAt');
+    expect(pkg.document).not.toHaveProperty('deletedAt');
+  });
+
   it('downloads the explicit UTF-8 package with every version and its baseContent', async () => {
     const content = fixtureContent();
     const figureResource = {

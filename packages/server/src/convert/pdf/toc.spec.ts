@@ -65,18 +65,22 @@ describe('findBodyStartPage', () => {
 
 describe('computeTocPageNumbers', () => {
   it('封面不计入前置罗马页码；封面和正文同名时仍按正文哨兵定位', () => {
-    const result = computeTocPageNumbers([
-      '测试标准 封面 2026-11-07 发布',
-      'SESFRONTSTARTANCHOR 目次 前言 1 范围',
-      '前言 本文件按照规则起草',
-      `${BODY_START_SENTINEL}测试标准 1 范围`,
-    ], [
-      { target: 'front_foreword', text: '前言', division: 'front' },
-      { target: 'sec_1', text: '1　范围', division: 'body' },
-    ], '测试标准')
-    expect(result.get('front_foreword')).toBe('II')
-    expect(result.get('sec_1')).toBe('1')
-  })
+    const result = computeTocPageNumbers(
+      [
+        '测试标准 封面 2026-11-07 发布',
+        'SESFRONTSTARTANCHOR 目次 前言 1 范围',
+        '前言 本文件按照规则起草',
+        `${BODY_START_SENTINEL}测试标准 1 范围`,
+      ],
+      [
+        { target: 'front_foreword', text: '前言', division: 'front' },
+        { target: 'sec_1', text: '1　范围', division: 'body' },
+      ],
+      '测试标准',
+    );
+    expect(result.get('front_foreword')).toBe('II');
+    expect(result.get('sec_1')).toBe('1');
+  });
 
   // 物理页：0=目次, 1=前言, 2=引言, 3=正文首页(范围), 4=术语, 5=附录A
   const pages = [
@@ -215,9 +219,12 @@ describe('injectTocPageNumbers', () => {
 
 describe('stripBodyAnchor（item9：最终 PDF 文本层去哨兵）', () => {
   it('移除目次首页哨兵，保留前置内容和正文', () => {
-    const html = '<div class="ses-front-matter"><span class="ses-front-anchor" aria-hidden="true">SESFRONTSTARTANCHOR</span><h1>目次</h1></div>'
-    expect(stripBodyAnchor(html)).toBe('<div class="ses-front-matter"><h1>目次</h1></div>')
-  })
+    const html =
+      '<div class="ses-front-matter"><span class="ses-front-anchor" aria-hidden="true">SESFRONTSTARTANCHOR</span><h1>目次</h1></div>';
+    expect(stripBodyAnchor(html)).toBe(
+      '<div class="ses-front-matter"><h1>目次</h1></div>',
+    );
+  });
 
   it('移除哨兵 span，最终 HTML 文本层不含定位文本', () => {
     const html =
@@ -233,5 +240,45 @@ describe('stripBodyAnchor（item9：最终 PDF 文本层去哨兵）', () => {
   it('无哨兵时原样返回', () => {
     const html = '<div class="ses-body-content"><h1>x</h1></div>';
     expect(stripBodyAnchor(html)).toBe(html);
+  });
+
+  it('封底哨兵阻止封底文本干扰正文目次页码，并由 stripBodyAnchor 剥离', () => {
+    const pages = [
+      '封面 某标准',
+      'SESFRONTSTARTANCHOR\n目　次\n1 范围',
+      'SESBODYSTARTANCHOR\n某标准\n1 范围',
+      'SESBACKCOVERANCHOR\n封底\n附录A 补充资料',
+    ];
+    const toc = [
+      { target: 'ch-1', text: '1　范围', division: 'body' as const },
+      { target: 'app-a', text: '附录A　补充资料', division: 'body' as const },
+    ];
+    const numbers = computeTocPageNumbers(pages, toc, '某标准');
+    expect(numbers.get('ch-1')).toBe('1');
+    expect(numbers.has('app-a')).toBe(false);
+
+    const withSentinel =
+      '<div class="ses-body-content">正文</div><span class="ses-back-cover-anchor" aria-hidden="true">SESBACKCOVERANCHOR</span><section class="ses-back-cover"></section>';
+    expect(stripBodyAnchor(withSentinel)).toBe(
+      '<div class="ses-body-content">正文</div><section class="ses-back-cover"></section>',
+    );
+  });
+
+  it('封面背面/版权页位于封面与目次之间时，不计入前置罗马页码且不干扰正文起始页定位', () => {
+    const pages = [
+      '封面 某标准',
+      'SESBACKCOVERANCHOR\n版权保护文件\n某标准\n地址：杭州市',
+      'SESFRONTSTARTANCHOR\n目　次\n前言\n1 范围',
+      '前言\n本文件按照规则起草',
+      'SESBODYSTARTANCHOR\n某标准\n1 范围',
+    ];
+    const toc: TocTarget[] = [
+      { target: 'front_foreword', text: '前言', division: 'front' },
+      { target: 'ch-1', text: '1　范围', division: 'body' },
+    ];
+    const numbers = computeTocPageNumbers(pages, toc, '某标准');
+    // page0=封面, page1=封底/版权页(不计页码), page2=目次(I), page3=前言(II), page4=正文首页(1)
+    expect(numbers.get('front_foreword')).toBe('II');
+    expect(numbers.get('ch-1')).toBe('1');
   });
 });

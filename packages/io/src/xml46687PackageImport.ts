@@ -1,6 +1,6 @@
 import { getXmlAttr, parseXml46687, XLINK_NS } from '@ses/shared'
-import type { ResolvedResource, XmlElement } from '@ses/shared'
-import { importXml46687 } from './xml46687Import'
+import type { ResolvedResource, Xml46687ParseResult, XmlElement } from '@ses/shared'
+import { importParsedXml46687 } from './xml46687Import'
 import type { Xml46687ImportOptions, Xml46687ImportResult, Xml46687ResourceRequest } from './xml46687Import'
 import { openBoundedZip, ZipImportError } from './xml46687ZipImport'
 
@@ -45,7 +45,7 @@ function parseManifest(raw: string): ManifestEntry[] {
   return entries
 }
 
-async function prepare(bytes: Uint8Array): Promise<{ xml: string; resources: Resource[] }> {
+async function prepare(bytes: Uint8Array): Promise<{ parsed: Xml46687ParseResult; resources: Resource[] }> {
   const files = await openBoundedZip(bytes)
   const manifest = files.get('manifest.json'), xmlFile = files.get('standard.xml')
   if (!manifest || !xmlFile) missing('资源包缺少 manifest.json 或 standard.xml')
@@ -55,7 +55,7 @@ async function prepare(bytes: Uint8Array): Promise<{ xml: string; resources: Res
   for (const name of files.keys()) if (!allowed.has(name)) fail('资源包包含清单之外的文件', name)
   for (const entry of entries) if (!files.has(`resources/${entry.fileName}`)) throw new ZipImportError('xml-resource-missing', '资源清单对应文件缺失', `resources/${entry.fileName}`)
   const parsed = parseXml46687(xml)
-  if (!parsed.tree) return { xml, resources: [] } // 纯 XML 入口负责报告精确解析问题。
+  if (!parsed.tree) return { parsed, resources: [] }
   const resources: Resource[] = [], seen = new Set<string>()
   const stack: XmlElement[] = [parsed.tree.root]
   while (stack.length) {
@@ -73,7 +73,7 @@ async function prepare(bytes: Uint8Array): Promise<{ xml: string; resources: Res
     const location = { line: element.position?.line ?? 1, column: element.position?.column ?? 1, path: element.position?.path ?? '/' }
     resources.push({ request: { href, basename: base(href), kind: element.name.local as 'graphic' | 'inline-graphic', location }, bytes: data, mediaType: entry.mediaType })
   }
-  return { xml, resources }
+  return { parsed, resources }
 }
 
 /** 包内资源优先；resolver 接收独立字节副本，返回 null 时回退到包内 data URL，异常直接传播。 */
@@ -95,5 +95,5 @@ export async function importXml46687Package(bytes: Uint8Array, options: Xml46687
     const resolved = await options.resolveResource?.({ ...resource.request, bytes: resource.bytes.slice(), mediaType: resource.mediaType })
     resources.set(resource.request.href, resolved ?? { src: dataUrl(resource.bytes, resource.mediaType), mediaType: resource.mediaType })
   }
-  return importXml46687(prepared.xml, { ...options, resources, resolveResource: undefined })
+  return importParsedXml46687(prepared.parsed, { ...options, resources, resolveResource: undefined })
 }

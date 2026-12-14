@@ -103,7 +103,7 @@ describe('公式 MathML → OMML', () => {
     expect(bold).toContain('<m:sty m:val="b"/>')
     expect(bold).not.toContain('<m:nor/>')
     expect(bold).toContain('<m:t xml:space="preserve">A</m:t>')
-    expect(roman).toContain('<m:nor/>')
+    expect(roman).toContain('<m:sty m:val="p"/>')
     expect(roman).toContain('<m:t xml:space="preserve">x</m:t>')
     expect(sans).toContain('<m:t xml:space="preserve">x</m:t>')
     expect(text).toContain('<m:nor/>')
@@ -165,5 +165,66 @@ describe('公式 MathML → OMML', () => {
     const { formulaOmml, warnings } = await convertFormulasToOmml(doc)
     expect(Object.keys(formulaOmml).sort()).toEqual(['appendix-formula', 'f1', 'front', 'intro'])
     expect(warnings).toEqual([])
+  })
+})
+
+it('求和分式保留紧凑运算符，不随分式高度拉伸；积分仍可增长', async () => {
+  const sum = await convertFormulaToOmml(String.raw`\sum_{i=1}^{n}\frac{x_i}{y_i}`)
+  expect(sum).toContain('<m:grow m:val="0"/>')
+  expect(sum).toMatch(/<m:e><m:f>/)
+  const integral = await convertFormulaToOmml(String.raw`\int_0^1\frac{x}{y}\,\mathrm{d}x`)
+  expect(integral).toContain('<m:grow m:val="1"/>')
+})
+
+it('数学正体仍使用数学字形，显式斜体不退成普通文本', async () => {
+  const roman = await convertFormulaToOmml(String.raw`\mathrm{PNEC}_{\mathrm{eco}}`)
+  expect(roman).toContain('<m:sty m:val="p"/>')
+  expect(roman).not.toContain('<m:nor/>')
+  const italic = await convertFormulaToOmml(String.raw`\mathit{x}`)
+  expect(italic).not.toContain('<m:nor/>')
+  const text = await convertFormulaToOmml(String.raw`\text{中文}`)
+  expect(text).toContain('<m:nor/>')
+})
+
+it('加粗斜体变量后面的显式正体微分符号不继承斜体', async () => {
+  const xml = await convertFormulaToOmml(String.raw`\boldsymbol{x}\mathrm{d}x`)
+  expect(xml).toMatch(/<m:r><m:rPr><m:sty m:val="p"\/><\/m:rPr><m:t[^>]*>d<\/m:t><\/m:r>/)
+})
+
+describe('块级与行内公式 OMML 输出（不伪造 m:argSz="1"，由 Word 按 m:oMathPara 原生显示模式排版）', () => {
+  it('普通分式在块级和行内模式下均不注入 Word 忽略的 m:argSz="1"', async () => {
+    const latex = String.raw`S_i = \frac{2A_i + B_i}{N_i}`
+    const blockXml = await convertFormulaToOmml(latex, { display: true })
+    const inlineXml = await convertFormulaToOmml(latex, { display: false })
+
+    expect(blockXml).toContain('<m:f><m:fPr><m:type m:val="bar"/></m:fPr><m:num>')
+    expect(blockXml).toContain('<m:den>')
+    expect(blockXml).not.toContain('argSz')
+    expect(inlineXml).not.toContain('argSz')
+    assertWellFormedXml(blockXml)
+    assertWellFormedXml(inlineXml)
+  })
+
+  it('复杂分式（嵌套、\\cfrac、根号、求和、矩阵与对齐环境）生成良构标准 OMML，且显式脚本字号得以保留', async () => {
+    const samples = [
+      String.raw`\frac{1 + \frac{a}{b}}{c}`,
+      String.raw`\cfrac{1}{1+\cfrac{1}{x}}`,
+      String.raw`s=\sqrt{\frac{\sum_{i=1}^{n}(x_i-\bar{x})^2}{n-1}}`,
+      String.raw`\sum_{i=1}^{n}\frac{x_i}{y_i}`,
+      String.raw`\begin{bmatrix}\frac{a}{b}&c\\d&\dfrac{e}{f}\end{bmatrix}`,
+      String.raw`\begin{aligned} S_i &= \frac{2A_i + B_i}{N_i} \end{aligned}`,
+      String.raw`\frac{a}{}`,
+    ]
+    for (const latex of samples) {
+      const xml = await convertFormulaToOmml(latex, { display: true })
+      expect(xml).not.toContain('<m:argSz m:val="1"/>')
+      assertWellFormedXml(xml)
+    }
+
+    const mixedScript = await convertFormulaToOmml(String.raw`\frac{\scriptstyle x}{y}`)
+    expect(mixedScript).toMatch(/<m:num><m:argPr><m:argSz m:val="-1"\/><\/m:argPr>/)
+    expect(mixedScript).not.toContain('<m:argSz m:val="1"/>')
+    expect(mixedScript).not.toMatch(/<\/m:argPr>\s*<m:argPr>/)
+    assertWellFormedXml(mixedScript)
   })
 })

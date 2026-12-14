@@ -125,4 +125,85 @@ describe('@ses/io DOCX 出件', () => {
     expect(zip.file('word/media/image1.png')).not.toBeNull()
     expect(warnings.filter((warning) => /^(?:image|formula)/.test(warning.code))).toEqual([])
   })
+
+  it('导出的块级分式公式使用原生 m:oMathPara 显示模式与无边框三列表格，正文行内分式保持行内 m:oMath', async () => {
+    const formulaDoc: PMJsonNode = {
+      type: 'standardDoc',
+      attrs: { standardType: 'national', titleCn: '公式样稿', standardNo: 'GB/T 12345—2026' },
+      content: [{
+        type: 'chapter',
+        attrs: { nodeId: 'ch1' },
+        content: [
+          { type: 'chapterTitle', content: [{ type: 'text', text: '评分方法' }] },
+          {
+            type: 'stdParagraph',
+            content: [
+              { type: 'text', text: '行内分式 ' },
+              { type: 'formulaInline', attrs: { latex: String.raw`\frac{a}{b}` } },
+              { type: 'text', text: '。' },
+            ],
+          },
+          {
+            type: 'formula',
+            attrs: { nodeId: 'f1' },
+            content: [
+              { type: 'formulaContent', content: [{ type: 'text', text: String.raw`S_i = \frac{2A_i + B_i}{N_i}` }] },
+            ],
+          },
+          {
+            type: 'formula',
+            attrs: { nodeId: 'f2' },
+            content: [
+              { type: 'formulaContent', content: [{ type: 'text', text: String.raw`E = mc^2` }] },
+            ],
+          },
+          {
+            type: 'formula',
+            attrs: { nodeId: 'f3', numbered: false },
+            content: [
+              { type: 'formulaContent', content: [{ type: 'text', text: String.raw`\frac{x}{y}` }] },
+            ],
+          },
+        ],
+      }],
+    }
+
+    const { bytes, warnings } = await buildDocx({ pmDoc: formulaDoc, createdAt: '2026-10-18T00:00:00Z' })
+    expect(warnings.filter((warning) => warning.code.startsWith('formula'))).toEqual([])
+    const zip = await JSZip.loadAsync(bytes)
+    const documentXml = await zip.file('word/document.xml')!.async('string')
+    const tables = documentXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g) ?? []
+    const paragraphs = documentXml.match(/<w:p>[\s\S]*?<\/w:p>/g) ?? []
+    const bodyPara = paragraphs.find((p) => p.includes('<w:pStyle w:val="SesPara"/>') && p.includes('行内分式'))
+    const unnumberedPara = paragraphs.find((p) => p.includes('<w:pStyle w:val="SesFormula"/>') && p.includes('y</m:t>'))
+
+    expect(tables).toHaveLength(2)
+    expect(documentXml).not.toContain('</w:tbl><w:tbl>')
+
+    const firstCells = tables[0]!.match(/<w:tc>[\s\S]*?<\/w:tc>/g) ?? []
+    expect(firstCells).toHaveLength(3)
+    expect(tables[0]).toContain('w:tblLayout w:type="fixed"')
+    expect(tables[0]).toContain('<w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>')
+    expect(firstCells[1]).toContain('<m:oMathPara>')
+    expect(firstCells[1]).toContain('<m:oMath ')
+    expect(firstCells[1]).not.toContain('<w:r>')
+    expect(firstCells[1]).not.toContain('<w:tab')
+    expect(firstCells[1]).not.toContain('<m:argSz m:val="1"/>')
+    expect(firstCells[2]).toContain('w:val="right" w:leader="dot"')
+    expect(firstCells[2]).toContain('<w:tab/>')
+    expect(firstCells[2]).toContain('宋体')
+    expect(firstCells[2]).toContain('（1）')
+    expect(tables[1]).toContain('（2）')
+
+    expect(unnumberedPara).toBeDefined()
+    expect(unnumberedPara).toContain('<w:jc w:val="center"/>')
+    expect(unnumberedPara).toContain('<m:oMathPara>')
+    expect(unnumberedPara).not.toContain('<w:r>')
+    expect(unnumberedPara).not.toContain('<w:tab')
+
+    expect(bodyPara).toBeDefined()
+    expect(bodyPara).toContain('<m:oMath ')
+    expect(bodyPara).not.toContain('<m:oMathPara>')
+    expect(bodyPara).not.toContain('<m:argSz m:val="1"/>')
+  })
 })

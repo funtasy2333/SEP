@@ -1,3 +1,7 @@
+import { metadataLines } from '../ir/meta'
+import { isImageOnlyCell } from './imageLayout'
+import { resolveTableColumnWidths } from './docx/body/tableColumnWidths'
+import { formulaLatexWithMarks } from '../formulaTextStyle'
 import { assertOutputSupported } from './outputBoundary'
 import { fullWidthFormulaLabel } from './formulaLabel'
 import { sourceWithLabel } from './sourceLabel'
@@ -49,9 +53,12 @@ import type {
 import { MISSING_ID_PREFIX } from '../ir/pmToIr'
 import { computeListNumbering } from '../ir/resolve'
 import type { ListNumbering } from '../ir/listNumbering'
+import { hasActiveCoverLayout } from '../coverLayoutValidation'
 import { printCss } from './printCss'
 import type { DocumentStage } from '../types/document'
-import { renderCoverHtml } from './coverHtml'
+import type { CoverLayoutConfig } from '../types/template'
+import { COVER_LAYOUT_PRINT_CSS, JOINT_COVER_PRINT_CSS, renderBackCoverHtml, renderCoverHtml, renderWatermarkPrintCss } from './coverHtml'
+import { tableBordersCss } from './tableBordersCss'
 import { assertFootnoteReferences, orderTableFootnotes, tableColumnCount } from './footnotes'
 
 export type HtmlVariant = 'screen' | 'print'
@@ -61,6 +68,8 @@ export interface RenderHtmlOptions {
   variant?: HtmlVariant
   /** PDF 封面阶段，默认工作草案。 */
   stage?: DocumentStage
+  /** 封面徽标、附加声明与独立封底（仅 print 变体输出） */
+  coverLayout?: CoverLayoutConfig
 }
 
 type Labels = Record<NodeId, ResolvedLabel>
@@ -74,6 +83,8 @@ type Labels = Record<NodeId, ResolvedLabel>
 export const BODY_START_SENTINEL = 'SESBODYSTARTANCHOR'
 /** 目次首页的第一遍定位标记：封面不计入前置罗马页码。 */
 export const FRONT_START_SENTINEL = 'SESFRONTSTARTANCHOR'
+/** 封底页的第一遍定位上界标记：防止封底文字误入正文目次页码扫描。 */
+export const BACK_COVER_SENTINEL = 'SESBACKCOVERANCHOR'
 
 // ---------- 转义 ----------
 
@@ -96,6 +107,7 @@ class RenderCtx {
   readonly variant: HtmlVariant
   readonly anchorCounts: Map<string, number>
   readonly collectingAnchors: boolean
+  inLandscapeAppendix = false
   /** 列表编号起点（issue #70 继续编号），取自 Resolver 的 computeListNumbering；渲染器不自行判定接续关系。 */
   readonly listNumbering: Record<NodeId, ListNumbering<NodeId>>
   constructor(
@@ -218,9 +230,14 @@ function renderRun(run: IRInline, ctx: RenderCtx): string {
   }
 
   // 行内公式与块级公式同一占位约定，由消费端（client 预览 / PDF 管线）用 KaTeX 行内模式渲染。
-  // 公式片段不带 marks（导出边界已拒绝），按 irToPm 顺序排在文字之后。
+  // 加粗/斜体应用于渲染源；其余标记仍由导出边界拒绝。
   const formulaAtom = run.formula?.latex
-    ? `<span class="ses-formula-inline" data-latex="${escapeAttr(run.formula.latex)}"></span>`
+    ? `<span class="ses-formula-inline" data-latex="${escapeAttr(formulaLatexWithMarks(run.formula.latex, marks))}"></span>`
+    : ''
+
+  const imageSize = run.image?.size === 'S' || run.image?.size === 'M' || run.image?.size === 'L' ? run.image.size : undefined
+  const imageAtom = run.image
+    ? `<img class="ses-inline-image" src="${escapeAttr(run.image.src)}" alt="${escapeAttr(run.image.alt ?? '')}"${imageSize ? ` data-size="${escapeAttr(imageSize)}"` : ''} />`
     : ''
 
   let footnoteAtom = ''
@@ -250,7 +267,7 @@ function renderRun(run: IRInline, ctx: RenderCtx): string {
       ? `<a class="ses-table-footnote-ref" href="#${escapeAttr(resolved.xmlId)}">${marker}</a>`
       : marker
   }
-  return `${body}${formulaAtom}${footnoteAtom}${tableFootnoteAtoms}`
+  return `${body}${formulaAtom}${imageAtom}${footnoteAtom}${tableFootnoteAtoms}`
 }
 
 function renderInlines(inlines: IRInline[], ctx: RenderCtx): string {
@@ -310,6 +327,7 @@ function renderTableRows(rows: IRTableRow[], section: 'thead' | 'tbody', ctx: Re
       if (cell.colspan > 1) attrs.push(`colspan="${cell.colspan}"`)
       if (cell.rowspan > 1) attrs.push(`rowspan="${cell.rowspan}"`)
       // 表头单元格补 scope 提升可访问性：thead 内为列表头，tbody 内的表头单元格为行表头
+      if (isImageOnlyCell(cell)) attrs.push('class="ses-image-only-cell"')
       if (cell.header) attrs.push(`scope="${section === 'thead' ? 'col' : 'row'}"`)
       const attrStr = attrs.length > 0 ? ' ' + attrs.join(' ') : ''
       const content = renderBlocksInline(cell.content, ctx)
@@ -334,7 +352,16 @@ function renderTable(table: IRTable, ctx: RenderCtx): void {
     ctx.push(`<div class="ses-table-caption-en" lang="en">${renderInlines(table.captionEn, ctx)}</div>`)
   }
 
-  ctx.push(`<table${anchorAttr(ctx, table.id)}>`)
+  const hasColumnWidths = table.rows.some(row => row.cells.some(cell => (cell.columnWidths?.length ?? 0) > 0))
+  const layout = hasColumnWidths ? resolveTableColumnWidths(ctx.inLandscapeAppendix ? { ...table, orientation: 'landscape' } : table) : undefined
+  const total = layout?.widths.reduce((sum, width) => sum + width, 0) ?? 0
+  const hasImageOnly = table.rows.some(row => row.cells.some(isImageOnlyCell))
+  const narrow = Boolean(layout?.custom && total < layout.pageWidthTwips)
+  const tableStyle = layout?.custom
+    ? ` style="width:${100 * total / layout.pageWidthTwips}%;${narrow ? 'margin:0 auto;' : ''}table-layout:fixed"`
+    : hasImageOnly ? ' style="table-layout:fixed"' : ''
+  ctx.push(`<table${anchorAttr(ctx, table.id)}${tableStyle}>`)
+  if (layout?.custom) ctx.push(`<colgroup>${layout.widths.map(width => `<col style="width:${100 * width / total}%" />`).join('')}</colgroup>`)
   // 跨页重复表头（含「关于单位的陈述」若其作为表头行存在）：headerRowCount 行进 thead
   const headerCount = Math.min(Math.max(table.headerRowCount, 0), table.rows.length)
   if (headerCount > 0) {
@@ -377,7 +404,20 @@ function renderFigure(fig: IRFigure, ctx: RenderCtx): void {
     `<figure class="ses-figure-block" data-type="figure" data-orientation="${fig.orientation}"${idAttr(fig.id)}${anchorAttr(ctx, fig.id)}>`,
   )
   const alt = escapeAttr(fig.caption.map((r) => r.text).join(''))
-  ctx.push(`<img class="ses-figure-image" src="${escapeAttr(fig.src)}" alt="${alt}" />`)
+  const width = fig.imageWidth ? `${fig.imageWidth.value}${fig.imageWidth.unit}` : undefined
+  const height = fig.imageHeight ? `${fig.imageHeight.value}${fig.imageHeight.unit}` : undefined
+  const units: Record<string, number> = { px: 1, mm: 96 / 25.4, cm: 960 / 25.4, in: 96, pt: 96 / 72 }
+  const aspect = fig.imageWidth && fig.imageHeight
+    ? `${fig.imageWidth.value * units[fig.imageWidth.unit]!} / ${fig.imageHeight.value * units[fig.imageHeight.unit]!}` : undefined
+  let sizeStyle = ''
+  if (width) {
+    sizeStyle = aspect ? `width:${width};aspect-ratio:${aspect};height:auto` : `width:${width}`
+  } else if (height) {
+    // Auto height follows the intrinsic ratio at the available width. If the height cap
+    // is smaller, object-fit scales and centers the image within the capped box.
+    sizeStyle = `width:100%;height:auto;max-height:${height};object-fit:contain`
+  }
+  ctx.push(`<img class="ses-figure-image" src="${escapeAttr(fig.src)}" alt="${alt}"${sizeStyle ? ` style="${sizeStyle}"` : ''} />`)
   // 图中的注置于图题之上（GB/T 1.1—2020 9.11.1、9.12.2；9.7.5 的编排示例见原 PDF 第 33 页〔印刷页 26〕：
   // 图 → 标引序号说明 → 图中的注 → 图脚注 → 图编号和图题）。与 DOCX 顺序一致，也使 figcaption 位于 figure 的最后（HTML 要求 figcaption 为首或末子元素）。
   for (const note of fig.notes) renderNote(note, ctx)
@@ -637,7 +677,10 @@ function renderAppendix(appendix: IRAppendix, ctx: RenderCtx): void {
   ctx.push(`<div class="ses-appendix-label">${escapeHtml(ctx.label(appendix.id))}</div>`)
   ctx.push(`<div class="ses-appendix-kind">（${appendix.normative ? '规范性' : '资料性'}）</div>`)
   ctx.push(`<h2 class="ses-appendix-title">${renderInlines(appendix.title, ctx)}</h2>`)
+  const previousLandscape = ctx.inLandscapeAppendix
+  ctx.inLandscapeAppendix = appendix.orientation === 'landscape'
   for (const child of appendix.children) renderClauseChild(child, ctx)
+  ctx.inLandscapeAppendix = previousLandscape
   ctx.push('</section>')
 }
 
@@ -893,11 +936,19 @@ function screenStyles(): string {
     .ses-table-caption { font-family: "SimHei", "黑体", sans-serif; font-weight: normal; text-align: center; margin: 8px 0 4px; }
     .ses-table-caption-en { text-align: center; font-style: italic; color: #555; }
     .ses-table-block table { border-collapse: collapse; width: 100%; }
-    .ses-table-block th, .ses-table-block td { border: 1px solid #333; padding: 6px 8px; }
+    .ses-table-block th, .ses-table-block td { padding: 6px 8px; }
+${tableBordersCss('2px', '1px')}
     .ses-table-block th { background: #f5f5f5; }
     .ses-table-block td > .ses-paragraph, .ses-table-block th > .ses-paragraph { text-indent: 0; }
     .ses-figure-block { text-align: center; margin: 16px 0; }
     .ses-figure-image { max-width: 100%; }
+    .ses-table-block .ses-image-only-cell { text-align: center; vertical-align: middle; }
+    .ses-image-only-cell .ses-inline-image:not([data-size]) { max-width: 80%; max-height: 50mm; }
+    .ses-table-block td:not(.ses-image-only-cell) .ses-inline-image:not([data-size]), .ses-table-block th:not(.ses-image-only-cell) .ses-inline-image:not([data-size]) { max-height: 1.2em; }
+    .ses-inline-image { display: inline-block; vertical-align: middle; max-width: 100%; height: auto; }
+    .ses-inline-image[data-size="S"] { max-height: 1.2em; }
+    .ses-inline-image[data-size="M"] { max-height: 2.4em; }
+    .ses-inline-image[data-size="L"] { max-height: 3.6em; }
     .ses-figure-caption { font-family: "SimHei", "黑体", sans-serif; font-weight: bold; margin-top: 8px; }
     .ses-figure-caption-en { font-style: italic; color: #555; }
     .ses-formula-block { display: flex; align-items: center; margin: 16px 0 6px; }
@@ -947,7 +998,12 @@ export function renderHtml(doc: IRDoc, labels: Labels, opts: RenderHtmlOptions =
   renderBody(doc, anchorCollector)
   const ctx = new RenderCtx(labels, variant, anchorCollector.anchorCounts, false, listNumbering)
 
-  const css = variant === 'print' ? printCss({ standardNo: doc.meta.stdCode }) : screenStyles()
+  const css =
+    variant === 'print'
+      ? printCss({ standardNo: doc.meta.stdCode?.match(/[\r\n]/) ? metadataLines(doc.meta.stdCode)[0] : doc.meta.stdCode }) +
+        (metadataLines(doc.meta.stdCode).length > 1 || metadataLines(doc.meta.issuer).length > 1 ? `\n${JOINT_COVER_PRINT_CSS}` : '') +
+        (hasActiveCoverLayout(opts.coverLayout) ? `\n${COVER_LAYOUT_PRINT_CSS}` : '')
+      : screenStyles()
   const title = doc.meta.title ? escapeHtml(doc.meta.title) : '标准文件'
 
   ctx.push('<!DOCTYPE html>')
@@ -963,11 +1019,19 @@ export function renderHtml(doc: IRDoc, labels: Labels, opts: RenderHtmlOptions =
   // KaTeX's stylesheet may be loaded after this one by the PDF pipeline.
   // The scoped selector keeps inline math at the paragraph's size in either order.
   ctx.push(`<style>${css.trimEnd()}\n.ses-formula-inline .katex { font-size: 1em; }</style>`)
+  if (variant === 'print' && opts.coverLayout?.watermark) {
+    const watermarkCss = renderWatermarkPrintCss(opts.coverLayout.watermark)
+    if (watermarkCss) ctx.push(`<style id="ses-pdf-watermark">${watermarkCss}</style>`)
+  }
   ctx.push('</head>')
   ctx.push('<body>')
   ctx.push(`<article class="ses-standard" data-type="standard-doc"${metaAttrs(doc.meta)}>`)
 
-  if (variant === 'print') ctx.push(renderCoverHtml(doc.meta, opts.stage ?? 'working_draft'))
+  if (variant === 'print') ctx.push(renderCoverHtml(doc.meta, opts.stage ?? 'working_draft', opts.coverLayout))
+  if (variant === 'print' && opts.coverLayout?.backCover?.enabled) {
+    ctx.push(`<span class="ses-back-cover-anchor" aria-hidden="true">${BACK_COVER_SENTINEL}</span>`)
+    ctx.push(renderBackCoverHtml(doc.meta, opts.coverLayout.backCover))
+  }
   renderFront(doc, ctx)
   renderBody(doc, ctx)
 

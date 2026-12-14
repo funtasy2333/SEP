@@ -4,7 +4,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -220,6 +219,38 @@ class ArchiveStaging(unittest.TestCase):
 
 
 class ReleaseStaging(unittest.TestCase):
+    def test_windows_runtime_is_replaced_and_rolled_back_as_a_directory(self):
+        with tempfile.TemporaryDirectory() as base:
+            root = fake_install(base)
+            old_runtime = write(root / '.ses-runtime/old.js', 'old runtime')
+            before = snapshot(root)
+            staging = Path(base) / 'staging'
+            top = staging / 'SES-9.9.9-preview-windows'
+            write(top / 'ses-build.json', json.dumps({'version': '9.9.9-preview', 'runtime': 'windows-x64'}))
+            write(top / 'scripts/ses-windows.ps1')
+            runtime_files = ['node.exe', 'server/dist/main.js', 'server/package.json', 'client/index.html',
+                             'server/node_modules/better-sqlite3/build/Release/better_sqlite3.node']
+            for name in runtime_files:
+                write(top / '.ses-runtime' / name, name)
+            plan = write_plan(root, 'windows', channel='stable')
+            run_apply('apply', '--root', root, '--staging', staging, '--plan', plan)
+            self.assertFalse(old_runtime.exists())
+            self.assertEqual((root / '.ses-runtime/node.exe').read_text(encoding='utf-8'), 'node.exe')
+            self.assertEqual((root / 'packages/server/node_modules/x/index.js').read_text(encoding='utf-8'), 'server dep')
+            run_apply('rollback', '--root', root)
+            self.assertEqual(snapshot(root), before)
+
+    def test_windows_source_update_removes_the_old_runtime(self):
+        with tempfile.TemporaryDirectory() as base:
+            staging, _ = self.build(base, 'windows')
+            root = fake_install(base)
+            runtime = write(root / '.ses-runtime/node.exe', 'previous bundled Node.js')
+            plan = write_plan(root, 'windows')
+            run_apply('apply', '--root', root, '--staging', staging, '--plan', plan)
+            self.assertFalse(runtime.parent.exists())
+            run_apply('rollback', '--root', root)
+            self.assertEqual(runtime.read_text(encoding='utf-8'), 'previous bundled Node.js')
+
     def build(self, base, platform, version='9.9.9-preview'):
         archive = package_release.build_archive(platform, Path(base) / 'zip', version, SHA)
         staging = Path(base) / f'staging-{platform}'
@@ -395,6 +426,29 @@ class Database(unittest.TestCase):
             self.assertTrue((root / 'output/startup-backups/a.db').exists())
             self.assertTrue((upd / 'lock').exists())
             self.assertEqual((root / 'packages/server/data/ses.db').read_bytes(), original)
+
+    def test_finalize_prunes_old_upgrade_backups(self):
+        with tempfile.TemporaryDirectory() as base:
+            root = fake_install(base)
+            upgrade_dir = root / 'output/upgrade-backups'
+            old_stamps = [f'ses-before-upgrade-2026-10-0{i}T00-00-00-000Z' for i in range(1, 7)]
+            for stamp in old_stamps:
+                write(upgrade_dir / stamp / 'manifest.json', '{}')
+                write(upgrade_dir / stamp / 'ses.db', stamp)
+            write(upgrade_dir / 'ses-before-upgrade-manual-no-manifest/ses.db', 'keep')
+            write(upgrade_dir / 'custom-backup/ses.db', 'keep')
+            run_apply('backup-db', '--root', root)
+            run_apply('finalize', '--root', root)
+            remaining = sorted(p.name for p in upgrade_dir.iterdir()
+                               if p.is_dir() and p.name.startswith('ses-before-upgrade-')
+                               and (p / 'manifest.json').exists())
+            self.assertEqual(len(remaining), 5)
+            for old in old_stamps[:2]:
+                self.assertFalse((upgrade_dir / old).exists(), old)
+            for kept in old_stamps[2:]:
+                self.assertTrue((upgrade_dir / kept).exists(), kept)
+            self.assertTrue((upgrade_dir / 'ses-before-upgrade-manual-no-manifest/ses.db').exists())
+            self.assertTrue((upgrade_dir / 'custom-backup/ses.db').exists())
 
 
 class Status(unittest.TestCase):

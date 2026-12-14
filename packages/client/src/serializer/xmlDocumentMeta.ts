@@ -1,18 +1,18 @@
 /**
- * 将已通过编辑器 schema 校验的 XML 文档元数据转换为 DocumentMeta 更新。
+ * 将已通过编辑器 schema 校验的 GB/T 46687.2 XML 文档元数据转换为 DocumentMeta 更新。
  *
- * XML front 字段作为权威值；缺失的可选 front 字段显式置空，避免服务端保留旧元数据。
- * proposer、technicalCommittee、applicant 是编辑器维护字段，不属于 XML front，因此沿用当前值。
+ * XML std-meta 字段作为权威值；缺失的可选字段显式置空，避免服务端保留旧元数据。
  */
 
 import {
+  downgradeCoverLayoutForStandardType,
   pmToIr,
   toIrStandardType,
   type DocumentMeta,
   type IRDocMeta,
+  type PMJsonNode,
   type StandardType,
 } from '@ses/shared'
-import type { PMJsonNode } from './xmlParser'
 
 const IR_TO_DOCUMENT_TYPE: Record<IRDocMeta['standardType'], StandardType> = {
   gb: 'national',
@@ -33,8 +33,8 @@ function hasValue(value: unknown): boolean {
  */
 export function prepareXmlImportDocumentUpdate(
   pmDoc: PMJsonNode,
-  currentMeta: DocumentMeta,
-): { title: string; meta: DocumentMeta } {
+  currentMeta?: DocumentMeta,
+): { title: string; meta: DocumentMeta; coverLayoutDowngraded?: boolean } {
   const coverPage = pmDoc.content?.find((node) => node.type === 'coverPage')
   const rawTypeValue = hasValue(pmDoc.attrs?.standardType)
     ? pmDoc.attrs?.standardType
@@ -46,7 +46,13 @@ export function prepareXmlImportDocumentUpdate(
     throw new Error(`标准类型「${String(rawTypeValue)}」无法识别`)
   }
 
+  const nextStandardType = IR_TO_DOCUMENT_TYPE[irType]
   const { doc } = pmToIr(pmDoc)
+  const { coverLayout, downgraded } = downgradeCoverLayoutForStandardType(
+    currentMeta?.coverLayout,
+    nextStandardType,
+  )
+
   const meta: DocumentMeta = {
     titleCn: doc.meta.title ?? '',
     titleEn: doc.meta.titleEn ?? '',
@@ -55,7 +61,7 @@ export function prepareXmlImportDocumentUpdate(
     ccsCode: doc.meta.ccsCode ?? '',
     publishDate: doc.meta.publishDate ?? '',
     implementDate: doc.meta.implementDate ?? '',
-    standardType: IR_TO_DOCUMENT_TYPE[irType],
+    standardType: nextStandardType,
     issuer: doc.meta.issuer ?? '',
     replaces: doc.meta.replaces ?? '',
     consistency: doc.meta.consistency ?? '',
@@ -63,13 +69,17 @@ export function prepareXmlImportDocumentUpdate(
     industryName: doc.meta.industryName ?? '',
     regionName: doc.meta.regionName ?? '',
     coverDesignation: doc.meta.coverDesignation ?? '',
-    applicant: currentMeta.applicant,
-    proposer: currentMeta.proposer,
-    technicalCommittee: currentMeta.technicalCommittee,
+    applicant: doc.meta.applicant ?? '',
+    proposer: doc.meta.proposer ?? '',
+    technicalCommittee: doc.meta.technicalCommittee ?? '',
+    ...(coverLayout ? { coverLayout } : {}),
+    ...(currentMeta?.sourceTemplateUid !== undefined ? { sourceTemplateUid: currentMeta.sourceTemplateUid } : {}),
+    ...(currentMeta?.sourceTemplateName !== undefined ? { sourceTemplateName: currentMeta.sourceTemplateName } : {}),
   }
 
   return {
     title: meta.titleCn || '标准文件',
     meta,
+    ...(downgraded ? { coverLayoutDowngraded: true } : {}),
   }
 }

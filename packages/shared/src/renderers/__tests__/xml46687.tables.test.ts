@@ -129,6 +129,17 @@ describe('thead / tbody / tr / th / td（设计 §2.6）', () => {
     expect(xml).not.toContain('scope=')
   })
 
+  it('[M-6.4-03] 拒绝跨越表头和表体边界的合并单元格', () => {
+    const result = exportDoc(docWith([table('t1', [
+      row('head', [hcell('merged', '跨组', { rowspan: 2 }), hcell('label', '项目')]),
+      row('body', [cell('value', '数据')]),
+    ])]))
+    expect(result.xml).toBeNull()
+    expect(find(result.problems, 'xml-cell-content')).toEqual([
+      expect.objectContaining({ severity: 'error', nodeId: 'merged', path: 'doc.body[0].children[0].rows[0].cells[0].rowspan' }),
+    ])
+  })
+
   it('[M-6.2.2-02] [M-6.3.2-01] [M-6.3.2-02] 行与单元格的对齐写成 tr/td 的 align、valign（6.3.2 的取值）；行样式的其余字段 warning 省略', () => {
     const { xml, problems } = tableXml([table('t1', [
       row('r0', [cell('c0', '甲', { style: { textAlign: 'right', verticalAlign: 'bottom' } }), cell('c1', '乙', { style: { textAlign: 'justify', verticalAlign: 'top' } })],

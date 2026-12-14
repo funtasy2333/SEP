@@ -1,7 +1,9 @@
 import { Extension } from '@tiptap/core'
+import type { Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, type Transaction } from '@tiptap/pm/state'
-import { legacyBibliographyPrefixLength, pmToIr, resolve, type PMJsonNode } from '@ses/shared'
+import { legacyBibliographyPrefixLength } from '@ses/shared'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
+import { resolveEditorLabels } from '../../utils/semanticLabels'
 
 /** Migrate old display numbers before the entry can be edited. */
 function removeLegacyBibliographyPrefixes(tr: Transaction): Transaction {
@@ -15,11 +17,9 @@ function removeLegacyBibliographyPrefixes(tr: Transaction): Transaction {
   return tr
 }
 
-function refreshFootnoteLabels(view: EditorView) {
+function refreshFootnoteLabels(view: EditorView, options?: { wrapStandaloneTable?: boolean }) {
   try {
-    const pm = view.state.doc.toJSON() as PMJsonNode
-    const { doc } = pmToIr(pm)
-    const labels = resolve(doc).labels
+    const labels = resolveEditorLabels(view.state.doc, options)
 
     view.dom.querySelectorAll<HTMLElement>('[data-node-id].std-note-editor').forEach((element) => {
       const id = element.dataset.nodeId || ''
@@ -56,9 +56,20 @@ function refreshFootnoteLabels(view: EditorView) {
   }
 }
 
+export interface FootnoteLabelsOptions {
+  /** 单表弹窗子编辑器（顶层仅有 stdTable）启用时临时套用 chapter/tableCaption 以推导表注与表脚注编号。 */
+  wrapStandaloneTable: boolean
+}
+
 /** Editor-only label projection; numbering is shared with export through the IR resolver. */
-export const FootnoteLabels = Extension.create({
+export const FootnoteLabels = Extension.create<FootnoteLabelsOptions>({
   name: 'footnoteLabels',
+
+  addOptions() {
+    return {
+      wrapStandaloneTable: false,
+    }
+  },
 
   onCreate() {
     const tr = removeLegacyBibliographyPrefixes(this.editor.state.tr)
@@ -66,6 +77,8 @@ export const FootnoteLabels = Extension.create({
   },
 
   addProseMirrorPlugins() {
+    let labelDecorations: { doc: PMNode; set: DecorationSet } | undefined
+    const labelOptions = { wrapStandaloneTable: this.options.wrapStandaloneTable }
     return [new Plugin({
       appendTransaction(transactions, _oldState, state) {
         if (!transactions.some(tr => tr.docChanged)) return null
@@ -74,7 +87,8 @@ export const FootnoteLabels = Extension.create({
       },
       props: {
         decorations(state) {
-          const labels = resolve(pmToIr(state.doc.toJSON()).doc).labels
+          if (labelDecorations?.doc === state.doc) return labelDecorations.set
+          const labels = resolveEditorLabels(state.doc, labelOptions)
           const decorations: Decoration[] = []
           const titles = new Set(['chapterTitle', 'clauseTitle', 'termName', 'tableCaption', 'figureCaption', 'appendixLabel'])
           state.doc.descendants((node, pos, parent) => {
@@ -85,14 +99,16 @@ export const FootnoteLabels = Extension.create({
               'data-resolved-label': labels[owner.attrs.nodeId || '']?.label ?? '?',
             }))
           })
-          return DecorationSet.create(state.doc, decorations)
+          const set = DecorationSet.create(state.doc, decorations)
+          labelDecorations = { doc: state.doc, set }
+          return set
         },
       },
       view(view) {
-        refreshFootnoteLabels(view)
+        refreshFootnoteLabels(view, labelOptions)
         return {
           update(updatedView) {
-            refreshFootnoteLabels(updatedView)
+            refreshFootnoteLabels(updatedView, labelOptions)
           },
         }
       },

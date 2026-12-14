@@ -49,6 +49,9 @@ export class DocumentEntity {
   @Column({ type: 'datetime', nullable: true })
   deletedAt: Date | null;
 
+  @Column({ type: 'datetime', nullable: true })
+  archivedAt: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

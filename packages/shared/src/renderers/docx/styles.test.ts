@@ -279,8 +279,10 @@ describe('styles.ts：显式缩进值（不依赖编号级别的样式）', () =
     expect(indOf(styles.get('SesListCont2')!)?.attrs).toEqual({ 'w:left': '1260', 'w:firstLine': '0' })
   })
 
-  it('SesTableText：默认无首行缩进，左 0', () => {
-    expect(indOf(styles.get('SesTableText')!)?.attrs).toEqual({ 'w:left': '0', 'w:firstLine': '0' })
+  it('SesTableText：默认无首行缩进，左 0，左对齐（不继承 SesNormal 的两端对齐）', () => {
+    const tableText = styles.get('SesTableText')!
+    expect(indOf(tableText)?.attrs).toEqual({ 'w:left': '0', 'w:firstLine': '0' })
+    expect(findChild(findChild(tableText, 'w:pPr')!, 'w:jc')?.attrs['w:val']).toBe('left')
   })
 
   it('脚注按 9pt 汉字宽度设置悬挂缩进、正文制表位并关闭网格吸附', () => {
@@ -363,8 +365,10 @@ describe('styles.ts：字体字号（黑体/宋体、五号/小五等）', () =>
     return rPr && findChild(rPr, 'w:sz')?.attrs['w:val']
   }
 
-  it('SesNormal：Times New Roman/宋体，五号 21', () => {
-    expect(rFontsAscii('SesNormal')).toBe('Times New Roman')
+  it('SesNormal：中英文、数字均使用宋体，五号 21', () => {
+    expect(rFontsOf(styles.get('SesNormal')!)?.attrs).toEqual({
+      'w:ascii': '宋体', 'w:eastAsia': '宋体', 'w:hAnsi': '宋体', 'w:cs': '宋体',
+    })
     expect(szVal('SesNormal')).toBe('21')
   })
 
@@ -402,6 +406,16 @@ describe('styles.ts：字体字号（黑体/宋体、五号/小五等）', () =>
     expect(findChild(pPr, 'w:jc')?.attrs['w:val']).toBe('right')
   })
 
+  it('SesCoverEnglish：Times New Roman（西文）/宋体 四号 28，居中', () => {
+    const rPr = findChild(styles.get('SesCoverEnglish')!, 'w:rPr')!
+    const rFonts = findChild(rPr, 'w:rFonts')!
+    expect(rFonts.attrs['w:ascii']).toBe('Times New Roman')
+    expect(rFonts.attrs['w:hAnsi']).toBe('Times New Roman')
+    expect(rFonts.attrs['w:cs']).toBe('Times New Roman')
+    expect(rFonts.attrs['w:eastAsia']).toBe('宋体')
+    expect(szVal('SesCoverEnglish')).toBe('28')
+  })
+
   it('非国标发布机构按黑体 14 磅普通字，不沿用宋体小二粗体', () => {
     const rPr = findChild(styles.get('SesCoverIssuer')!, 'w:rPr')!
     const rFonts = findChild(rPr, 'w:rFonts')
@@ -429,12 +443,14 @@ describe('styles.ts：字体字号（黑体/宋体、五号/小五等）', () =>
 })
 
 describe('styles.ts：docDefaults', () => {
-  it('rPrDefault 为宋体 + lang，pPrDefault 为空 pPr', () => {
+  it('rPrDefault 为宋体（中英文均宋体）+ lang，pPrDefault 为空 pPr', () => {
     const root = parseXml(buildStylesXml())
     const docDefaults = findChild(root, 'w:docDefaults')!
     const rPrDefault = findChild(docDefaults, 'w:rPrDefault')!
     const rPr = findChild(rPrDefault, 'w:rPr')!
-    expect(findChild(rPr, 'w:rFonts')?.attrs['w:ascii']).toBe('Times New Roman')
+    expect(findChild(rPr, 'w:rFonts')?.attrs).toEqual({
+      'w:ascii': '宋体', 'w:eastAsia': '宋体', 'w:hAnsi': '宋体', 'w:cs': '宋体',
+    })
     expect(findChild(rPr, 'w:lang')?.attrs['w:val']).toBe('en-US')
     const pPrDefault = findChild(docDefaults, 'w:pPrDefault')!
     const emptyPPr = findChild(pPrDefault, 'w:pPr')

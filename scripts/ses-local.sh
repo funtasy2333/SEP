@@ -1,7 +1,6 @@
 #!/bin/bash
 # macOS 启动/退出入口共用逻辑。后台进程不依赖 Terminal 窗口。
 set -euo pipefail
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 RUN="$ROOT/.ses-run"
 LABEL="local.ses.$(printf '%s' "$ROOT" | shasum | cut -c1-12)"
@@ -9,6 +8,68 @@ cd "$ROOT"
 
 listener() {
   lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | sort -u || true
+}
+
+xml_escape() {
+  local s="$1" out="" i ch sq="'" dq='"'
+  for ((i = 0; i < ${#s}; i++)); do
+    ch="${s:$i:1}"
+    if [ "$ch" = '&' ]; then
+      out="${out}&amp;"
+    elif [ "$ch" = '<' ]; then
+      out="${out}&lt;"
+    elif [ "$ch" = '>' ]; then
+      out="${out}&gt;"
+    elif [ "$ch" = "$dq" ]; then
+      out="${out}&quot;"
+    elif [ "$ch" = "$sq" ]; then
+      out="${out}&apos;"
+    else
+      out="${out}${ch}"
+    fi
+  done
+  printf '%s' "$out"
+}
+
+launch_domain() {
+  printf 'gui/%s' "$(id -u)"
+}
+
+bootout_service() {
+  local domain count
+  domain="$(launch_domain)"
+  launchctl bootout "$domain/$1" 2>/dev/null || launchctl remove "$1" 2>/dev/null || true
+  for count in {1..10}; do
+    launchctl print "$domain/$1" >/dev/null 2>&1 || return 0
+    sleep 0.1
+  done
+}
+
+write_service_plist() {
+  local plist_path="$1" label="$2" log_file="$3" arg
+  shift 3
+  local x_label x_log x_path
+  x_label="$(xml_escape "$label")"
+  x_log="$(xml_escape "$log_file")"
+  x_path="$(xml_escape "$PATH")"
+  {
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
+    printf '%s\n' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+    printf '%s\n' '<plist version="1.0">'
+    printf '%s\n' '<dict>'
+    printf '  <key>Label</key>\n  <string>%s</string>\n' "$x_label"
+    printf '  <key>ProgramArguments</key>\n  <array>\n'
+    for arg in "$@"; do
+      printf '    <string>%s</string>\n' "$(xml_escape "$arg")"
+    done
+    printf '  </array>\n'
+    printf '  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>%s</string>\n  </dict>\n' "$x_path"
+    printf '  <key>RunAtLoad</key>\n  <true/>\n'
+    printf '  <key>StandardOutPath</key>\n  <string>%s</string>\n' "$x_log"
+    printf '  <key>StandardErrorPath</key>\n  <string>%s</string>\n' "$x_log"
+    printf '%s\n' '</dict>'
+    printf '%s\n' '</plist>'
+  } > "$plist_path"
 }
 
 owned() {
@@ -31,12 +92,15 @@ check_port() {
 }
 
 wait_ready() {
-  local count
+  local count job_info
   for count in {1..60}; do
     if curl --fail --silent --max-time 2 "$2" >/dev/null; then
       return 0
     fi
-    launchctl list "$1" >/dev/null 2>&1 || break
+    job_info="$(launchctl list "$1" 2>/dev/null)" || break
+    if (( count >= 2 )) && [[ "$job_info" == *'"LastExitStatus"'* ]] && [[ "$job_info" != *'"PID"'* ]]; then
+      break
+    fi
     sleep 1
   done
   echo "服务启动失败，日志：$3"
@@ -66,10 +130,34 @@ require_runtime() {
 }
 
 start() {
-  require_runtime node Node.js 20.19.0
-  require_runtime pnpm pnpm 9.0.0
+  local runtime="" node_exe entry="dist/main.js" client_dist="" frontend_role=client
+  local ready_url=http://127.0.0.1:3000/api/documents
+  if [ -f ses-build.json ]; then
+    runtime="$(sed -nE 's/^[[:space:]]*"runtime"[[:space:]]*:[[:space:]]*"([^"]*)"[[:space:]]*,?[[:space:]]*$/\1/p' ses-build.json)"
+  fi
+  if [ "$runtime" = macos-arm64 ]; then
+    if [ "$(uname -m)" != arm64 ]; then
+      echo '这个压缩包适用于 Apple Silicon（arm64），请在原生终端中启动。' >&2
+      return 1
+    fi
+    node_exe="$ROOT/.ses-runtime/node"
+    entry="$ROOT/.ses-runtime/server/dist/main.js"
+    client_dist="$ROOT/.ses-runtime/client"
+    if [ ! -x "$node_exe" ] || [ ! -f "$entry" ] || [ ! -f "$client_dist/index.html" ]; then
+      echo '启动文件或运行依赖缺失，请完整解压 SES 压缩包后重试。' >&2
+      return 1
+    fi
+    frontend_role=server
+    ready_url=http://localhost:5173/
+    mkdir -p "$ROOT/packages/server"
+  else
+    export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+    require_runtime node Node.js 20.19.0
+    require_runtime pnpm pnpm 9.0.0
+    node_exe="$(command -v node)"
+  fi
   check_port 3000 server
-  check_port 5173 client
+  check_port 5173 "$frontend_role"
   mkdir -p "$RUN"
   if ! mkdir "$RUN/start.lock" 2>/dev/null; then
     echo "另一次启动尚未结束。如上次被强制中断，可删除 $RUN/start.lock 后重试。"
@@ -80,67 +168,70 @@ start() {
   success=0
   # 失败时只回收本次新启动的进程，保留原来已经运行的服务。
   trap 'if [ "$success" != 1 ]; then
-    for job in "$server_job" "$client_job"; do
-      [ -z "$job" ] || launchctl remove "$job" 2>/dev/null || true
-    done
+    if [ -n "$server_job" ]; then
+      bootout_service "$server_job"
+      rm -f "$RUN/server.plist"
+    fi
+    if [ -n "$client_job" ]; then
+      bootout_service "$client_job"
+      rm -f "$RUN/client.plist"
+    fi
   fi
   rmdir "$RUN/start.lock" 2>/dev/null || true' EXIT
 
-  if ! cmp -s pnpm-lock.yaml node_modules/.pnpm/lock.yaml ||
+  if [ -z "$client_dist" ] && { ! cmp -s pnpm-lock.yaml node_modules/.pnpm/lock.yaml ||
      [ ! -e packages/server/node_modules/@modelcontextprotocol/sdk/package.json ] ||
-     [ ! -e packages/io/node_modules/typescript/package.json ]; then
+     [ ! -e packages/io/node_modules/typescript/package.json ]; }; then
     echo "正在按锁文件补齐依赖……"
     local store=""
+    local -a install_args=(install --frozen-lockfile)
     if [ -f node_modules/.modules.yaml ]; then
       store="$(sed -nE 's/^[[:space:]]*"?storeDir"?:[[:space:]]*"?([^",]+)"?,?$/\1/p' node_modules/.modules.yaml)"
     fi
     if [ -n "$store" ]; then
-      pnpm install --frozen-lockfile --store-dir "$store"
-    else
-      pnpm install --frozen-lockfile
+      install_args+=(--store-dir "$store")
     fi
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm "${install_args[@]}"
   fi
 
   if [ -z "$(listener 3000)" ]; then
-    echo "正在构建 SES……"
-    pnpm build
-    # 启动会同步数据库表结构，因此在启动前保存 SQLite 一致性备份。
-    if [ -f packages/server/data/ses.db ]; then
-      node <<'JS'
-const fs = require('node:fs');
-const path = require('node:path');
-const { createRequire } = require('node:module');
-const Database = createRequire(path.resolve('packages/server/package.json'))('better-sqlite3');
-const dir = 'output/startup-backups';
-fs.mkdirSync(dir, { recursive: true });
-const target = path.resolve(dir, `ses-before-start-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
-const db = new Database('packages/server/data/ses.db', { readonly: true });
-db.backup(target).then(() => {
-  db.close(); console.log(`数据库已备份：${target}`);
-}).catch(error => { db.close(); console.error(error); process.exitCode = 1; });
-JS
+    if [ -z "$client_dist" ]; then
+      if [ "${SES_FORCE_BUILD:-0}" = 1 ] || ! "$node_exe" scripts/build-state.cjs check; then
+        echo "正在构建 SES 后端……"
+        pnpm --filter @ses/server build
+        "$node_exe" scripts/build-state.cjs record
+      else
+        echo "代码未变化，跳过构建。"
+      fi
     fi
+    # 启动会同步数据库表结构，因此在启动前保存 SQLite 一致性备份，并自动裁剪旧的启动/升级备份。
+    "$node_exe" scripts/backup-db.cjs
     echo "正在启动后端……"
     server_job="$LABEL.server"
-    launchctl remove "$server_job" 2>/dev/null || true
-    launchctl submit -l "$server_job" -o "$RUN/server.log" -e "$RUN/server.log" -- \
-      /usr/bin/env "PATH=$PATH" /bin/bash -c 'cd "$1" && exec env PORT=3000 SES_LISTEN_HOST=127.0.0.1 SES_LAUNCHER=macos "$2" dist/main.js' \
-      ses-server "$ROOT/packages/server" "$(command -v node)"
-    wait_ready "$server_job" http://127.0.0.1:3000/api/documents "$RUN/server.log"
+    bootout_service "$server_job"
+    write_service_plist "$RUN/server.plist" "$server_job" "$RUN/server.log" \
+      /bin/bash -c 'cd "$1" && exec env PORT=3000 SES_LISTEN_HOST=127.0.0.1 SES_LAUNCHER=macos "SES_CLIENT_DIST=$4" "$2" "$3"' \
+      ses-server "$ROOT/packages/server" "$node_exe" "$entry" "$client_dist"
+    launchctl bootstrap "$(launch_domain)" "$RUN/server.plist"
+    wait_ready "$server_job" "$ready_url" "$RUN/server.log"
   fi
-  if [ -z "$(listener 5173)" ]; then
+  if [ -z "$client_dist" ] && [ -z "$(listener 5173)" ]; then
     echo "正在启动前端……"
     client_job="$LABEL.client"
-    launchctl remove "$client_job" 2>/dev/null || true
-    launchctl submit -l "$client_job" -o "$RUN/client.log" -e "$RUN/client.log" -- \
-      /usr/bin/env "PATH=$PATH" /bin/bash -c 'cd "$1" && exec "$2" node_modules/vite/bin/vite.js --port 5173 --strictPort' \
-      ses-client "$ROOT/packages/client" "$(command -v node)"
+    bootout_service "$client_job"
+    write_service_plist "$RUN/client.plist" "$client_job" "$RUN/client.log" \
+      /bin/bash -c 'cd "$1" && exec "$2" node_modules/vite/bin/vite.js --port 5173 --strictPort' \
+      ses-client "$ROOT/packages/client" "$node_exe"
+    launchctl bootstrap "$(launch_domain)" "$RUN/client.plist"
     wait_ready "$client_job" http://localhost:5173/ "$RUN/client.log"
   fi
   curl --fail --silent --max-time 5 http://localhost:5173/api/documents >/dev/null
   success=1
   echo "SES 已启动：http://localhost:5173/"
   echo "日志目录：$RUN"
+  if [ "${SES_NO_SHORTCUT:-0}" != 1 ] && [ "${SES_NO_OPEN:-0}" != 1 ] && [ -f "$ROOT/scripts/ses-desktop.sh" ]; then
+    /bin/bash "$ROOT/scripts/ses-desktop.sh" ensure-first-shortcuts >/dev/null || echo "提示：未能自动创建快捷方式，可稍后在网页设置中创建。"
+  fi
   if [ "${SES_NO_OPEN:-0}" != 1 ]; then
     open http://localhost:5173/ || true
   fi
@@ -152,7 +243,8 @@ stop() {
     return 1
   fi
   local port package pid count failed=0
-  for port in 5173 3000; do
+  # The bundled server owns both ports, so stop it before checking the source launcher’s separate client.
+  for port in 3000 5173; do
     if [ "$port" = 5173 ]; then package=client; else package=server; fi
     for pid in $(listener "$port"); do
       if owned "$pid" "$package"; then
@@ -171,8 +263,9 @@ stop() {
       fi
     done
   done
-  launchctl remove "$LABEL.client" 2>/dev/null || true
-  launchctl remove "$LABEL.server" 2>/dev/null || true
+  bootout_service "$LABEL.client"
+  bootout_service "$LABEL.server"
+  rm -f "$RUN/client.plist" "$RUN/server.plist" "$RUN/client.pid" "$RUN/server.pid"
   [ "$failed" = 0 ] || return 1
   echo "本脚本管理的 SES 已退出，文档数据保留。"
 }

@@ -37,11 +37,13 @@ export interface SesPackageExportResult {
 export interface SesImportPreview {
   match: { id: number; title: string; revision: number } | null;
   inTrash: boolean;
+  inArchive: boolean;
   /** 包的版本范围；旧包没有标记时为 null。 */
   versionScope: SesVersionScope | null;
   newVersions: number;
   localOnlyVersions: number;
   contentDiffers: boolean;
+  coverLayoutDiffers: boolean;
   versionNoCollisions: string[];
 }
 
@@ -78,26 +80,27 @@ function isPortableDocumentContent(
 function nextUnusedVersionNo(
   versions: readonly VersionEntity[],
   usedVersionNos: ReadonlySet<string>,
+  stage: string,
 ): string {
   const ordered = [...versions].sort(
     (left, right) =>
       right.createdAt.getTime() - left.createdAt.getTime() ||
       right.id - left.id,
   );
-  let candidate = nextVersionNo(ordered[0]?.versionNo);
+  let candidate = nextVersionNo(ordered[0], stage);
   const seen = new Set<string>();
   while (usedVersionNos.has(candidate)) {
     if (seen.has(candidate)) break;
     seen.add(candidate);
-    const next = nextVersionNo(candidate);
+    const next = nextVersionNo({ versionNo: candidate, stage }, stage);
     if (next === candidate || seen.has(next)) break;
     candidate = next;
   }
   if (!usedVersionNos.has(candidate)) return candidate;
 
-  candidate = nextVersionNo(undefined);
+  candidate = nextVersionNo(undefined, stage);
   while (usedVersionNos.has(candidate)) {
-    const next = nextVersionNo(candidate);
+    const next = nextVersionNo({ versionNo: candidate, stage }, stage);
     if (next === candidate) {
       throw new ConflictException('无法分配未占用的导入版本号');
     }
@@ -233,10 +236,12 @@ export class SesPackageService {
         return {
           match: null,
           inTrash: false,
+          inArchive: false,
           versionScope,
           newVersions: pkg.versions.length,
           localOnlyVersions: 0,
           contentDiffers: false,
+          coverLayoutDiffers: false,
           versionNoCollisions: [],
         };
       }
@@ -276,12 +281,22 @@ export class SesPackageService {
           revision: match.revision,
         },
         inTrash: match.deletedAt !== null,
+        inArchive: match.deletedAt === null && match.archivedAt !== null,
         versionScope,
         newVersions: newVersions.length,
         localOnlyVersions,
         contentDiffers:
           stableStringify(match.content) !==
-          stableStringify(pkg.document.content),
+            stableStringify(pkg.document.content),
+        coverLayoutDiffers:
+          stableStringify(
+            (match.meta as Record<string, unknown> | undefined)?.coverLayout ??
+              null,
+          ) !==
+            stableStringify(
+              (pkg.document.meta as Record<string, unknown> | undefined)
+                ?.coverLayout ?? null,
+            ),
         versionNoCollisions,
       };
     });
@@ -308,6 +323,7 @@ export class SesPackageService {
         content: pkg.document.content,
         revision: 0,
         deletedAt: null,
+        archivedAt: null,
       });
       const savedDocument = await documentRepo.save(document);
       const versionRepo = manager.getRepository(VersionEntity);
@@ -356,6 +372,9 @@ export class SesPackageService {
       if (current.deletedAt !== null) {
         throw new ConflictException('文档在回收站中，请先恢复后再导入更新');
       }
+      if (current.archivedAt !== null) {
+        throw new ConflictException('文档已归档，请先取消归档后再导入更新，或另存为新文档');
+      }
       if (
         current.uid === null ||
         current.uid.toLowerCase() !== pkg.document.uid.toLowerCase()
@@ -400,7 +419,7 @@ export class SesPackageService {
 
         const hasCollision = usedVersionNos.has(imported.versionNo);
         const versionNo = hasCollision
-          ? nextUnusedVersionNo(versions, usedVersionNos)
+          ? nextUnusedVersionNo(versions, usedVersionNos, imported.stage)
           : imported.versionNo;
         const note = hasCollision
           ? `原版本号 ${imported.versionNo}${imported.note === null ? '' : `；${imported.note}`}`
@@ -430,7 +449,11 @@ export class SesPackageService {
           versionRepo.create({
             uid: randomUUID(),
             documentId: targetId,
-            versionNo: nextUnusedVersionNo(versions, usedVersionNos),
+            versionNo: nextUnusedVersionNo(
+              versions,
+              usedVersionNos,
+              pkg.document.stage,
+            ),
             stage: pkg.document.stage,
             content: pkg.document.content,
             baseContent: current.content,

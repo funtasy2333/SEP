@@ -57,6 +57,7 @@ export class ExportController {
 
   /**
    * GET /api/documents/:id/export/pdf
+   * 暂停期间统一返回 503 pdf-export-disabled，不读取文稿或启动管线。
    * 导出库中该文档的 PDF（编辑器「导出 PDF」调用的就是它，见 ExportService.exportPdf）：封面同步 → 导出前检查 →
    * print HTML 与目次目标 → 现有 IR→HTML→PDF 两遍构建管线。
    * 文档不存在 404；内容为空或导出前检查未通过 422（响应体同 DOCX 接口）；
@@ -72,6 +73,26 @@ export class ExportController {
     res.set(buildWarningHeaders(result.warnings));
     return new StreamableFile(result.bytes, {
       type: PDF_MIME_TYPE,
+      disposition: attachmentDisposition(result.filename),
+      length: result.bytes.length,
+    });
+  }
+
+  /**
+   * GET /api/documents/:id/export/xml
+   * 导出库中该文档的 GB/T 46687.2—2026 XML（无图片资源时返回 `.xml`，含图片资源时返回 `.zip` 资源包）。
+   * 文档不存在 404；内容为空、脚注/输出边界未通过、或存在 XML 错误（如外部图片/空正文）返回 422。
+   * 导出告警见 X-SES-Export-Warning* 响应头。
+   */
+  @Get(':id/export/xml')
+  async exportXml(
+    @Param('id', ParseIntPipe) id: number,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const result = await this.exportService.exportXml(id);
+    res.set(buildWarningHeaders(result.warnings));
+    return new StreamableFile(result.bytes, {
+      type: result.contentType,
       disposition: attachmentDisposition(result.filename),
       length: result.bytes.length,
     });

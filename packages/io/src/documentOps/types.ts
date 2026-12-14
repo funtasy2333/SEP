@@ -83,9 +83,109 @@ export interface MoveOperation {
   position: InsertPosition
 }
 
-export type DocumentOperation = InsertOperation | ReplaceOperation | DeleteOperation | MoveOperation
+export const TABLE_PATCH_ACTIONS = [
+  'set_cell',
+  'insert_row',
+  'delete_row',
+  'add_note',
+  'update_note',
+  'delete_note',
+  'add_footnote',
+  'update_footnote',
+  'delete_footnote',
+  'set_caption',
+  'set_unit',
+] as const
+export type TablePatchAction = typeof TABLE_PATCH_ACTIONS[number]
 
-export const DOCUMENT_OPERATION_NAMES = ['insert', 'replace', 'delete', 'move'] as const
+export interface SetCellTablePatch {
+  action: 'set_cell'
+  row: number
+  col: number
+  content: unknown
+}
+
+export interface InsertRowTablePatch {
+  action: 'insert_row'
+  at: number | 'end'
+  cells: unknown[]
+  header?: boolean
+}
+
+export interface DeleteRowTablePatch {
+  action: 'delete_row'
+  row: number
+}
+
+export interface AddNoteTablePatch {
+  action: 'add_note'
+  content: unknown
+  at?: number | 'end'
+}
+
+export interface UpdateNoteTablePatch {
+  action: 'update_note'
+  index: number
+  content: unknown
+}
+
+export interface DeleteNoteTablePatch {
+  action: 'delete_note'
+  index: number
+}
+
+export interface AddFootnoteTablePatch {
+  action: 'add_footnote'
+  id?: string
+  content: unknown
+}
+
+export interface UpdateFootnoteTablePatch {
+  action: 'update_footnote'
+  footnoteId: string
+  content: unknown
+}
+
+export interface DeleteFootnoteTablePatch {
+  action: 'delete_footnote'
+  footnoteId: string
+  removeRefs?: boolean
+}
+
+export interface SetCaptionTablePatch {
+  action: 'set_caption'
+  caption?: unknown
+  captionEn?: unknown
+}
+
+export interface SetUnitTablePatch {
+  action: 'set_unit'
+  unit: string | null
+}
+
+export type TablePatch =
+  | SetCellTablePatch
+  | InsertRowTablePatch
+  | DeleteRowTablePatch
+  | AddNoteTablePatch
+  | UpdateNoteTablePatch
+  | DeleteNoteTablePatch
+  | AddFootnoteTablePatch
+  | UpdateFootnoteTablePatch
+  | DeleteFootnoteTablePatch
+  | SetCaptionTablePatch
+  | SetUnitTablePatch
+
+/** 对 `stdTable` 节点执行一组局部补丁（保留未修改单元格、列宽、样式与合并信息）。 */
+export interface PatchTableOperation {
+  op: 'patch_table'
+  nodeId: string
+  patches: TablePatch[]
+}
+
+export type DocumentOperation = InsertOperation | ReplaceOperation | DeleteOperation | MoveOperation | PatchTableOperation
+
+export const DOCUMENT_OPERATION_NAMES = ['insert', 'replace', 'delete', 'move', 'patch_table'] as const
 export type DocumentOperationName = typeof DOCUMENT_OPERATION_NAMES[number]
 
 // ---------- 问题 ----------
@@ -93,7 +193,7 @@ export type DocumentOperationName = typeof DOCUMENT_OPERATION_NAMES[number]
 /**
  * 引擎自己产生的问题代码（写作片段的问题沿用 {@link AuthoringIssueCode}，含义见 shared 的 authoring.ts）：
  * - invalid-operations：operations 不是非空数组
- * - unknown-operation：op 不是 insert/replace/delete/move
+ * - unknown-operation：op 不是 insert/replace/delete/move/patch_table
  * - node-not-found：nodeId 在文档中不存在
  * - node-not-addressable：节点存在，但位于表、列项、术语条目等内部，不能单独寻址
  * - node-ambiguous：文档里有多个节点使用同一 nodeId，无法确定指哪一个
@@ -110,6 +210,13 @@ export type DocumentOperationName = typeof DOCUMENT_OPERATION_NAMES[number]
  * - empty-document：全部操作执行后文档没有任何内容
  * - schema-invalid：宿主注入的 `validateContent` 判定文档不合法
  * - unsupported-content：操作使文档产生了新的、无法表达的内容
+ * - not-a-table：patch_table 的目标不是 stdTable
+ * - row-out-of-range / col-out-of-range：表格行列下标越界
+ * - merged-cell-covered：目标坐标落在合并单元格的非左上角覆盖区
+ * - span-conflict：插入/删除行跨越了跨行合并区域，或行单元格列数与表不匹配
+ * - invalid-table-state：操作会导致表格无任何行、或表头行连续性被破坏
+ * - note-not-found / footnote-not-found：表注索引或表脚注 ID 不存在
+ * - footnote-in-use：表脚注仍被单元格引用且未传 `removeRefs: true`
  */
 export type EngineIssueCode =
   | 'invalid-operations' | 'unknown-operation' | 'node-not-found' | 'node-not-addressable'
@@ -117,6 +224,8 @@ export type EngineIssueCode =
   | 'anchor-not-found' | 'anchor-not-in-parent' | 'move-into-self' | 'level-overflow'
   | 'replace-loses-content' | 'projection-failed' | 'invalid-document' | 'empty-document' | 'schema-invalid'
   | 'unsupported-content'
+  | 'not-a-table' | 'row-out-of-range' | 'col-out-of-range' | 'merged-cell-covered'
+  | 'span-conflict' | 'invalid-table-state' | 'note-not-found' | 'footnote-not-found' | 'footnote-in-use'
 
 export type DocumentOperationIssueCode = AuthoringIssueCode | EngineIssueCode
 
@@ -187,6 +296,10 @@ export interface OperationEffect {
   removed: string[]
   /** 被移动的节点 id（move）。 */
   moved: string[]
+  /** 局部更新的目标表 id（仅 patch_table）。 */
+  patched?: string[]
+  /** 局部更新表格时新增的表脚注稳定 ID 列表（按新增顺序，仅在有新增时给出）。 */
+  addedFootnoteIds?: string[]
   /** move 时层级随之改变的条与术语条目 id（含被移动节点本身）。 */
   levelChanged?: string[]
   /** 本操作新建的容器（前言、引言、参考文献原本不存在时）。 */
@@ -274,6 +387,25 @@ export interface NotReplaceableReason {
   count?: number
 }
 
+export type ReadTableCellLayout =
+  | { col: number; colspan: number; rowspan: number; header: boolean; text: string }
+  | { col: number; coveredBy: { row: number; col: number } }
+
+export interface ReadTableRowLayout {
+  row: number
+  cells: ReadTableCellLayout[]
+}
+
+/** 仅当 `kind === 'table'` 时返回：0-based 逻辑网格坐标、合并覆盖映射、表注索引与表脚注 ID，供 `patch_table` 精确寻址。 */
+export interface ReadTableLayout {
+  rowCount: number
+  colCount: number
+  headerRowCount: number
+  rows: ReadTableRowLayout[]
+  notes: Array<{ index: number; id: string; text: string }>
+  footnotes: Array<{ footnoteId: string; label?: string; refCount: number; text: string }>
+}
+
 export interface ReadNodeInfo {
   nodeId: string
   kind: NodeKind
@@ -288,6 +420,8 @@ export interface ReadNodeInfo {
   context?: AuthoringContext
   /** 节点的 IR。`replaceable` 为 true 时可原样作为 `content: [ir]` 回传替换，文档保持不变。 */
   ir: IRFragmentNode
+  /** 表格节点的只读逻辑网格与表注/表脚注索引信息（0-based），用于 `patch_table`。 */
+  tableLayout?: ReadTableLayout
   /** 能否用返回的 IR 无损地整体替换。 */
   replaceable: boolean
   /** `replaceable` 为 false 时的原因；整体替换会丢失其中写作片段不支持的内容。 */

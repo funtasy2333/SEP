@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import JSZip from 'jszip'
 import { describe, expect, it, vi } from 'vitest'
+import * as shared from '@ses/shared'
 import { pmToIr } from '@ses/shared'
 import { createEditorSchema } from '../../client/src/extensions/editorSchema'
 import type { ContentValidator } from './documentOps/types'
@@ -36,6 +37,18 @@ const bmpBase64 = btoa(String.fromCharCode(...bmpBytes))
 const make = async (entries = [entry]) => packageXml46687(imageXml, { version: 1, entries }, { 'picture.png': imageBytes })
 
 describe('XML 资源包导入', () => {
+  it('资源查找和正文导入复用同一次 XML 解析', async () => {
+    const bytes = await make()
+    const parse = vi.spyOn(shared, 'parseXml46687')
+    try {
+      const result = await importXml46687Package(bytes, options())
+      expect(result.pmDoc).not.toBeNull()
+      expect(parse).toHaveBeenCalledExactlyOnceWith(imageXml)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
   it('无资源包经生产 Schema 保存重开', async () => {
     const bytes = await packageXml46687(xml, { version: 1, entries: [] }, {})
     const before = bytes.slice()

@@ -4,7 +4,7 @@ import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
 import { TableRow } from '@tiptap/extension-table-row'
 import katex from 'katex'
-import { isCellBorderStyle } from '@ses/shared'
+import { isCellBorderStyle, formulaLatexWithMarks } from '@ses/shared'
 import { dispatchInlineFormulaRequest } from '../plugins/inlineFormulaEditing'
 
 function safeExternalHref(value: unknown): string | null {
@@ -536,7 +536,7 @@ export const FormulaInline = Node.create({
         dom.title = latex ? `LaTeX：${latex}（点击编辑）` : '点击编辑符号'
         try {
           if (!latex) throw new Error('empty')
-          dom.innerHTML = katex.renderToString(latex, { displayMode: false, throwOnError: true, output: 'html' })
+          dom.innerHTML = katex.renderToString(formulaLatexWithMarks(latex, current.marks.map(mark => ({ type: mark.type.name }))), { displayMode: false, throwOnError: true, output: 'html' })
           dom.classList.remove('is-invalid')
         } catch {
           dom.textContent = latex || String(current.attrs.mathml ? '［MathML公式源］' : '［符号］')
@@ -636,11 +636,23 @@ export function cellBorderCss(attrs: Record<string, unknown>): string {
   return declarations.join('; ')
 }
 
+const VALID_VERTICAL_ALIGNS = new Set(['top', 'middle', 'bottom'])
+const VALID_TEXT_ALIGNS = new Set(['left', 'center', 'right', 'justify'])
+
 function renderCell(node: { attrs: Record<string, unknown> }, tag: 'td' | 'th', HTMLAttributes: Record<string, unknown>): DOMOutputSpec {
   const attributes = { ...HTMLAttributes }
   delete attributes.unit
+  const styleParts: string[] = []
+  if (typeof attributes.style === 'string' && attributes.style.trim()) styleParts.push(attributes.style.trim())
   const borderCss = cellBorderCss(node.attrs)
-  if (borderCss) attributes.style = typeof attributes.style === 'string' && attributes.style ? `${attributes.style}; ${borderCss}` : borderCss
+  if (borderCss) styleParts.push(borderCss)
+  if (typeof node.attrs.verticalAlign === 'string' && VALID_VERTICAL_ALIGNS.has(node.attrs.verticalAlign)) {
+    styleParts.push(`vertical-align: ${node.attrs.verticalAlign}`)
+  }
+  if (typeof node.attrs.textAlign === 'string' && VALID_TEXT_ALIGNS.has(node.attrs.textAlign)) {
+    styleParts.push(`text-align: ${node.attrs.textAlign}`)
+  }
+  if (styleParts.length > 0) attributes.style = styleParts.join('; ')
   if (typeof node.attrs.unit === 'string' && node.attrs.unit.length > 0) attributes['data-unit'] = node.attrs.unit
   const cellChildren: DOMOutputSpec[] = []
   if (typeof node.attrs.unit === 'string' && node.attrs.unit.length > 0) {

@@ -1017,3 +1017,47 @@ export function irFragmentToPm(
   if (errors.length) throw new IRToPmError(errors)
   return out
 }
+
+/**
+ * 将单个行内序列投影为生产 ProseMirror 行内 JSON（含行内投影诊断、交叉引用换行与表脚注 ID 检查）。
+ */
+export function irInlinesToPm(inlines: IRInline[], rootPath = 'content'): PMJsonNode[] {
+  const errors: IRToPmDiagnostic[] = []
+  diagnoseReferenceRunsWithoutCarrier(inlines, rootPath, undefined, errors)
+  diagnoseInlineProjection(inlines, rootPath, undefined, errors)
+  for (const issue of findCrossRefRunProjectionIssues(inlines, rootPath)) {
+    if (issue.kind !== 'crossref-newline') continue
+    errors.push({
+      path: issue.path,
+      ...(issue.nodeId === undefined ? {} : { nodeId: issue.nodeId }),
+      reason: issue.reason,
+    })
+  }
+  diagnoseFootnotePayloads(inlines, errors, rootPath)
+  diagnoseTableFootnoteRefIds(inlines, rootPath, errors)
+  const out = inlinesToPm(inlines)
+  if (errors.length) throw new IRToPmError(errors)
+  return out
+}
+
+/**
+ * 将块列表投影为生产 ProseMirror 块级 JSON（供表格单元格内容投影复用）。
+ */
+export function irBlocksToPm(blocks: IRBlock[], rootPath = 'content'): PMJsonNode[] {
+  const errors: IRToPmDiagnostic[] = []
+  diagnoseReferenceRunsWithoutCarrier(blocks, rootPath, undefined, errors)
+  diagnoseInlineProjection(blocks, rootPath, undefined, errors)
+  for (const issue of findCrossRefRunProjectionIssues(blocks, rootPath)) {
+    if (issue.kind !== 'crossref-newline') continue
+    errors.push({
+      path: issue.path,
+      ...(issue.nodeId === undefined ? {} : { nodeId: issue.nodeId }),
+      reason: issue.reason,
+    })
+  }
+  diagnoseFootnotePayloads(blocks, errors, rootPath)
+  diagnoseTableFootnoteRefIds(blocks, rootPath, errors)
+  const out = blocksToPm(blocks, rootPath, errors)
+  if (errors.length) throw new IRToPmError(errors)
+  return out
+}

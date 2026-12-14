@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   AUTHORING_ISSUE_CODES, AUTHORING_NODE_KINDS, normalizeAuthoringFragment,
+  normalizeAuthoringInlines, normalizeAuthoringTableCellContent, normalizeAuthoringTableRowCell,
   type AuthoringIssue, type AuthoringNormalizeOptions,
 } from '../authoring'
 import type { AuthoringContext, IRFragmentNode } from '../fragmentContext'
@@ -603,7 +604,6 @@ describe('normalizeAuthoringFragment / 表', () => {
     expectIssue(normalizeFail([{ kind: 'table', caption: '', headerRowCount: 1.5, rows: [['a']] }]), 'invalid-value', 'fragment[0].headerRowCount')
     expectIssue(normalizeFail([{ kind: 'table', caption: '', rows: [['a']], captin: 'x' }]), 'unknown-field', 'fragment[0].captin')
     expectIssue(normalizeFail([{ kind: 'table', caption: '', rows: [['a']], width: { value: 1, unit: 'cm' } }]), 'unsupported-field', 'fragment[0].width')
-    expectIssue(normalizeFail([{ kind: 'table', caption: '', rows: [['a']], footnotes: [] }]), 'unsupported-field', 'fragment[0].footnotes')
   })
 
   it('单元格问题：类型、缺 content、colspan/rowspan 非法、header 类型、块种类受限', () => {
@@ -974,6 +974,116 @@ describe('normalizeAuthoringFragment / 不动点', () => {
       const second = normalizeOk(first, context, { generateId: () => { throw new Error('不应再生成 id') } })
       expect(second).toEqual(first)
       expect(JSON.parse(JSON.stringify(first))).toEqual(first) // IR 可 JSON 往返
+    }
+  })
+})
+
+describe('table footnote authoring', () => {
+  const ref = (id: string) => ({ text: '', marks: [{ type: 'tableFootnoteRef', targetId: 'fn', id }] })
+  const table = { kind: 'table', caption: '表', rows: [[{ content: [{ kind: 'paragraph', content: ['甲', ref('r1'), ref('r2')] }] }]], footnotes: [{ id: 'fn', content: '说明' }] }
+  it('normalizes stable table footnote atoms and allows repeated references', () => {
+    const result = normalizeOk([table])
+    expect((result[0] as any).footnotes[0].id).toBe('fn')
+    expect((result[0] as any).rows[0].cells[0].content[0].content.slice(1)).toEqual([ref('r1'), ref('r2')])
+    expect(normalizeOk(result)).toEqual(result)
+  })
+  it('splits host newlines and emits each reference once', () => {
+    const input = { ...table, rows: [[{ content: [{ text: '甲\n乙', marks: [{ type: 'bold' }, { type: 'tableFootnoteRef', targetId: 'fn', id: 'ref' }] }] }]] }
+    const result = normalizeOk([input])
+    expect((result[0] as any).rows[0].cells[0].content[0].content).toEqual([
+      { text: '甲', marks: [{ type: 'bold' }] }, { text: '\n', marks: [{ type: 'bold' }] }, { text: '乙', marks: [{ type: 'bold' }] }, ref('ref'),
+    ])
+  })
+  it('rejects duplicate ids, empty definitions, nested references and missing definition ids', () => {
+    expect(normalizeFail([{ ...table, footnotes: [{ id: 'fn', content: '' }] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ ...table, footnotes: [{ id: 'fn', content: [ref('nested')] }] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ ...table, footnotes: [{ content: '说明' }] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ ...table, footnotes: [{ id: 'fn', content: '甲' }, { id: 'fn', content: '乙' }] }]).some(issue => issue.code === 'duplicate-id')).toBe(true)
+    expect(normalizeFail([{ ...table, rows: [[{ content: [ref('r1'), ref('r1')] }]] }]).some(issue => issue.code === 'duplicate-id')).toBe(true)
+  })
+  it('rejects orphan, missing and out-of-scope references', () => {
+    expect(normalizeFail([{ ...table, footnotes: [] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ ...table, rows: [['无引用']] }]).length).toBeGreaterThan(0)
+    expect(normalizeFail([{ kind: 'paragraph', content: [ref('r')] }]).length).toBeGreaterThan(0)
+  })
+})
+
+describe('table patch authoring helpers', () => {
+  it('normalizeAuthoringInlines：支持行内文本、公式开关、非空校验与表脚注作用域', () => {
+    const okInline = normalizeAuthoringInlines([{ text: 'a', marks: [{ type: 'bold' }] }, { formula: { latex: 'x^2' } }], {
+      allowFormula: true,
+      generateId: seqIds(),
+    })
+    expect(okInline).toEqual({
+      ok: true,
+      inlines: [{ text: 'a', marks: [{ type: 'bold' }] }, { text: '', formula: { id: 'g1', latex: 'x^2' } }],
+    })
+
+    const noFormula = normalizeAuthoringInlines([{ formula: { latex: 'x' } }], { allowFormula: false, generateId: seqIds() })
+    expect(noFormula.ok).toBe(false)
+    if (!noFormula.ok) expect(noFormula.issues[0]!.code).toBe('unsupported-field')
+
+    const blank = normalizeAuthoringInlines('   ', { nonBlank: true, what: '表注', generateId: seqIds() })
+    expect(blank).toEqual({
+      ok: false,
+      issues: [{ path: 'content', code: 'empty-value', reason: '表注不能为空' }],
+    })
+
+    const refOk = normalizeAuthoringInlines([{ text: '甲', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-1', id: 'ref-1' }] }], {
+      tableFootnoteIds: new Set(['fn-1']),
+      generateId: seqIds(),
+    })
+    expect(refOk.ok).toBe(true)
+    const refBad = normalizeAuthoringInlines([{ text: '甲', marks: [{ type: 'tableFootnoteRef', targetId: 'missing', id: 'ref-1' }] }], {
+      tableFootnoteIds: new Set(['fn-1']),
+      generateId: seqIds(),
+    })
+    expect(refBad.ok).toBe(false)
+  })
+
+  it('normalizeAuthoringTableCellContent：支持字符串、空数组、块数组及表脚注引用', () => {
+    const empty = normalizeAuthoringTableCellContent([], { generateId: seqIds() })
+    expect(empty).toEqual({
+      ok: true,
+      blocks: [{ kind: 'paragraph', id: 'g1', content: [] }],
+    })
+
+    const withList = normalizeAuthoringTableCellContent([
+      '第一段',
+      { kind: 'list', listType: 'dash', items: ['甲'] },
+    ], { generateId: seqIds() })
+    expect(withList.ok).toBe(true)
+    if (withList.ok) {
+      expect(withList.blocks.map(b => b.kind)).toEqual(['paragraph', 'list'])
+    }
+
+    const withRef = normalizeAuthoringTableCellContent([
+      { text: '数值', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-1', id: 'ref-a' }] },
+    ], { tableFootnoteIds: new Set(['fn-1']), generateId: seqIds() })
+    expect(withRef.ok).toBe(true)
+  })
+
+  it('normalizeAuthoringTableRowCell：支持字符串、行内/块数组简写与对象形式', () => {
+    const strCell = normalizeAuthoringTableRowCell('项目', { defaultHeader: true, generateId: seqIds() })
+    expect(strCell.ok && strCell.cell.header).toBe(true)
+
+    const inlineArrCell = normalizeAuthoringTableRowCell(
+      [{ text: '值', marks: [{ type: 'tableFootnoteRef', targetId: 'fn-1', id: 'ref-b' }] }],
+      { defaultHeader: false, tableFootnoteIds: new Set(['fn-1']), generateId: seqIds() },
+    )
+    expect(inlineArrCell.ok).toBe(true)
+    if (inlineArrCell.ok) {
+      expect(inlineArrCell.cell).toMatchObject({ colspan: 1, rowspan: 1, header: false })
+      expect(inlineArrCell.cell.content[0]?.kind).toBe('paragraph')
+    }
+
+    const objCell = normalizeAuthoringTableRowCell(
+      { id: 'c-1', content: '跨两列', colspan: 2, header: false },
+      { defaultHeader: true, generateId: seqIds() },
+    )
+    expect(objCell.ok).toBe(true)
+    if (objCell.ok) {
+      expect(objCell.cell).toMatchObject({ id: 'c-1', colspan: 2, rowspan: 1, header: false })
     }
   })
 })
