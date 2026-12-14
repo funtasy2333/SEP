@@ -60,6 +60,7 @@ import type { CoverLayoutConfig } from '../types/template'
 import { COVER_LAYOUT_PRINT_CSS, JOINT_COVER_PRINT_CSS, renderBackCoverHtml, renderCoverHtml, renderWatermarkPrintCss } from './coverHtml'
 import { tableBordersCss } from './tableBordersCss'
 import { assertFootnoteReferences, orderTableFootnotes, tableColumnCount } from './footnotes'
+import { collectTocSubheadings } from './tocHeadings'
 
 export type HtmlVariant = 'screen' | 'print'
 
@@ -709,7 +710,7 @@ function renderBibliography(entries: IRBibEntry[], ctx: RenderCtx, title?: IRInl
 // ---------- 目次 ----------
 
 interface TocEntry {
-  level: 1 | 2 | 3
+  level: 1 | 2
   text: string // 已转义的 HTML 文本（含编号）
   anchor: string // 目标锚点 id
 }
@@ -728,21 +729,20 @@ function hasIntroduction(doc: IRDoc): boolean {
 
 function collectToc(doc: IRDoc, ctx: RenderCtx): TocEntry[] {
   const entries: TocEntry[] = []
+  const subheadings = collectTocSubheadings(doc)
+  const addSubheadings = (sectionId: NodeId): void => {
+    for (const heading of subheadings.get(sectionId) ?? []) {
+      const title = heading.kind === 'clause' ? heading.title : heading.term
+      entries.push({ level: 2, text: tocText(ctx.label(heading.id), title), anchor: ctx.xmlId(heading.id) })
+    }
+  }
   if (doc.front.foreword.length > 0) entries.push({ level: 1, text: '前言', anchor: 'front_foreword' })
   // 目次只收「引言」一项：GB/T 1.1 8.2 d) 的条目次“需要时列出”，引言中的条暂不进目次（PDF 目次页码按锚点
   // front_foreword / front_intro 划分前置分区，见 io/pdfExport.ts，引言条的页码需另行设计）。
   if (hasIntroduction(doc)) entries.push({ level: 1, text: '引言', anchor: 'front_intro' })
   for (const chapter of doc.body) {
     entries.push({ level: 1, text: tocText(ctx.label(chapter.id), chapter.title), anchor: ctx.xmlId(chapter.id) })
-    for (const child of chapter.children) {
-      if (child.kind !== 'clause') continue
-      entries.push({ level: 2, text: tocText(ctx.label(child.id), child.title), anchor: ctx.xmlId(child.id) })
-      for (const grand of child.children) {
-        if (grand.kind === 'clause' && grand.titled) {
-          entries.push({ level: 3, text: tocText(ctx.label(grand.id), grand.title), anchor: ctx.xmlId(grand.id) })
-        }
-      }
-    }
+    addSubheadings(chapter.id)
   }
   for (const appendix of doc.appendices) {
     const label = ctx.label(appendix.id)
@@ -753,6 +753,7 @@ function collectToc(doc: IRDoc, ctx: RenderCtx): TocEntry[] {
       text: `${escapeHtml(label)}　${escapeHtml(kind)}${escapeHtml(title)}`,
       anchor: ctx.xmlId(appendix.id),
     })
+    addSubheadings(appendix.id)
   }
   if (doc.bibliography.length > 0) {
     // 目次条目随自定义参考文献标题（M-4.5.3-02）；缺省仍为“参考文献”
@@ -761,8 +762,7 @@ function collectToc(doc: IRDoc, ctx: RenderCtx): TocEntry[] {
   return entries
 }
 
-function renderToc(doc: IRDoc, ctx: RenderCtx): void {
-  const entries = collectToc(doc, ctx)
+function renderToc(entries: readonly TocEntry[], ctx: RenderCtx): void {
   if (entries.length === 0) return
   ctx.push('<nav class="ses-toc" data-type="toc"' + ctx.anchorIdAttr('front_toc') + '>')
   // 前置标题两字间空一个全角字（图 E.8/E.9：目　次/前　言/引　言）；16pt 为字号非字距
@@ -787,10 +787,10 @@ function renderToc(doc: IRDoc, ctx: RenderCtx): void {
 
 // ---------- 前置部分 ----------
 
-function renderFront(doc: IRDoc, ctx: RenderCtx): void {
+function renderFront(doc: IRDoc, toc: readonly TocEntry[], ctx: RenderCtx): void {
   ctx.push('<div class="ses-front-matter">')
   if (ctx.variant === 'print') ctx.push(`<span class="ses-front-anchor" aria-hidden="true">${FRONT_START_SENTINEL}</span>`)
-  renderToc(doc, ctx)
+  renderToc(toc, ctx)
   if (doc.front.foreword.length > 0) {
     ctx.push('<section class="ses-foreword" data-type="foreword"' + ctx.anchorIdAttr('front_foreword') + ' role="doc-foreword">')
     ctx.push('<h1 class="ses-front-heading">前　言</h1>')
@@ -994,7 +994,8 @@ export function renderHtml(doc: IRDoc, labels: Labels, opts: RenderHtmlOptions =
   const variant: HtmlVariant = opts.variant ?? 'screen'
   const listNumbering = computeListNumbering(doc)
   const anchorCollector = new RenderCtx(labels, variant, new Map(), true, listNumbering)
-  renderFront(doc, anchorCollector)
+  const toc = collectToc(doc, anchorCollector)
+  renderFront(doc, toc, anchorCollector)
   renderBody(doc, anchorCollector)
   const ctx = new RenderCtx(labels, variant, anchorCollector.anchorCounts, false, listNumbering)
 
@@ -1032,7 +1033,7 @@ export function renderHtml(doc: IRDoc, labels: Labels, opts: RenderHtmlOptions =
     ctx.push(`<span class="ses-back-cover-anchor" aria-hidden="true">${BACK_COVER_SENTINEL}</span>`)
     ctx.push(renderBackCoverHtml(doc.meta, opts.coverLayout.backCover))
   }
-  renderFront(doc, ctx)
+  renderFront(doc, toc, ctx)
   renderBody(doc, ctx)
 
   ctx.push('</article>')

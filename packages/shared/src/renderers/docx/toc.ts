@@ -5,7 +5,8 @@
  * 顺序分配的稳定书签名，源段落由 nodeId 或前置部分槽位直接关联，不按标题文字反查。
  */
 
-import type { IRChapterChild, IRClause, IRClauseChild, IRDoc, IRInline, NodeId, ResolvedLabel } from '../../ir/types'
+import type { IRDoc, IRInline, NodeId, ResolvedLabel } from '../../ir/types'
+import { collectTocSubheadings } from '../tocHeadings'
 import type { DocxBookmark } from './types'
 import { escapeXmlAttr, escapeXmlText, pPr } from './xml'
 import { plainRun, renderInlines } from './body/inline'
@@ -84,11 +85,11 @@ function renderEntry(entry: TocEntry, index: number, entries: TocEntry[]): strin
 }
 
 /**
- * 收录前言、引言、章、一级有题条、附录、参考文献。条的层级按实际嵌套深度计算，忽略
- * IRClause.level（它用于诊断标题层级问题）；同级条与其后代始终按 IR 文档顺序展开。
+ * 收录前言、引言、章、附录、参考文献，并按文档结构决定是否展开一级有题条。
  */
 export function buildStaticToc(doc: IRDoc, labels: Record<NodeId, ResolvedLabel>): StaticToc {
   const entries: TocEntry[] = []
+  const subheadings = collectTocSubheadings(doc)
   const bookmarksByNodeId = new Map<NodeId, DocxBookmark>()
   let forewordBookmark: DocxBookmark | undefined
   let introductionBookmark: DocxBookmark | undefined
@@ -113,20 +114,12 @@ export function buildStaticToc(doc: IRDoc, labels: Record<NodeId, ResolvedLabel>
   // 引言中的条（WP8.M G6）暂不进目次：GB/T 1.1 8.2 d) 的条目次“需要时列出”，与 HTML 目次保持一致。
   if (doc.front.introduction.length > 0 || (doc.front.introductionClauses?.length ?? 0) > 0) add({ kind: 'introduction' }, 'TOC1', plainRun('引言'), '引言')
 
-  const visitClause = (clause: IRClause, depth: number): void => {
-    if (depth === 1 && clause.titled) {
-      const prefix = labelRuns(labels[clause.id]?.label)
-      add({ kind: 'node', nodeId: clause.id }, 'TOC2', prefix + renderInlines(clause.title, labels),
-        labelText(labels[clause.id]?.label) + inlineText(clause.title, labels))
-    }
-    for (const child of clause.children) {
-      if (child.kind === 'clause') visitClause(child, depth + 1)
-    }
-  }
-
-  const visitContainer = (children: readonly (IRChapterChild | IRClauseChild)[]): void => {
-    for (const child of children) {
-      if (child.kind === 'clause') visitClause(child, 1)
+  const addSubheadings = (sectionId: NodeId): void => {
+    for (const heading of subheadings.get(sectionId) ?? []) {
+      const title = heading.kind === 'clause' ? heading.title : heading.term
+      const label = labels[heading.id]?.label
+      add({ kind: 'node', nodeId: heading.id }, 'TOC2', labelRuns(label) + renderInlines(title, labels),
+        labelText(label) + inlineText(title, labels))
     }
   }
 
@@ -137,8 +130,7 @@ export function buildStaticToc(doc: IRDoc, labels: Record<NodeId, ResolvedLabel>
       labelRuns(labels[chapter.id]?.label) + renderInlines(chapter.title, labels),
       labelText(labels[chapter.id]?.label) + inlineText(chapter.title, labels),
     )
-    // 术语章中的 termEntry 和补充说明条（如 3.3）均不作为目次二级条目。
-    if (chapter.secType !== 'terms') visitContainer(chapter.children)
+    addSubheadings(chapter.id)
   }
 
   for (const appendix of doc.appendices) {
@@ -152,17 +144,7 @@ export function buildStaticToc(doc: IRDoc, labels: Record<NodeId, ResolvedLabel>
       (labels[appendix.id]?.label ?? '') + (appendix.normative ? '（规范性）' : '（资料性）') +
         IDEOGRAPHIC_SPACE + inlineText(appendix.title, labels),
     )
-    for (const child of appendix.children) {
-      if (child.kind === 'clause') visitClause(child, 1)
-      else if (child.kind === 'termEntry') {
-        add(
-          { kind: 'node', nodeId: child.id },
-          'TOC2',
-          labelRuns(labels[child.id]?.label) + renderInlines(child.term, labels),
-          labelText(labels[child.id]?.label) + inlineText(child.term, labels),
-        )
-      }
-    }
+    addSubheadings(appendix.id)
   }
 
   if (doc.bibliography.length > 0) {

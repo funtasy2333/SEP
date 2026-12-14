@@ -287,11 +287,10 @@ describe('[M-4.3.4-02][M-4.3.4-03] DOCX：引言条用 A17 原生编号（0.1…
     expect(pkg.parts['word/footnotes.xml']!.indexOf('引言条中的脚注。')).toBeLessThan(pkg.parts['word/footnotes.xml']!.indexOf('正文脚注。'))
   })
 
-  it('目次只列「引言」，不列引言条（TOC2 里没有 0.x 条目）', () => {
+  it('引言中的条不会触发简单正文展开目次', () => {
     const outline = docxOutline(pkg).split('\n')
     expect(outline.some(line => line.startsWith('TOC1') && line.includes('引言'))).toBe(true)
-    expect(outline.some(line => line.startsWith('TOC2') && /背景|目的|0\.\d/.test(line))).toBe(false)
-    expect(outline.some(line => line.startsWith('TOC2') && line.includes('一般要求'))).toBe(true)
+    expect(outline.some(line => line.startsWith('TOC2'))).toBe(false)
   })
 
   it('纯函数：同一输入两次输出深度相等', () => {

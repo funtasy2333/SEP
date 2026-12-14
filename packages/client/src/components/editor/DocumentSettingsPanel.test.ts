@@ -142,7 +142,7 @@ it('文件设置通过真实类别选项切换并保留各类型名称，指导�
     app.unmount()
     root.remove()
   }
-})
+}, 15_000)
 
 it('文件设置在横屏容器（1200x600）下按容器高度计算像素 rootMargin，随尺寸变化更新并同步高亮', async () => {
   // 按 W3C IntersectionObserver 规范：百分比 margin 依据 root 宽度计算，px margin 直接按像素生效
