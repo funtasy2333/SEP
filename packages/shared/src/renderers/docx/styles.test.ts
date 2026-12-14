@@ -309,7 +309,7 @@ describe('styles.ts：显式缩进值（不依赖编号级别的样式）', () =
     expect(indOf(styles.get('SesEndMark')!)?.attrs).toEqual({ 'w:left': '3532', 'w:right': '3532' })
     const border = findChild(findChild(styles.get('SesEndMark')!, 'w:pPr')!, 'w:pBdr')!
     expect(findChild(border, 'w:bottom')?.attrs).toEqual({
-      'w:val': 'single', 'w:sz': '8', 'w:space': '1', 'w:color': '000000',
+      'w:val': 'single', 'w:sz': '12', 'w:space': '1', 'w:color': '000000',
     })
   })
 
@@ -322,7 +322,7 @@ describe('styles.ts：显式缩进值（不依赖编号级别的样式）', () =
     const renderedWidthMm = bodyWidthMm - (left + right) * 25.4 / 1440 + 1
     expect(Math.abs(renderedWidthMm - bodyWidthMm / 4)).toBeLessThan(0.2)
     const border = findChild(findChild(styles.get('SesEndMarkLandscape')!, 'w:pPr')!, 'w:pBdr')!
-    expect(findChild(border, 'w:bottom')?.attrs['w:sz']).toBe('8')
+    expect(findChild(border, 'w:bottom')?.attrs['w:sz']).toBe('12')
   })
 
   it('TOC2/TOC3：左缩进 210/420', () => {

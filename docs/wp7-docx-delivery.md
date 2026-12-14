@@ -255,7 +255,7 @@ export function renderDocx(doc: IRDoc, labels: Record<NodeId, ResolvedLabel>, op
 | SesWhereItem | SES_式中条目 | 宋 五 | 按 §5.10 计算制表位与悬挂 | — | — | 10.4.3 |
 | SesBibTitle | SES_参考文献标题 | 黑 五 | keepNext；`jc=center`；段前 520 段后 150（起始值） | 0 | — | 图 E.10、#29 |
 | SesBibEntry | SES_参考文献条目 | 宋 五 | 缩进见 A16（首行 420，回行顶格） | — | 属主：参考文献 L0 | 10.3.6、#30 |
-| SesEndMark | SES_终结线 | 宋 4 磅 | keepLines；左右缩进各 3532（Word 实测校准）；下边框 single sz=8（1 磅） | — | — | 10.1.5（本版心目标约 41.25 mm） |
+| SesEndMark | SES_终结线 | 宋 4 磅 | keepLines；左右缩进各 3532（Word 实测校准）；下边框 single sz=12（1.5 磅） | — | — | 10.1.5（本版心目标约 41.25 mm） |
 | SesHeader | SES_书眉 | 黑 五 | — | — | — | #47 |
 | SesFooter | SES_页码 | 宋 小五 | — | — | — | #48 |
 | TOC1 / TOC2 / TOC3 | toc 1 / toc 2 / toc 3 | 宋 五（含 ASCII 编号） | 右对齐点线制表位 9355；TOC1 段前段后各 1/4 行（25）；TOC2 左缩进 210；TOC3 左缩进 420 | — | — | 10.3.2、图 E.8、#15 |
@@ -272,7 +272,7 @@ export function renderDocx(doc: IRDoc, labels: Record<NodeId, ResolvedLabel>, op
 |---|---|---|---|
 | 书眉字号 | 参考模板为小五、未设黑体 | 五号黑体 | 表 F.1 #47 |
 | 标题字距 | WP4-fix D3 定为插一个全角空格（PDF 已如此实现） | **用字符间距（`rPr/w:spacing` 加宽）实现，文字本身不插空格**：目次/前言/引言两字间 2 个字宽（三号，`w:spacing w:val="640"`，只加在前一个字上）；参考文献逐字 1 个字宽（五号，210，最后一个字不加）；附录标识「附录A」由编号生成，在 A2 L0 的标识 rPr 上加 210。目次条目由渲染器单独生成纯文字，不继承标题 run 的字距 | 原件出版物实测（字间约 2 em / 1 em）；图 E.8 目次条目不带字距。PDF 已冻结，不回改 |
-| 终结线 | dev-plan 定稿表要求用 `docs/素材/终结线.jpg` | 段落下边框（1 磅），Word 16.113 实测把左右缩进设为 3532 twips 时线长约 41.3 mm（当前版心 165 mm 的四分之一）；原件版心较窄，实测线长 40.3 mm | 原图 117×25 px、72 dpi，黑线仅底部 1 像素，约 1 磅；改粗边框以复现，并避免图片白边 |
+| 终结线 | dev-plan 定稿表要求用 `docs/素材/终结线.jpg` | 段落下边框（1.5 磅），Word 16.113 实测把左右缩进设为 3532 twips 时线长约 41.3 mm（当前版心 165 mm 的四分之一）；原件版心较窄，实测线长 40.3 mm | 原图 117×25 px、72 dpi，黑线仅底部 1 像素，约 1 磅；改粗边框以复现，并避免图片白边 |
 | GB 标志 | `docs/素材/GB标志.png`（152×77 px，印刷约 96 dpi） | 原件封面内嵌的 948×474 px、1 位、600 dpi 位图 | `pdfimages -f 1 -l 1` 提取 |
 | 表格线 | — | 粗 sz=8（1 磅）、细 sz=4（0.5 磅） | 2026-11-09 调整：外框、表头各边、表注和表脚注各边均为粗实线；普通内框为细实线 |
 
