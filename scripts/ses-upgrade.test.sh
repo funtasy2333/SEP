@@ -161,6 +161,15 @@ check "日志记录了回退" grep -q '回退到当前版本' "$TMP/next_broken.
 check "仍然升级成功" test "$(json_get "$STATUS" state)" = succeeded -a "$(json_get "$ROOT/ses-build.json" version)" = "9.9.9-preview"
 check "损坏的 applier 已清理" test ! -e "$ROOT/.ses-update/apply-update.next.cjs"
 
+echo "== 从自包含旧版升级（无 runtime）：清理 .ses-runtime 并剥离继承的环境变量 =="
+PRE_HOOK='mkdir -p "$ROOT/.ses-runtime/client" && printf "<html>old</html>" > "$ROOT/.ses-runtime/client/index.html" && printf "{\"version\":\"0.3.3-preview\",\"channel\":\"stable\",\"commit\":null,\"builtAt\":\"x\",\"runtime\":\"macos-arm64\"}" > "$ROOT/ses-build.json"' \
+  run_case strip_env "$STOP_OK" \
+  'printf "SES_CLIENT_DIST=%s|SES_LAUNCHER=%s|SES_LISTEN_HOST=%s|PORT=%s" "${SES_CLIENT_DIST:-}" "${SES_LAUNCHER:-}" "${SES_LISTEN_HOST:-}" "${PORT:-}" > "$SES_UPGRADE_ROOT/start-env.txt"' \
+  SES_CLIENT_DIST="$TMP/stale/.ses-runtime/client" SES_LAUNCHER=macos SES_LISTEN_HOST=127.0.0.1 PORT=3000 SES_UPGRADE_DETACHED=1
+[ "$rc" = 0 ] && pass "退出码为 0" || { fail "退出码 $rc"; cat "$TMP/strip_env.out"; }
+check "旧版 .ses-runtime 已移除" test ! -e "$ROOT/.ses-runtime"
+check "启动新版时未继承旧版服务端环境变量" test "$(contents "$ROOT/start-env.txt")" = "SES_CLIENT_DIST=|SES_LAUNCHER=|SES_LISTEN_HOST=|PORT="
+
 echo "== 语法检查 =="
 for f in "$SRC"/scripts/*.sh "$SRC"/启动SES.command "$SRC"/退出SES.command; do
   check "bash -n $(basename "$f")" bash -n "$f"

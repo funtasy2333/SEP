@@ -244,6 +244,7 @@ function Invoke-SesMain([string]$Mode) {
     $previousLocation = Get-Location
     $script:SesStarted = @()
     $success = $false
+    $savedClient = $env:SES_CLIENT_DIST
     try {
         Set-Location -LiteralPath $script:SesRoot
         if ($Mode -eq 'stop') {
@@ -257,6 +258,7 @@ function Invoke-SesMain([string]$Mode) {
             $success = $true
             return
         }
+        $env:SES_CLIENT_DIST = $null
         $buildFile = Join-Path $script:SesRoot 'ses-build.json'
         $portable = (Test-Path -LiteralPath $buildFile) -and ((Get-Content -LiteralPath $buildFile -Raw -Encoding UTF8 | ConvertFrom-Json).runtime -eq 'windows-x64')
         Assert-SesPort 3000 'server'
@@ -297,14 +299,13 @@ function Invoke-SesMain([string]$Mode) {
             $savedPort = $env:PORT
             $savedHost = $env:SES_LISTEN_HOST
             $savedLauncher = $env:SES_LAUNCHER
-            $savedClient = $env:SES_CLIENT_DIST
             $env:PORT = '3000'
             $env:SES_LISTEN_HOST = '127.0.0.1'
             # The server only offers in-app upgrade/exit when it was started by this launcher.
             $env:SES_LAUNCHER = 'windows'
-            if ($portable) { $env:SES_CLIENT_DIST = $client }
+            if ($portable) { $env:SES_CLIENT_DIST = $client } else { $env:SES_CLIENT_DIST = $null }
             try { Start-SesService 'server' $entry @() $readyUrl }
-            finally { $env:PORT = $savedPort; $env:SES_LISTEN_HOST = $savedHost; $env:SES_LAUNCHER = $savedLauncher; $env:SES_CLIENT_DIST = $savedClient }
+            finally { $env:PORT = $savedPort; $env:SES_LISTEN_HOST = $savedHost; $env:SES_LAUNCHER = $savedLauncher; $env:SES_CLIENT_DIST = $null }
         }
         if (!$portable -and !(Get-SesListeners 5173).Count) {
             $vite = Join-Path $script:SesRoot 'packages/client/node_modules/vite/bin/vite.js'
@@ -325,6 +326,7 @@ function Invoke-SesMain([string]$Mode) {
     }
     finally {
         if (!$success) { foreach ($role in $script:SesStarted) { Stop-SesService $role } }
+        $env:SES_CLIENT_DIST = $savedClient
         Set-Location $previousLocation
         $lock.Dispose()
     }

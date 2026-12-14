@@ -82,6 +82,22 @@ class Static(unittest.TestCase):
         self.assertRegex(text, r'exec env PORT=3000 SES_LISTEN_HOST=127\.0\.0\.1 SES_LAUNCHER=macos\s')
         self.assertEqual(text.count('SES_LAUNCHER'), 1)
 
+    def test_upgrade_script_clears_inherited_server_env_vars(self):
+        text = UPGRADE.read_text(encoding='ascii')
+        for var in ('SES_CLIENT_DIST', 'SES_LAUNCHER', 'SES_LISTEN_HOST', 'PORT'):
+            self.assertIn(var, text)
+        self.assertRegex(text, r'SetEnvironmentVariable\(\$stale,\s*\$null\)')
+        match = re.search(r'function Invoke-SesChild.*?\n}\n', text, re.S)
+        self.assertIsNotNone(match)
+        self.assertRegex(match.group(0), r'EnvironmentVariables\.Remove\(\$stale\)')
+
+    def test_launcher_clears_inherited_client_dist_in_source_mode(self):
+        text = LAUNCHER.read_text(encoding='ascii')
+        self.assertIn('$env:SES_CLIENT_DIST = $null', text)
+        self.assertIn('else { $env:SES_CLIENT_DIST = $null }', text)
+        self.assertIn('$savedClient = $env:SES_CLIENT_DIST', text)
+        self.assertIn('$env:SES_CLIENT_DIST = $savedClient', text)
+
 
 @unittest.skipUnless(PWSH, 'PowerShell is not available')
 class Runtime(unittest.TestCase):
@@ -196,6 +212,39 @@ class Runtime(unittest.TestCase):
             self.assertEqual((root / 'packages/server/data/ses.db').read_text(encoding='utf-8'), 'the user documents')
             self.assertIn('start-old', (root / 'calls.log').read_text(encoding='utf-8'))
             self.assertFalse((root / '.ses-update/lock').exists())
+
+    def test_upgrade_strips_inherited_server_runtime_env_vars(self):
+        with tempfile.TemporaryDirectory() as base:
+            root = self.install(base)
+            (root / '.ses-runtime/client').mkdir(parents=True)
+            (root / '.ses-runtime/client/index.html').write_text('<html>old</html>', encoding='utf-8')
+            (root / 'ses-build.json').write_text(
+                json.dumps({'version': '0.3.3-preview', 'channel': 'stable', 'commit': None, 'builtAt': 'x', 'runtime': 'windows-x64'}),
+                encoding='utf-8',
+            )
+            stop = "Add-Content -LiteralPath (Join-Path $env:SES_UPGRADE_ROOT 'calls.log') 'stop'"
+            start = (
+                "$vals = @('SES_CLIENT_DIST', 'SES_LAUNCHER', 'SES_LISTEN_HOST', 'PORT') | "
+                "ForEach-Object { '{0}={1}' -f $_, [Environment]::GetEnvironmentVariable($_) }; "
+                "Set-Content -LiteralPath (Join-Path $env:SES_UPGRADE_ROOT 'start-env.txt') ($vals -join \"`n\")"
+            )
+            result = self.powershell(
+                '-File', str(root / '.ses-update/ses-upgrade.ps1'), '-Root', str(root),
+                env={
+                    'SES_UPGRADE_STOP_CMD': stop,
+                    'SES_UPGRADE_START_CMD': start,
+                    'SES_CLIENT_DIST': str(root / '.ses-runtime/client'),
+                    'SES_LAUNCHER': 'windows',
+                    'SES_LISTEN_HOST': '127.0.0.1',
+                    'PORT': '3000',
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((root / '.ses-runtime').exists())
+            self.assertEqual(
+                (root / 'start-env.txt').read_text(encoding='utf-8').splitlines(),
+                ['SES_CLIENT_DIST=', 'SES_LAUNCHER=', 'SES_LISTEN_HOST=', 'PORT='],
+            )
 
 
 if __name__ == '__main__':

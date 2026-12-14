@@ -132,6 +132,7 @@ require_runtime() {
 start() {
   local runtime="" node_exe entry="dist/main.js" client_dist="" frontend_role=client
   local ready_url=http://127.0.0.1:3000/api/documents
+  unset SES_CLIENT_DIST
   if [ -f ses-build.json ]; then
     runtime="$(sed -nE 's/^[[:space:]]*"runtime"[[:space:]]*:[[:space:]]*"([^"]*)"[[:space:]]*,?[[:space:]]*$/\1/p' ses-build.json)"
   fi

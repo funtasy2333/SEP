@@ -14,6 +14,9 @@ $script:Apply = Join-Path $script:Upd 'apply-update.cjs'
 $script:Node = $null
 $executorNode = Join-Path $script:Upd 'executor-node.exe'
 $script:Applier = $null
+foreach ($stale in @('SES_CLIENT_DIST', 'SES_LAUNCHER', 'SES_LISTEN_HOST', 'PORT')) {
+    [Environment]::SetEnvironmentVariable($stale, $null)
+}
 # apply-update.cjs prints UTF-8 (Chinese) text; keep upgrade.log readable when the console is redirected.
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
 $script:BackedUp = $false
@@ -96,6 +99,9 @@ function Invoke-SesChild([string]$OverrideVariable, [string]$ScriptName, [string
     # A PSModulePath inherited from PowerShell 7 makes Windows PowerShell 5.1 load the wrong module
     # folders (built-in cmdlets such as Get-FileHash go missing); let 5.1 rebuild its default.
     [void]$psi.EnvironmentVariables.Remove('PSModulePath')
+    foreach ($stale in @('SES_CLIENT_DIST', 'SES_LAUNCHER', 'SES_LISTEN_HOST', 'PORT')) {
+        [void]$psi.EnvironmentVariables.Remove($stale)
+    }
     # Share the executor's (already hidden) console so the child inherits its stdout/stderr and the
     # start/stop output reaches upgrade.log; a separate console (CreateNoWindow) would swallow it.
     $psi.CreateNoWindow = $false

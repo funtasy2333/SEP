@@ -217,6 +217,29 @@ class ArchiveStaging(unittest.TestCase):
             self.assertIn('packages/client/tsconfig.json', result.stderr)
             self.assertEqual(snapshot(root), before)
 
+    def test_commit_archive_removes_portable_runtime_and_rolls_back(self):
+        for platform, runtime_id, node_name in (
+            ('windows', 'windows-x64', 'node.exe'),
+            ('macos', 'macos-arm64', 'node'),
+        ):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as base:
+                root = fake_install(base)
+                write(root / '.ses-runtime' / node_name, 'bundled node')
+                write(root / '.ses-runtime/client/index.html', '<html>bundled</html>')
+                write(root / 'ses-build.json', json.dumps({
+                    'version': '0.3.3-preview', 'channel': 'stable', 'commit': 'a' * 40,
+                    'builtAt': '2026-11-01T00:00:00.000Z', 'runtime': runtime_id,
+                }))
+                before = snapshot(root)
+                plan = write_plan(root, platform)
+                run_apply('apply', '--root', root, '--staging', self.staging, '--plan', plan)
+                self.assertFalse((root / '.ses-runtime').exists())
+                info = json.loads((root / 'ses-build.json').read_text(encoding='utf-8'))
+                self.assertEqual(info['channel'], 'commit')
+                self.assertNotIn('runtime', info)
+                run_apply('rollback', '--root', root)
+                self.assertEqual(snapshot(root), before)
+
 
 class ReleaseStaging(unittest.TestCase):
     def test_windows_runtime_is_replaced_and_rolled_back_as_a_directory(self):
