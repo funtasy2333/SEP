@@ -194,6 +194,11 @@ start() {
     fi
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm "${install_args[@]}"
   fi
+  if [ -z "$client_dist" ] && ! "$node_exe" scripts/check-sqlite.cjs >/dev/null 2>&1; then
+    echo "正在修复 SQLite 原生模块……"
+    pnpm --filter @ses/server rebuild better-sqlite3
+    "$node_exe" scripts/check-sqlite.cjs
+  fi
 
   if [ -z "$(listener 3000)" ]; then
     if [ -z "$client_dist" ]; then

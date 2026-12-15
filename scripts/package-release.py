@@ -44,7 +44,7 @@ def runtime_files(platform):
                 'scripts/backup-db.cjs', 'scripts/build-state.cjs', 'scripts/check-sqlite.cjs', 'scripts/start-service.cjs',
                 'scripts/apply-update.cjs', 'scripts/ses-upgrade.ps1', 'scripts/run-detached.cjs'] if platform == 'windows'
                else ['启动SES.command', '退出SES.command', 'scripts/ses-local.sh', 'scripts/ses-desktop.sh', 'scripts/ses.icns',
-                     'scripts/backup-db.cjs', 'scripts/build-state.cjs', 'scripts/apply-update.cjs', 'scripts/ses-upgrade.sh'])
+                     'scripts/backup-db.cjs', 'scripts/build-state.cjs', 'scripts/check-sqlite.cjs', 'scripts/apply-update.cjs', 'scripts/ses-upgrade.sh'])
     files.update({name: ROOT / name for name in entries})
     return files
 
@@ -98,14 +98,14 @@ def instructions(platform, version=VERSION, portable=False):
     platform_text = ('''## Windows 10/11（64 位）
 
 双击「启动SES.cmd」；启动成功后窗口会自动关闭，并首次自动创建桌面和开始菜单快捷方式。退出时双击「退出SES.cmd」。需要 Windows PowerShell 5.1 或更高版本。
-首次启动会检查 Node.js（>=20.19.0），缺少时安装经过 SHA256 校验的便携版 Node.js 22.22.0；pnpm 10.33.0 安装在本目录的 .ses-tools 中，无需管理员权限。
+首次启动会检查 Node.js（>=20.19.0），缺少时安装经过 SHA256 校验的便携版 Node.js 24.24.0；pnpm 10.33.0 安装在本目录的 .ses-tools 中，无需管理员权限。
 依赖下载优先尝试官方 HTTPS 来源，失败才自动重试中国大陆 npmmirror 镜像。两个来源都失败会显示错误并停止，请查看日志、检查代理或网络后重试。脚本不修改全局 npm 源。
 
 pnpm 的依赖缓存位于 SES 目录内的 `.ses-tools/pnpm-store/`。从旧版升级后，如需复用盘根目录的 `.pnpm-store`，可以先退出 SES，把旧缓存 `v10` 内的 `files` 和 `index` 复制到新缓存的 `v10` 目录。下次需要安装依赖时，pnpm 会重建依赖链接并复用已缓存的文件。确认 SES 已使用新缓存且没有其他项目使用旧缓存后，可以删除旧缓存。
 
 ''' if platform == 'windows' else '''## macOS
 
-安装 Node.js >=20.19.0（推荐 22 LTS）和 pnpm >=9：`npm install -g pnpm@10.33.0`。
+安装 Node.js >=20.19.0（推荐 24 LTS）和 pnpm >=9：`npm install -g pnpm@10.33.0`。
 双击「启动SES.command」；启动成功后窗口会自动关闭，并首次自动创建桌面和应用程序快捷方式。首次启动会安装依赖并构建。退出时双击「退出SES.command」。
 如果系统提示文件没有执行权限，在终端进入解压目录执行：`chmod +x *.command scripts/ses-local.sh scripts/ses-desktop.sh`。
 macOS 使用现有官方安装来源，不包含 Windows 的自动镜像切换逻辑。
