@@ -6,7 +6,7 @@
 
 | 依赖 | Windows 压缩包 | macOS 压缩包 | 从源码开发 |
 | ---- | -------------- | ------------ | ---------- |
-| Node.js | 启动脚本检查并按需安装便携版 22.22.0 | 手动安装，推荐 22.22.0 | 手动安装，推荐 22.22.0 |
+| Node.js | 启动脚本检查并按需安装便携版 24.24.0 | 手动安装，推荐 24.24.0 | 手动安装，推荐 24.24.0 |
 | pnpm | 启动脚本安装本地版 10.33.0 | 手动安装，推荐 10.33.0 | 手动安装，推荐 10.33.0 |
 | Windows PowerShell | 5.1 或更高版本，Windows 10/11 通常自带 | 无需 | 使用 Windows 双击启动脚本时需要 |
 | Git | 无需 | 无需 | 使用 `git clone` 时需要 |
@@ -23,7 +23,7 @@ Playwright 浏览器测试和暂停中的 PDF 排版工具可在源码开发环�
 
 支持 Windows 10/11 64 位。双击 `启动SES.cmd` 后，脚本会：
 
-1. 检查已有 Node.js 是否兼容；缺少兼容版本时，在 SES 目录内安装经过 SHA256 校验的便携版 Node.js 22.22.0。
+1. 检查已有 Node.js 是否兼容；缺少兼容版本时，在 SES 目录内安装经过 SHA256 校验的便携版 Node.js 24.24.0。
 2. 在 SES 目录内安装 pnpm 10.33.0。
 3. 按锁文件安装项目依赖，检查 SQLite 原生模块。
 4. 构建项目、备份已有数据库，启动前后端并打开浏览器。
@@ -36,7 +36,7 @@ Apple Silicon 自包含包使用 `-macos-arm64.zip` 文件名，内置原生 arm
 
 需要先手动安装 Node.js 和 pnpm，启动脚本会检查版本，然后安装项目依赖并构建。启动时会跳过开发测试用的 Playwright Chromium 下载。
 
-1. 下载并安装 [Node.js 22.22.0（macOS 安装包）](https://nodejs.org/dist/v22.22.0/node-v22.22.0.pkg)。
+1. 下载并安装 [Node.js 24.24.0（macOS 安装包）](https://nodejs.org/dist/v24.24.0/node-v24.24.0.pkg)。
 2. 打开终端，安装 pnpm：
 
    ```bash
@@ -46,7 +46,7 @@ Apple Silicon 自包含包使用 `-macos-arm64.zip` 文件名，内置原生 arm
 3. 检查版本：
 
    ```bash
-   node --version   # 推荐 v22.22.0
+   node --version   # 推荐 v24.24.0
    pnpm --version   # 推荐 10.33.0
    ```
 
@@ -62,15 +62,16 @@ chmod +x 启动SES.command 退出SES.command scripts/ses-local.sh scripts/ses-de
 
 ### Node.js
 
-推荐使用已经验证的 **Node.js 22.22.0**。项目声明的最低版本为 **20.19.0**，实际运行还需要同时满足前端 Vite 和 SQLite 原生模块的版本要求：
+推荐使用已经验证的 **Node.js 24.24.0**。项目声明的最低版本为 **20.19.0**，实际运行还需要同时满足前端 Vite 和 SQLite 原生模块的版本要求：
 
-- Node.js 20：至少 **20.19.0**。
+- Node.js 24（推荐）：如 **24.24.0**。
 - Node.js 22：至少 **22.12.0**。
-- Windows 启动脚本还接受当前 SQLite 依赖支持的 Node.js 23、24、25；未识别为兼容版本时会使用本地便携版。
+- Node.js 20：至少 **20.19.0**。
+- Windows 启动脚本还接受当前 SQLite 依赖支持的 Node.js 23、25；未识别为兼容版本时会使用本地便携版。
 
 请优先选择推荐版本。Node.js 21、22.0–22.11 不满足当前工具链要求；更新的主版本需要先确认项目依赖兼容性。
 
-官方下载：[Node.js 22.22.0](https://nodejs.org/dist/v22.22.0/)。
+官方下载：[Node.js 24.24.0](https://nodejs.org/dist/v24.24.0/)。
 
 ### pnpm
 
@@ -129,7 +130,7 @@ Git 仅用于克隆、更新源码和版本管理。压缩包用户无需安装 
 
 ## 4. 开发者：从源码安装与启动
 
-先准备 Git、Node.js 22.22.0 和 pnpm 10.33.0，再运行：
+先准备 Git、Node.js 24.24.0 和 pnpm 10.33.0，再运行：
 
 ```bash
 git clone https://github.com/funtasy2333/SEP.git

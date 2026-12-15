@@ -133,7 +133,7 @@ SEP/
 | macOS（Apple Silicon arm64，自包含） | [SES-0.3.3-preview-macos-arm64.zip](https://github.com/funtasy2333/SEP/releases/download/v0.3.3-preview/SES-0.3.3-preview-macos-arm64.zip) | 双击 `启动SES.command` | 双击 `退出SES.command` |
 | macOS（通用源码包 / Intel） | [SES-0.3.3-preview-macos.zip](https://github.com/funtasy2333/SEP/releases/download/v0.3.3-preview/SES-0.3.3-preview-macos.zip) | 双击 `启动SES.command` | 双击 `退出SES.command` |
 
-Windows x64 与 macOS Apple Silicon 自包含发布包已内置 Node.js 22.22.0、已构建前后端和生产依赖，**完整解压后即可离线启动，无需安装 Node.js、pnpm、Git 或 Python**。通用 macOS 源码包首次启动需联网安装依赖并构建。
+Windows x64 与 macOS Apple Silicon 自包含发布包已内置 Node.js 24.24.0、已构建前后端和生产依赖，**完整解压后即可离线启动，无需安装 Node.js、pnpm、Git 或 Python**。通用 macOS 源码包首次启动需联网安装依赖并构建。
 
 #### Windows
 
@@ -141,12 +141,12 @@ Windows x64 与 macOS Apple Silicon 自包含发布包已内置 Node.js 22.22.0�
 2. 双击 `启动SES.cmd`；启动成功后终端窗口会自动关闭，浏览器会自动打开编辑器，并在首次成功启动时自动创建桌面和开始菜单快捷方式 `SES`（若启动失败则保留终端窗口显示报错信息）。
 3. 使用结束后，双击 `退出SES.cmd` 停止服务（成功退出后窗口自动关闭），或在网页右上角「设置」中点击「退出 SES」。
 
-需要 Windows PowerShell 5.1 或更高版本（Windows 10/11 通常已自带）。若使用源码模式或切换到「每次提交」通道，脚本会按需在本目录 `.ses-tools/` 安装经过 SHA256 校验的便携版 Node.js 22.22.0 与 pnpm 10.33.0，优先尝试官方 HTTPS 来源，失败后自动重试中国大陆 npmmirror 镜像（不修改全局 npm 源）。
+需要 Windows PowerShell 5.1 或更高版本（Windows 10/11 通常已自带）。若使用源码模式或切换到「每次提交」通道，脚本会按需在本目录 `.ses-tools/` 安装经过 SHA256 校验的便携版 Node.js 24.24.0 与 pnpm 10.33.0，优先尝试官方 HTTPS 来源，失败后自动重试中国大陆 npmmirror 镜像（不修改全局 npm 源）。
 
 #### macOS
 
 - **Apple Silicon（M 系列，推荐）**：下载 `SES-0.3.3-preview-macos-arm64.zip`，解压后在 Finder 中双击 `启动SES.command` 即可离线启动；启动成功后窗口会自动关闭，并在首次成功启动时自动在桌面与 `~/Applications` 创建 `SES.app` 快捷方式（失败时保留窗口提示）。使用结束后双击 `退出SES.command` 或在网页「设置」中点击「退出 SES」。
-- **Intel Mac / 通用源码包**：需先安装 [Node.js 22.22.0（macOS 安装包）](https://nodejs.org/dist/v22.22.0/node-v22.22.0.pkg) 与 `npm install -g pnpm@10.33.0`，再下载解压 `SES-0.3.3-preview-macos.zip` 并双击 `启动SES.command`（首次启动将联网安装依赖并构建）。
+- **Intel Mac / 通用源码包**：需先安装 [Node.js 24.24.0（macOS 安装包）](https://nodejs.org/dist/v24.24.0/node-v24.24.0.pkg) 与 `npm install -g pnpm@10.33.0`，再下载解压 `SES-0.3.3-preview-macos.zip` 并双击 `启动SES.command`（首次启动将联网安装依赖并构建）。
 
 如果提示脚本没有执行权限，请在终端进入解压后的 SES 目录执行以下命令，再双击启动：
 
@@ -197,7 +197,7 @@ macOS 源码包沿用原有依赖来源配置，不包含 Windows 的自动镜�
 
 ### 从源码开发
 
-需要自行安装 Git、Node.js 和 pnpm。推荐使用 Node.js **22.22.0** 与 pnpm **10.33.0**；项目最低 Node.js 版本为 20.19.0，使用 Node.js 22 时需至少 22.12.0，pnpm 至少 9.0。
+需要自行安装 Git、Node.js 和 pnpm。推荐使用 Node.js **24.24.0** 与 pnpm **10.33.0**；项目最低 Node.js 版本为 20.19.0，使用 Node.js 22 时需至少 22.12.0，pnpm 至少 9.0。
 
 ```bash
 # 克隆项目

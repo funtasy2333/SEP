@@ -133,7 +133,7 @@ class Downloads(unittest.TestCase):
             foreach ($version in @('v21.7.3', 'v22.0.0', 'v22.11.0', 'v26.0.0')) {
                 if (Test-SesNodeVersion $version) { throw "Unsupported Node accepted: $version" }
             }
-            foreach ($version in @('v20.19.0', 'v22.12.0', 'v22.22.0', 'v24.0.0')) {
+            foreach ($version in @('v20.19.0', 'v22.12.0', 'v22.22.0', 'v24.0.0', 'v24.24.0')) {
                 if (!(Test-SesNodeVersion $version)) { throw "Supported Node rejected: $version" }
             }
         """)

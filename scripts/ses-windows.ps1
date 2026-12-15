@@ -77,7 +77,7 @@ function Initialize-SesRuntime {
             'AMD64' { $nodeArch = 'x64' }
             default { throw 'SES requires 64-bit Windows (x64 or ARM64).' }
         }
-        $version = '22.22.0'
+        $version = '24.24.0'
         $name = "node-v$version-win-$nodeArch"
         $archive = Join-Path $script:SesTools "$name.zip"
         $checksums = Join-Path $script:SesTools 'SHASUMS256.txt'
