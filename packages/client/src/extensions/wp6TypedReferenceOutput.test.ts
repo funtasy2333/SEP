@@ -12,10 +12,9 @@ import {
 } from '@ses/shared'
 import { createEditorExtensions } from './editorExtensions'
 import { exportSemanticHtml } from '../serializer/htmlExporter'
-import { buildPdfExportRequest } from '../serializer/pdfExporter'
 import { buildDocxBlob } from '../serializer/docxExporter'
 import { exportSemanticJson } from '../serializer/jsonExporter'
-import { buildXml46687Package } from '@ses/io'
+import { buildPdfExportRequest, buildXml46687Package } from '@ses/io'
 
 function authoredDocument(mark: IRMark): IRDoc {
   return {
@@ -53,7 +52,7 @@ describe('typed-reference non-JSON export boundary through production adapters',
     expect(() => exportSemanticHtml(pmDoc)).toThrow(UnsupportedOutputError)
     await expect(buildDocxBlob({ pmDoc, createdAt: '2026-10-07T00:00:00.000Z' }))
       .rejects.toBeInstanceOf(UnsupportedOutputError)
-    expect(() => buildPdfExportRequest(pmDoc, {})).toThrow(UnsupportedOutputError)
+    expect(() => buildPdfExportRequest(pmDoc.toJSON() as PMJsonNode, {})).toThrow(UnsupportedOutputError)
     const xmlPkg = await buildXml46687Package({ pmDoc: pmDoc.toJSON() as PMJsonNode })
     expect(xmlPkg.xml).toBeNull()
     expect(xmlPkg.problems).toEqual(expect.arrayContaining([
@@ -83,7 +82,7 @@ describe('typed-reference non-JSON export boundary through production adapters',
       const pmDoc = productionPmDoc(authoredDocument(mark))
       expect(() => exportSemanticHtml(pmDoc)).not.toThrow()
       await expect(buildDocxBlob({ pmDoc, createdAt: '2026-10-07T00:00:00.000Z' })).resolves.toMatchObject({ blob: expect.any(Blob) })
-      expect(() => buildPdfExportRequest(pmDoc, {})).not.toThrow()
+      expect(() => buildPdfExportRequest(pmDoc.toJSON() as PMJsonNode, {})).not.toThrow()
       const pkg = await buildXml46687Package({ pmDoc: pmDoc.toJSON() as PMJsonNode })
       expect(pkg.problems.filter(problem => problem.severity === 'error')).toEqual([])
     }
