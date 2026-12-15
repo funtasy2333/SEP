@@ -30,6 +30,7 @@ import {
   getBuiltinTemplate,
   instantiateTemplateDocument,
   irMetaFromDocumentMeta,
+  isPlainObject,
   validateCoverLayout,
   type CoverLayoutConfig,
   type DocumentMeta,
@@ -97,10 +98,6 @@ export interface TemplateOperationsResult {
   operations: OperationEffect[];
   problems: DocumentProblem[];
   warnings: DocumentOperationWarning[];
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function parseNumericTemplateId(idParam: string | number): number {

@@ -2,7 +2,7 @@ import { Extension } from '@tiptap/core'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
 import { EditorState, Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
-import { generateNodeId } from '@ses/shared'
+import { generateNodeId, isRecord } from '@ses/shared'
 
 /**
  * 携带 nodeId 属性的生产节点类型清单。
@@ -209,10 +209,6 @@ export function normalizeNodeIds(doc: PMNode, allocate?: () => string): PMNode {
 type JsonRecord = Record<string, unknown>
 type PastedIdRemaps = {
   ids: ReadonlyMap<string, string>
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function remapId(id: unknown, remaps: PastedIdRemaps): unknown {

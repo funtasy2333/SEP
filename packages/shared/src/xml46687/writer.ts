@@ -7,6 +7,7 @@
  */
 
 import type { XmlDoctype, XmlDocument, XmlElement, XmlName, XmlNode } from './tree'
+import { escapeAttr } from '../utils/escape'
 
 export interface XmlWriteOptions {
   /**
@@ -108,16 +109,9 @@ function checkNoCarriageReturn(value: string, what: string, path: string): void 
 }
 
 const TEXT_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\r': '&#13;' }
-const ATTR_ESCAPES: Record<string, string> = {
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\t': '&#9;', '\n': '&#10;', '\r': '&#13;',
-}
 
 function escapeText(value: string): string {
   return value.replace(/[&<>\r]/g, char => TEXT_ESCAPES[char]!)
-}
-
-function escapeAttr(value: string): string {
-  return value.replace(/[&<>"\t\n\r]/g, char => ATTR_ESCAPES[char]!)
 }
 
 // ---------------------------------------------------------------------------
@@ -139,7 +133,9 @@ function buildContext(options: XmlWriteOptions): Context {
     } else {
       if (uri === XML_NS) fail(`命名空间 ${XML_NS} 只能使用前缀 'xml'，不能绑定 '${prefix}'`, NAMESPACES_PATH)
       if (prefix !== '' && !NCNAME.test(prefix)) fail(`命名空间前缀 '${prefix}' 不是合法的 NCName`, NAMESPACES_PATH)
-      declarations += prefix === '' ? ` xmlns="${escapeAttr(uri)}"` : ` xmlns:${prefix}="${escapeAttr(uri)}"`
+      declarations += prefix === ''
+        ? ` xmlns="${escapeAttr(uri, { escapeWhitespace: true })}"`
+        : ` xmlns:${prefix}="${escapeAttr(uri, { escapeWhitespace: true })}"`
     }
     const list = prefixesByUri.get(uri)
     if (list) list.push(prefix)
@@ -233,7 +229,7 @@ function writeAttributes(context: Context, element: XmlElement, path: string): s
     seen.add(key)
     const name = qualifiedName(context, attr.name, true, attrPath)
     checkChars(attr.value, '属性值', attrPath)
-    out += ` ${name}="${escapeAttr(attr.value)}"`
+    out += ` ${name}="${escapeAttr(attr.value, { escapeWhitespace: true })}"`
   }
   return out
 }

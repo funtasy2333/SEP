@@ -280,10 +280,6 @@ export function preserveSpace(element: XmlElement): boolean {
 // 小工具
 // ---------------------------------------------------------------------------
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 /** 行内数组的纯文本（不含脚注与公式），供消息与判空使用。 */
 export function inlinePlainText(runs: readonly IRInline[]): string {
   return runs.map((run) => run.text).join('')

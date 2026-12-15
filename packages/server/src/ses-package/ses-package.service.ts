@@ -22,6 +22,7 @@ import type { ExportWarning } from '../export/export-http';
 import { VersionEntity } from '../version/version.entity';
 import { nextVersionNo } from '../version/version.service';
 import { unprocessable } from '../common/http-errors';
+import { isRecord } from '@ses/shared';
 import {
   buildSesPackage,
   type SesPackage,
@@ -51,10 +52,6 @@ const DEFAULT_FILE_TITLE = '标准文件';
 /** 更新导入时留下的版本记录的说明。 */
 export const SES_IMPORT_VERSION_NOTE = '导入 .ses 文档包';
 const IMAGE_NODE_TYPES = new Set(['figureImage', 'inlineImage', 'image']);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** JSON 键顺序不影响文档正文比较，数组顺序仍保留。 */
 function stableStringify(value: unknown): string {

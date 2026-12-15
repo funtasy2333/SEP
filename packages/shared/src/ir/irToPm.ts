@@ -10,6 +10,7 @@ import type {
   IRDocMeta, IRExample, IRInline, IRLegend, IRList, IRMeasure, IRNormRefList, IRNote, IRTable, IRTermEntry,
 } from './types'
 import type { PMJsonNode } from './pmToIr'
+import { isRecord } from '../utils/guards'
 import { hasSemanticExtensions, isInlineNoteContent } from './extensions'
 import { unsupportedFootnoteContent } from './footnotePayload'
 import { graphicAttributeProblem } from './graphicAttributes'
@@ -129,10 +130,6 @@ function inlineToPm(run: IRInline): PMJsonNode[] {
 
 function inlinesToPm(inlines: IRInline[]): PMJsonNode[] {
   return inlines.flatMap(inlineToPm)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function diagnoseFootnotePayload(content: IRInline[], path: string, id: string | undefined, errors: IRToPmDiagnostic[]): void {

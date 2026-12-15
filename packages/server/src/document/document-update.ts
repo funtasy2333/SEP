@@ -1,5 +1,5 @@
 import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
-import { validateCoverLayout } from '@ses/shared';
+import { isPlainObject, validateCoverLayout } from '@ses/shared';
 import type { DocumentEntity } from './document.entity';
 
 /**
@@ -13,10 +13,6 @@ export type DocumentUpdateFields = Partial<
 export interface DocumentUpdateRequest {
   baseRevision: number;
   fields: DocumentUpdateFields;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

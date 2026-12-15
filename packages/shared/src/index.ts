@@ -9,5 +9,6 @@ export * from './ir';
 export * from './validation';
 export * from './renderers';
 export * from './xml46687';
+export * from './utils';
 
 export { canonicalTermTailOrder, sameTermTailOrder } from './ir/termTailOrder'

@@ -41,6 +41,7 @@
 import type {
   IRAppendix, IRBibEntry, IRBlock, IRChapter, IRClause, IRTermEntry,
 } from './types'
+import { isRecord } from '../utils/guards'
 
 /** 片段中可出现的 IR 节点（投影的输入、归一化的输出）。 */
 export type IRFragmentNode =
@@ -96,10 +97,6 @@ const PARENT_LABELS = {
 } as const
 
 const PARENTS = Object.keys(PARENT_LABELS)
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 
 /** 校验上下文本身（来自 MCP 的 JSON 不可信）；合法返回 undefined，否则返回中文原因。 */
 export function validateAuthoringContext(context: unknown): string | undefined {

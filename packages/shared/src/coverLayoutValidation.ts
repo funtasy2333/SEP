@@ -15,6 +15,7 @@ import type {
   WatermarkFrequency,
   WatermarkKind,
 } from './types/template';
+import { isPlainObject } from './utils/guards';
 
 export const COVER_LOGO_ALLOWED_MIMES = ['image/png', 'image/jpeg'] as const;
 export const COVER_LOGO_MAX_BYTES = 2 * 1024 * 1024;
@@ -66,12 +67,6 @@ const WATERMARK_KINDS = new Set<string>(['text', 'image']);
 const WATERMARK_FREQS = new Set<string>(['every', 'alternate']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const DATA_URL_RE = /^data:(image\/png|image\/jpeg);base64,([A-Za-z0-9+/]+={0,2})$/;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
 
 function assertNeverBackCoverBlock(block: never): never {
   throw new Error(`Unexpected backCover block: ${JSON.stringify(block)}`);

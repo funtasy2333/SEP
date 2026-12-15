@@ -9,6 +9,7 @@
  */
 
 import katex from 'katex';
+import { escapeHtml } from '@ses/shared';
 
 /** 反转 escapeAttr：&amp; &lt; &gt; &quot;（渲染器写 data-latex 时的转义） */
 function unescapeAttr(text: string): string {
@@ -58,11 +59,4 @@ function defaultRender(latex: string, display: boolean): string {
     throwOnError: false,
     output: 'html',
   });
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }

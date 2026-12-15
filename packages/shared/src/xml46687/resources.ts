@@ -8,6 +8,7 @@
  */
 
 import type { IRDoc, NodeId, ResolvedLabel } from '../ir/types'
+import { isRecord } from '../utils/guards'
 
 /** 清单条目的字节来源：`IRDoc.resources` 里的资源、内联 data URL，还是外部 `src`。 */
 export type ResourceManifestSource = 'resource' | 'dataUrl' | 'src'
@@ -40,10 +41,6 @@ export interface Xml46687ImageRef {
   ownerId: NodeId
   /** IR 路径，与 `getOutputSupportProblems` 同写法（以 `doc` 起头）：块图指向图块，行内图指向所在 run。 */
   path: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /**

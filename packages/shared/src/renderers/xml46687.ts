@@ -22,6 +22,7 @@ import { XML46687_NAMESPACES, preserveSpace } from './xml46687Parts/context'
 import { createRenderSession } from './xml46687Parts/dispatch'
 import { assignMathIds, assignPendingIds, checkOutputTree } from './xml46687Parts/ids'
 import { renderStandard } from './xml46687Parts/structure'
+import { isPlainObject } from '../utils/guards'
 
 /** 设计 §4.4 问题目录的全部码。 */
 export type Xml46687ProblemCode =
@@ -103,10 +104,6 @@ export class XmlExportError extends Error {
 /** `assertFootnoteReferences` 自身抛出的是朴素 `Error`（不是 TypeError 等子类），据此与意外异常区分。 */
 function isFootnoteAssertionError(error: unknown): error is Error {
   return error instanceof Error && Object.getPrototypeOf(error) === Error.prototype
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** P0：核对 `options` 的形状（调用方契约，错了是编程错误，抛 `TypeError`）。 */

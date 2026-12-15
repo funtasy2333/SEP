@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { parseDocumentOperations, type DocumentOperation } from '@ses/io';
+import { isPlainObject } from '@ses/shared';
 import { parseBaseRevision } from '../document/document-update';
 import { MAX_CLIENT_LENGTH } from '../version/version.service';
 
@@ -16,10 +17,6 @@ export interface DocumentOperationsRequest {
   source: OperationSource;
   client?: string;
   note?: string;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
