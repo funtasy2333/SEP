@@ -2,8 +2,8 @@
  * WP8.M M-Z-a：Resolver 的 `unsupported-content` error 统一阻断非 JSON 出口
  * （docs/wp8.m/design.md §7.1「主导人决定（2026-10-26）」）。
  *
- * 规则：Resolver 产生的 `code === 'unsupported-content' && severity === 'error'` 问题，对 HTML、DOCX、XML、XML46687
- * 四种格式一律报 `unsupported-output`（路径 `resolver.problems[unsupported-content]`，带 nodeId 与 Resolver 原文案）。
+ * 规则：Resolver 产生的 `code === 'unsupported-content' && severity === 'error'` 问题，对 HTML、DOCX、XML46687
+ * 三种格式一律报 `unsupported-output`（路径 `resolver.problems[unsupported-content]`，带 nodeId 与 Resolver 原文案）。
  * 其余 error 代码（dangling-xref 等）与 warning 保持既有口径，不阻断。
  *
  * Resolver 中 unsupported-content 的产生点（resolve.ts）：
@@ -25,7 +25,7 @@ import { renderDocx } from '../docx'
 import { renderHtml } from '../html'
 import { UnsupportedOutputError, getOutputSupportProblems, type OutputBoundaryFormat, type OutputSupportProblem } from '../outputBoundary'
 
-const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML', 'XML46687']
+const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML46687']
 const RESOLVER_PATH = 'resolver.problems[unsupported-content]'
 const docxOptions = { formulaOmml: {}, images: {}, stage: 'approval_draft' as const, createdAt: '2026-10-26T08:00:00.000Z' }
 
@@ -44,7 +44,7 @@ describe('[M-4.4.2.3-02] Resolver unsupported-content 阻断非 JSON 出口：�
     return doc
   }
 
-  it('Resolver 本身报 unsupported-content error（前提）；合法位置的同一文档没有该 error，四种格式的该路径也没有问题', () => {
+  it('Resolver 本身报 unsupported-content error（前提）；合法位置的同一文档没有该 error，三种格式的该路径也没有问题', () => {
     expect(resolverErrors(misplaced(), 'unsupported-content').map(problem => problem.nodeId)).toEqual(['g1-nrl'])
     expect(resolverErrors(createG1IrDoc(), 'unsupported-content')).toEqual([])
     for (const format of FORMATS) expect(resolverProblems(createG1IrDoc(), format), format).toEqual([])
@@ -173,12 +173,12 @@ describe('[M-8.3-02] Resolver unsupported-content 阻断非 JSON 出口：行内
     return doc
   }
 
-  it('段落内的行内图不产生 Resolver 问题（该路径无条目）；旧 XML 仍由 image 字段阻断，HTML、DOCX 与 XML46687 放行 image 字段', () => {
+  it('段落内的行内图不产生 Resolver 问题（该路径无条目）；HTML、DOCX 与 XML46687 放行 image 字段', () => {
     const doc = g3IrDoc()
     expect(resolverErrors(doc, 'unsupported-content')).toEqual([])
     for (const format of FORMATS) {
       expect(resolverProblems(doc, format), format).toEqual([])
-      expect(getOutputSupportProblems(doc, format).some(problem => problem.path.endsWith('.image')), format).toBe(format === 'XML')
+      expect(getOutputSupportProblems(doc, format).some(problem => problem.path.endsWith('.image')), format).toBe(false)
     }
   })
 
@@ -212,7 +212,7 @@ describe('[M-8.3-02] Resolver unsupported-content 阻断非 JSON 出口：行内
 })
 
 describe('Resolver 其他 error / warning 不受影响：仍保持既有导出口径', () => {
-  it('dangling-xref（error）：不产生 unsupported-output（HTML/DOCX/XML/XML46687 与此前一致）', () => {
+  it('dangling-xref（error）：不产生 unsupported-output（HTML/DOCX/XML46687 与此前一致）', () => {
     const doc = createG1IrDoc()
     ;(doc.body[0]!.children[0] as IRParagraph).content.push({ text: '见', marks: [{ type: 'crossRef', targetId: 'no-such-target' }] })
     const problems = resolve(doc).problems
@@ -232,7 +232,7 @@ describe('Resolver 其他 error / warning 不受影响：仍保持既有导出�
     for (const format of ['HTML', 'DOCX'] as const) expect(getOutputSupportProblems(doc, format), format).toEqual([])
   })
 
-  it('既有文档 fixture（fullFixture）与 G1 合法文档：Resolver 没有 unsupported-content error，四种格式不新增任何 Resolver 路径问题', () => {
+  it('既有文档 fixture（fullFixture）与 G1 合法文档：Resolver 没有 unsupported-content error，三种格式不新增任何 Resolver 路径问题', () => {
     const existing = pmToIr(fullFixture()).doc
     expect(resolverErrors(existing, 'unsupported-content')).toEqual([])
     for (const doc of [existing, createG1IrDoc()]) {

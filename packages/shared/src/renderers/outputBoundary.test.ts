@@ -40,7 +40,7 @@ describe('新增语义的实际输出边界', () => {
   })
 })
 
-it.each(['proposer', 'technicalCommittee'] as const)('preserves %s in print metadata while keeping legacy XML guarded', field => {
+it.each(['proposer', 'technicalCommittee'] as const)('preserves %s in print metadata and permits it in XML46687', field => {
   const doc = base()
   doc.meta[field] = '单位 <甲> & "乙"'
   const before = JSON.stringify(doc)
@@ -54,7 +54,7 @@ it.each(['proposer', 'technicalCommittee'] as const)('preserves %s in print meta
   expect(pkg.parts['[Content_Types].xml']).toContain('PartName="/docProps/custom.xml"')
   expect(getOutputSupportProblems(doc, 'DOCX')).toEqual([])
   expect(getOutputSupportProblems(doc, 'HTML')).toEqual([])
-  expect(getOutputSupportProblems(doc, 'XML')).toContainEqual(expect.objectContaining({ path: `doc.meta.${field}` }))
+  expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   expect(JSON.stringify(doc)).toBe(before)
 })
 
@@ -75,12 +75,11 @@ it.each(['proposer', 'technicalCommittee'] as const)('keeps legacy output availa
     doc.meta[field] = value
     expect(getOutputSupportProblems(doc, 'DOCX')).toEqual([])
     expect(getOutputSupportProblems(doc, 'HTML')).toEqual([])
-    expect(getOutputSupportProblems(doc, 'XML')).toEqual([])
+    expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   }
 })
 
-
-it.each(['HTML', 'DOCX', 'XML'] as const)('rejects rich or divergent formula source in %s but accepts equivalent plain text', format => {
+it.each(['HTML', 'DOCX', 'XML46687'] as const)('rejects rich or divergent formula source in %s but accepts equivalent plain text', format => {
   const rich = base()
   rich.body[0]!.children.push({
     kind: 'formula', id: 'rich-formula', latex: 'x', numbered: false, whereList: [],
@@ -107,14 +106,14 @@ it.each(['HTML', 'DOCX', 'XML'] as const)('rejects rich or divergent formula sou
   expect(getOutputSupportProblems(equivalent, format)).toEqual([])
 })
 
-it('preserves applicant in HTML and DOCX metadata while keeping the established legacy XML contract', () => {
+it('preserves applicant in HTML and DOCX metadata while keeping the established XML46687 contract', () => {
   const doc = base()
   doc.meta.applicant = '起草单位 <甲> & "乙"'
   expect(getOutputSupportProblems(doc, 'HTML')).toEqual([])
   expect(getOutputSupportProblems(doc, 'DOCX')).toEqual([])
-  // applicant is outside the legacy XML front. Import deliberately keeps the current editor value;
+  // applicant is outside the XML46687 front. Import deliberately keeps the current editor value;
   // this is not a claim that XML independently carries the metadata.
-  expect(getOutputSupportProblems(doc, 'XML')).toEqual([])
+  expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
 
   const html = renderHtml(doc, resolve(doc).labels)
   expect(html).toContain('<meta name="ses-applicant" content="起草单位 &lt;甲&gt; &amp; &quot;乙&quot;" />')
@@ -123,14 +122,13 @@ it('preserves applicant in HTML and DOCX metadata while keeping the established 
   expect(pkg.parts['docProps/custom.xml']).toContain('起草单位 &lt;甲&gt; &amp; "乙"')
 })
 
-
-it('blocks XML only when explicit headerRowCount cannot be represented by legacy cell tags', () => {
+it('blocks XML46687 when headerRowCount differs from leading header rows', () => {
   const doc = base()
   doc.body[0]!.children.push({
     kind: 'table', id: 'mixed-header-table', caption: [], orientation: 'portrait', headerRowCount: 1, notes: [],
     rows: [{ id: 'row', cells: [{ id: 'cell', colspan: 1, rowspan: 1, header: false, content: [{ kind: 'paragraph', id: 'cell-p', content: [{ text: '值' }] }] }] }],
   })
-  expect(getOutputSupportProblems(doc, 'XML')).toEqual(expect.arrayContaining([
+  expect(getOutputSupportProblems(doc, 'XML46687')).toEqual(expect.arrayContaining([
     expect.objectContaining({ nodeId: 'mixed-header-table', path: 'doc.body[0].children[1].headerRowCount' }),
   ]))
   expect(getOutputSupportProblems(doc, 'HTML')).toEqual([])
@@ -141,10 +139,10 @@ it('blocks XML only when explicit headerRowCount cannot be represented by legacy
     kind: 'table', id: 'all-header-table', caption: [], orientation: 'portrait', headerRowCount: 1, notes: [],
     rows: [{ id: 'row', cells: [{ id: 'cell', colspan: 1, rowspan: 1, header: true, content: [{ kind: 'paragraph', id: 'cell-p', content: [{ text: '列名' }] }] }] }],
   })
-  expect(getOutputSupportProblems(equivalent, 'XML')).toEqual([])
+  expect(getOutputSupportProblems(equivalent, 'XML46687')).toEqual([])
 })
 
-const outputFormats = ['HTML', 'DOCX', 'XML'] as const
+const outputFormats = ['HTML', 'DOCX', 'XML46687'] as const
 
 function setReference(doc: IRDoc, inline: IRInline): void {
   ;(doc.body[0]!.children[0] as IRParagraph).content = [inline]
@@ -260,7 +258,7 @@ it('blocks multiple valid crossRef marks in one run for HTML/DOCX but leaves XML
       message: expect.stringContaining('多个 crossRef'),
     }))
   }
-  expect(getOutputSupportProblems(doc, 'XML')).toEqual([])
+  expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   expect(() => renderHtml(doc, resolution.labels)).toThrow(UnsupportedOutputError)
   expect(() => renderDocx(doc, resolution.labels, options)).toThrow(UnsupportedOutputError)
 })
@@ -277,7 +275,7 @@ it('blocks crossRef text with a newline in native IR and imported PM hardBreaks'
       message: expect.stringContaining('含换行'),
     }))
   }
-  expect(getOutputSupportProblems(native, 'XML')).toEqual([])
+  expect(getOutputSupportProblems(native, 'XML46687')).toEqual([])
   expect(() => renderHtml(native, nativeResolution.labels)).toThrow(UnsupportedOutputError)
   expect(() => renderDocx(native, nativeResolution.labels, options)).toThrow(UnsupportedOutputError)
   expect(JSON.stringify(native)).toBe(nativeBefore)
@@ -365,7 +363,7 @@ it('rejects only DOCX when one text run combines sub and sup', () => {
     message: expect.stringContaining('下标和上标'),
   }))
   expect(getOutputSupportProblems(doc, 'HTML')).toEqual([])
-  expect(getOutputSupportProblems(doc, 'XML')).toEqual([])
+  expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   expect(() => renderDocx(doc, labels, options)).toThrow(UnsupportedOutputError)
   expect(renderHtml(doc, labels)).toContain('<sup><sub>上下标</sub></sup>')
 
@@ -411,14 +409,14 @@ it('rejects only DOCX when one text run combines sub and sup', () => {
   expect(JSON.stringify(emptyCrossRefWithBoth)).toBe(emptyBothBefore)
 })
 
-it('DOCX 和 HTML 消费有效列宽，XML 保留拦截', () => {
+it('DOCX 和 HTML 消费有效列宽，XML46687 放行', () => {
   const doc = base()
   doc.body[0]!.children.push({kind:'table',id:'width-table',caption:[],orientation:'portrait',headerRowCount:0,notes:[],rows:[{id:'r',cells:[{id:'c',colspan:1,rowspan:1,header:false,columnWidths:[70],content:[]}]}]})
   expect(getOutputSupportProblems(doc,'DOCX')).toEqual([])
   expect(renderDocx(doc,resolve(doc).labels,options).parts['word/document.xml']).toContain('<w:gridCol w:w="1050"/>')
   expect(getOutputSupportProblems(doc,'HTML')).toEqual([])
   expect(renderHtml(doc,resolve(doc).labels,{ variant: 'print' })).toContain('<col style="width:100%" />')
-  expect(getOutputSupportProblems(doc,'XML').map(p=>p.path)).toContain('doc.body[0].children[1].rows[0].cells[0].columnWidths')
+  expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
 })
 
 it.each([{values:[-1]}, {values:[Infinity]}, {values:[10,20]}, {values:['70']}])('DOCX继续拒绝无效列宽$values并保留JSON', ({values}) => {

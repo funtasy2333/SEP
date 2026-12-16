@@ -371,7 +371,7 @@ describe('WP6 termDef production-schema ordered tail round trip', () => {
       expect.objectContaining({ code: 'unsupported-content', nodeId: 'plain-term', severity: 'error' }),
       expect.objectContaining({ code: 'unsupported-content', nodeId: 'sparse-term', severity: 'error' }),
     ]))
-    for (const format of ['DOCX', 'HTML', 'XML'] as const) {
+    for (const format of ['DOCX', 'HTML', 'XML46687'] as const) {
       expect(getOutputSupportProblems(doc, format)).toContainEqual(expect.objectContaining({
         nodeId: 'plain-term', path: 'doc.body[0].children[0].tailOrder',
       }))

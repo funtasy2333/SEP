@@ -18,7 +18,7 @@ import { getSchema } from '@tiptap/core'
 import { Editor } from '@tiptap/vue-3'
 import { describe, expect, it } from 'vitest'
 import {
-  findDeclaredDifference, getOutputSupportProblems, pmToIr, resolve,
+  getOutputSupportProblems, pmToIr, resolve,
   type IRDoc, type OutputBoundaryFormat, type PMJsonNode, type DocumentMeta,
 } from '@ses/shared'
 import { createEditorExtensions } from './editorExtensions'
@@ -31,7 +31,7 @@ import { exportSemanticJson } from '../serializer/jsonExporter'
 const baseUrl = process.env.WP8M_API_URL
 const evidenceFile = process.env.WP8M_EVIDENCE_FILE
 const schema = getSchema(createEditorExtensions())
-const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML', 'XML46687']
+const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML46687']
 const EDIT_MARK = '（保存后编辑）'
 
 interface StoredDocument { id: number; title: string; meta: DocumentMeta; stage: string; content: PMJsonNode; revision: number; updatedAt?: string }
@@ -252,23 +252,12 @@ function loadInEditor(content: PMJsonNode, known: ReadonlySet<string>) {
   }
 }
 
-/** 四种格式的输出边界签名：每种格式的问题清单（节点 id + 去掉 doc. 前缀的路径）。 */
+/** 三种格式的输出边界签名：每种格式的问题清单（节点 id + 去掉 doc. 前缀的路径）。 */
 function boundarySignature(doc: IRDoc): Record<OutputBoundaryFormat, string[]> {
   return Object.fromEntries(FORMATS.map(format => [
     format,
     getOutputSupportProblems(doc, format).map(problem => `${problem.nodeId ?? '-'} ${problem.path.replace(/^doc\./, '')}`).sort(),
   ])) as Record<OutputBoundaryFormat, string[]>
-}
-
-/**
- * XML 阻断而 XML46687 放行的问题数，应恰等于被 XML46687_DECLARED_DIFFERENCES 覆盖的问题数（WP8.2：计算值，不写死个数）。
- * 同时核对 XML46687 不比 XML 多阻断。
- */
-function expectXml46687DifferenceIsDeclared(doc: IRDoc, boundary: Record<OutputBoundaryFormat, string[]>): void {
-  const covered = getOutputSupportProblems(doc, 'XML').filter(problem => findDeclaredDifference(doc, problem.path) !== undefined)
-  expect(boundary.XML.length - boundary.XML46687.length).toBe(covered.length)
-  const xml = new Set(boundary.XML)
-  for (const entry of boundary.XML46687) expect(xml.has(entry), `XML46687 不应比 XML 多阻断：${entry}`).toBe(true)
 }
 
 /** 对存储的一份内容做全部结构性断言，返回其 IR。`pristine` 为 true 表示编辑前的状态（应与 IR 原生版本深度相等）。 */
@@ -342,12 +331,12 @@ describe.runIf(Boolean(baseUrl && evidenceFile))('WP8.M M-Z-b real API/SQLite ac
       expect(duplicateIr.resources).toEqual(documentIr.resources)
       expect(versionIr).toEqual(documentIr)
       expect(initialIr).not.toEqual(documentIr)
-      // 输出边界（HTML / DOCX / XML / XML46687）与 prepare 时一致（commit 41b419bf 放行 6 处行内图后，HTML/DOCX 剩余 9 项阻断，与 wp8mIntegration.test.ts 一致）
+      // 输出边界（HTML / DOCX / XML46687）与 prepare 时一致（commit 41b419bf 放行 6 处行内图后，HTML/DOCX 剩余 9 项阻断，与 wp8mIntegration.test.ts 一致）
       const boundary = boundarySignature(documentIr)
       expect(boundary).toEqual(evidence.boundary)
       expect(boundary.HTML).toHaveLength(9)
       expect(boundary.DOCX).toHaveLength(9)
-      expectXml46687DifferenceIsDeclared(documentIr, boundary)
+      expect(boundary.XML46687).toEqual([])
       expect(boundarySignature(versionIr)).toEqual(boundary)
       // 编辑前版本的边界基线相同（编辑没有引入或消除任何阻断）
       expect(boundarySignature(initialIr)).toEqual(boundary)
@@ -369,7 +358,7 @@ describe.runIf(Boolean(baseUrl && evidenceFile))('WP8.M M-Z-b real API/SQLite ac
           'document/duplicate/version/initialVersion content toEqual evidence (field by field)',
           'meta/title/stage/revision equal', 'sha256 equal to prepare', 'Schema check + pmToIr warnings=[] + Resolver no error for all four',
           'initial version IR deep-equals native IR (shared wp8mFixtures)', 'edits present in document/duplicate/version, absent in initial',
-          'duplicate body/appendices/bibliography/resources == document', 'output boundary identical to prepare (HTML 9, DOCX 9, XML minus XML46687 = declared differences, computed)',
+          'duplicate body/appendices/bibliography/resources == document', 'output boundary identical to prepare (HTML 9, DOCX 9, XML46687 0)',
           'Editor + replaceEditorDocument + exportSemanticJson identical to prepare-time load',
         ],
       }, null, 2))
@@ -418,7 +407,7 @@ describe.runIf(Boolean(baseUrl && evidenceFile))('WP8.M M-Z-b real API/SQLite ac
     const boundary = boundarySignature(documentIr)
     expect(boundary.HTML).toHaveLength(9)
     expect(boundary.DOCX).toHaveLength(9)
-    expectXml46687DifferenceIsDeclared(documentIr, boundary)
+    expect(boundary.XML46687).toEqual([])
     expect(boundarySignature(duplicateIr).HTML).toEqual(boundary.HTML)
     expect(boundarySignature(duplicateIr).DOCX).toEqual(boundary.DOCX)
 

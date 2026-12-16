@@ -6,7 +6,7 @@ import { latexWidthFallback } from './docx/body/formula'
 import { renderRun } from './docx/body/inline'
 import type { DocxRenderOptions } from './docx/types'
 import { resolve } from '../ir/resolve'
-import type { IRDoc, IRFormula, IRInline } from '../ir/types'
+import type { IRDoc, IRInline } from '../ir/types'
 
 /** 式中符号使用行内公式（docs/phase7-inline-formula.md）。 */
 const symbol = (id: string, latex: string): IRInline => ({ text: '', formula: { id, latex } })
@@ -22,8 +22,6 @@ export const whereFormulaDoc = (term: IRInline[] = [symbol('sym-q', 'q_{V}')]): 
   appendices: [], bibliography: [],
 })
 
-const formulaOf = (doc: IRDoc): IRFormula => doc.body[0]!.children[0] as IRFormula
-
 describe('导出边界：式中符号行内公式', () => {
   it.each(['DOCX', 'HTML'] as const)('%s 放行式中符号位置的 {id, latex} 行内公式', format => {
     expect(getOutputSupportProblems(whereFormulaDoc(), format)).toEqual([])
@@ -34,11 +32,8 @@ describe('导出边界：式中符号行内公式', () => {
     expect(getOutputSupportProblems(doc, format)).toEqual([])
   })
 
-  it('XML 出口照旧拒绝行内公式', () => {
-    const problems = getOutputSupportProblems(whereFormulaDoc(), 'XML')
-    expect(problems).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: 'doc.body[0].children[0].whereList[0].term[0].formula' }),
-    ]))
+  it('XML46687 放行式中项的行内公式', () => {
+    expect(getOutputSupportProblems(whereFormulaDoc(), 'XML46687')).toEqual([])
   })
 
   it.each([
@@ -147,12 +142,8 @@ export const bodyFormulaDoc = (): IRDoc => ({
 } as IRDoc)
 
 describe('导出边界：正文类位置的行内公式', () => {
-  it.each(['DOCX', 'HTML'] as const)('%s 放行段落、列项、注、示例、单元格、表注、表脚注、无题条、术语定义、脚注、前言与附录', format => {
+  it.each(['DOCX', 'HTML', 'XML46687'] as const)('%s 放行段落、列项、注、示例、单元格、表注、表脚注、无题条、术语定义、脚注、前言与附录', format => {
     expect(getOutputSupportProblems(bodyFormulaDoc(), format)).toEqual([])
-  })
-
-  it('XML 出口照旧拒绝', () => {
-    expect(getOutputSupportProblems(bodyFormulaDoc(), 'XML').some(problem => problem.path.endsWith('.formula'))).toBe(true)
   })
 
   it.each(['DOCX', 'HTML'] as const)('%s 拒绝标题、图表题、术语名与英文名、术语来源、参考文献中的行内公式', format => {
@@ -213,7 +204,6 @@ describe('HTML：正文类位置的行内公式占位', () => {
     expect(html).toMatch(/当<span class="ses-formula-inline" data-latex="x_\{i\}"><\/span>大于 1 时/)
   })
 })
-
 
 it.each(['DOCX', 'HTML'] as const)('%s 保留公式上的加粗和斜体，其他标记继续阻断', format => {
   for (const type of ['italic', 'bold'] as const) {

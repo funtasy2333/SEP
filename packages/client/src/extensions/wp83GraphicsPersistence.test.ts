@@ -39,7 +39,8 @@ describe('WP8.3 图像关系保存', () => {
     expect(result.doc.body[0]!.children[0]).toMatchObject(source.body[0]!.children[0]!)
     expect(result.doc.body[0]!.children[1]).toMatchObject(source.body[0]!.children[1]!)
     expect(schema.nodeFromJSON(irToPm(result.doc)).toJSON()).toEqual(first.toJSON())
-    for (const format of ['HTML', 'DOCX', 'XML'] as const) {
+    expect(getOutputSupportProblems(result.doc, 'XML46687')).toEqual([])
+    for (const format of ['HTML', 'DOCX'] as const) {
       expect(getOutputSupportProblems(result.doc, format).some(problem => problem.path.includes('additionalGraphics'))).toBe(true)
       expect(getOutputSupportProblems(result.doc, format).some(problem => problem.path.includes('alternativeGraphic'))).toBe(true)
     }

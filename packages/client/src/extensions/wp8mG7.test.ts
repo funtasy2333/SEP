@@ -4,7 +4,7 @@
  * （docs/wp8.m/design.md §3.6、§4.7；约定 C-S-31、C-S-32；§7.1 D-M-05、D-M-06）。
  *
  * 每个小节的四类用例：Schema、往返（PM→IR→PM）、HTML 往返、保存重开（Editor + replaceEditorDocument +
- * exportSemanticJson）；外加输出边界（HTML/DOCX/XML/XML46687）与显示（编辑器 DOM、CSS、守卫）。
+ * exportSemanticJson）；外加输出边界（HTML/DOCX/XML46687）与显示（编辑器 DOM、CSS、守卫）。
  */
 
 import { getSchema } from '@tiptap/core'
@@ -234,17 +234,11 @@ describe('[M-5.7-04] 保存重开：Editor + replaceEditorDocument + exportSeman
   })
 })
 
-describe('[M-5.7-04] 输出边界：HTML、DOCX、XML46687 放行罗马列项；旧 XML 阻断（旧序列化器会把 i) 降为 1)）', () => {
+describe('[M-5.7-04] 输出边界：HTML、DOCX、XML46687 放行罗马列项', () => {
   const { doc } = pmToIr(schema.nodeFromJSON(createG7RomanFixture()).toJSON() as PMJsonNode)
 
   it.each(['HTML', 'DOCX', 'XML46687'] as const)('%s：没有 unsupported-output', format => {
     expect(getOutputSupportProblems(doc, format)).toEqual([])
-  })
-
-  it('XML：两个罗马列表各一条 unsupported-output（路径指向 listType），字母列表不受影响', () => {
-    const problems = getOutputSupportProblems(doc, 'XML')
-    expect(problems.map(problem => [problem.nodeId, problem.path.endsWith('.listType')])).toEqual([['g7-l-roman', true], ['g7-l-roman2', true]])
-    expect(problems[0]!.message).toContain('阿拉伯数字')
   })
 
   it('XML46687：buildXml46687Package 导出 list-type="roman-lower"，不降级为数字列项', async () => {

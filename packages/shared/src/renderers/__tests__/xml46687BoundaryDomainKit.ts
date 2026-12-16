@@ -1,6 +1,6 @@
 /**
  * T2.4b 三个域的输出边界测试共用的文档构造（`outputBoundaryXml46687.{tables,figures,formulas}.test.ts`）。
- * 差异集合断言与逐项正例的辅助在 `xml46687BoundaryKit.ts`。
+ * 声明覆盖断言与逐项正例的辅助在 `xml46687BoundaryKit.ts`。
  */
 
 import type { IRBlock, IRDoc, IRInline, IRParagraph } from '../../ir/types'
@@ -37,7 +37,6 @@ export function pushRun(doc: IRDoc, run: IRInline): IRDoc {
 export const para = (id: string, text: string): IRParagraph => ({ kind: 'paragraph', id, content: [{ text }] })
 
 export const xml46687Paths = (doc: IRDoc): string[] => getOutputSupportProblems(doc, 'XML46687').map((problem: OutputSupportProblem) => problem.path)
-export const xmlPaths = (doc: IRDoc): string[] => getOutputSupportProblems(doc, 'XML').map((problem: OutputSupportProblem) => problem.path)
 
 /** 声明项的人读名（`it.each` 标题的一部分）。 */
 export const titleOf = (entry: Xml46687DeclaredDifference): string => describeDeclared(entry)

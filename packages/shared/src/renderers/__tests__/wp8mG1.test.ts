@@ -5,7 +5,7 @@
  * §7.1：规范性引用清单按 GB/T 1.1—2020 10.3.4 排版（HTML 含打印与 DOCX）——每项空两个汉字起排、回行顶格，文件之后不加标点，
  * 文件编号或“（所有部分）”与文件名称之间空一个汉字；stdRef / mixedCitation 按普通文本输出（D-M-07）；自定义参考文献标题替换默认标题。
  * 版式依据：GB/T 1.1—2020 原 PDF 第 8 页（印刷页 1，第 2 章“规范性引用文件”，已按图像核对：首行缩进与段落相同、
- * 每项一行、编号与名称之间约一个汉字、无末尾标点）。旧 XML 仍阻断；XML46687 的两种 mark 自 T2.4a-1 起放行，清单与标题自 T2.4c 起放行。
+ * 每项一行、编号与名称之间约一个汉字、无末尾标点）。XML46687 的两种 mark 自 T2.4a-1 起放行，清单与标题自 T2.4c 起放行。
  */
 
 import { describe, expect, it } from 'vitest'
@@ -20,9 +20,8 @@ import { assertChildOrder, assertNumberingIntegrity, assertWellFormed } from '..
 import { docxOutline } from '../docx/__tests__/helpers/outline'
 import { renderHtml } from '../html'
 import { getOutputSupportProblems, type OutputBoundaryFormat } from '../outputBoundary'
-import { findDeclaredDifference } from '../xml46687Boundary'
 
-const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML', 'XML46687']
+const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML46687']
 const docxOptions = { formulaOmml: {}, images: {}, stage: 'approval_draft' as const, createdAt: '2026-10-22T08:00:00.000Z' }
 
 function html(doc: IRDoc, variant: 'screen' | 'print'): string {
@@ -44,7 +43,7 @@ function pathsOf(doc: IRDoc, format: OutputBoundaryFormat): string[] {
   return getOutputSupportProblems(doc, format).map(problem => problem.path)
 }
 
-describe('[M-4.4.2.3-02] 输出边界：normRefList 与自定义参考文献标题对 HTML、DOCX 放行，旧 XML 阻断；XML46687 自 T2.4c 起放行（两种 mark 自 T2.4a-1 起放行）', () => {
+describe('[M-4.4.2.3-02] 输出边界：normRefList 与自定义参考文献标题对 HTML、DOCX 放行；XML46687 自 T2.4c 起放行（两种 mark 自 T2.4a-1 起放行）', () => {
   const doc = createG1IrDoc()
 
   it('HTML、DOCX：含清单、两种 mark、自定义标题的文档没有任何 unsupported-output', () => {
@@ -52,58 +51,23 @@ describe('[M-4.4.2.3-02] 输出边界：normRefList 与自定义参考文献标�
     expect(getOutputSupportProblems(doc, 'DOCX')).toEqual([])
   })
 
-  it('旧 XML：清单（kind）、两种 mark（type）、标题（bibliographyTitle）各被阻断，路径精确', () => {
-    const paths = pathsOf(doc, 'XML')
-    expect(paths).toEqual([
-      'doc.body[1].children[1].kind',
-      'doc.body[2].children[0].content[1].marks[0].type',
-      'doc.body[2].children[0].content[3].marks[0].type',
-      'doc.body[2].children[1].content[1].marks[1].type',
-      'doc.body[2].children[1].content[4].marks[1].type',
-      'doc.body[2].children[2].items[0].content[0].content[1].marks[0].type',
-      'doc.body[2].children[3].content[0].content[1].marks[0].type',
-      'doc.bibliographyTitle',
-    ])
-    for (const problem of getOutputSupportProblems(doc, 'XML')) {
-      expect(problem).toMatchObject({ code: 'unsupported-output', message: expect.stringContaining('XML') })
-      expect(problem.message).toContain('请保留 JSON 文档')
-    }
-  })
-
-  // WP8.2：stdRef / mixedCitation 两种 mark 随行内渲染（T2.4a-1）、清单与自定义标题随 T2.4c 一起对 XML46687 放行（均为已声明差异）；
-  // 旧 XML 的阻断断言（上一条）保持不变。
   it('XML46687：两种 mark（type）、清单（kind）、标题（bibliographyTitle）都已放行（已声明差异），没有任何边界问题', () => {
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   })
 
-  it('XML46687 与旧 XML 的差异恰为 6 处 stdRef / mixedCitation 的 mark 类型 + 清单 kind + 标题，且都在已声明差异内', () => {
-    const xml = getOutputSupportProblems(doc, 'XML')
-    const xml46687 = getOutputSupportProblems(doc, 'XML46687')
-    const blockedOnlyInXml = xml.filter(problem => !xml46687.some(other => other.path === problem.path))
-    expect(blockedOnlyInXml.map(problem => problem.path)).toHaveLength(8)
-    expect(blockedOnlyInXml.map(problem => findDeclaredDifference(doc, problem.path)).every(entry => entry !== undefined)).toBe(true)
-    expect([...new Set(blockedOnlyInXml.map(problem => findDeclaredDifference(doc, problem.path)?.name))].sort())
-      .toEqual(['bibliographyTitle', 'mixedCitation', 'normRefList', 'stdRef'])
-    // XML46687 比旧 XML 没有多出任何阻断；其余问题（此夹具没有）逐条相同
-    expect(xml46687.map(problem => ({ ...problem, message: problem.message.replace('XML46687', 'XML') })))
-      .toEqual(xml.filter(problem => !blockedOnlyInXml.includes(problem)))
-  })
-
-  it('去掉 G1 新结构的旧文档：四种格式都没有问题（放行只由新结构触发）', () => {
+  it('去掉 G1 新结构的旧文档：三种格式都没有问题（放行只由新结构触发）', () => {
     const legacy = createG1LegacyIrDoc()
     for (const format of FORMATS) expect(getOutputSupportProblems(legacy, format), format).toEqual([])
   })
 
-  it('只有清单（没有 mark 与标题）：旧 XML 只报清单的 kind、XML46687 放行；只有标题：旧 XML 只报 bibliographyTitle、XML46687 放行', () => {
+  it('只有清单或只有标题时 XML46687 也放行', () => {
     const onlyList = createG1LegacyIrDoc()
     onlyList.body[1]!.children.push(normRefs(doc))
-    expect(pathsOf(onlyList, 'XML')).toEqual(['doc.body[1].children[2].kind'])
     expect(pathsOf(onlyList, 'XML46687')).toEqual([])
     for (const format of ['HTML', 'DOCX'] as const) expect(pathsOf(onlyList, format), format).toEqual([])
 
     const onlyTitle = createG1LegacyIrDoc()
     onlyTitle.bibliographyTitle = [{ text: '参考书目' }]
-    expect(pathsOf(onlyTitle, 'XML')).toEqual(['doc.bibliographyTitle'])
     expect(pathsOf(onlyTitle, 'XML46687')).toEqual([])
     for (const format of ['HTML', 'DOCX'] as const) expect(pathsOf(onlyTitle, format), format).toEqual([])
   })
@@ -137,10 +101,10 @@ describe('[M-4.4.2.3-02] 输出边界：normRefList 与自定义参考文献标�
     const { doc: fromPm } = pmToIr(createG1PmDoc())
     expect(getOutputSupportProblems(fromPm, 'HTML')).toEqual([])
     expect(getOutputSupportProblems(fromPm, 'DOCX')).toEqual([])
-    for (const format of ['XML', 'XML46687'] as const) expect(pathsOf(fromPm, format)).toEqual(pathsOf(doc, format))
+    expect(pathsOf(fromPm, 'XML46687')).toEqual(pathsOf(doc, 'XML46687'))
   })
 
-  it('清单位于非 norm-refs 章：Resolver 的 unsupported-content error 不被边界吞掉，pmToIr 的 unsupportedContent 使四种格式阻断', () => {
+  it('清单位于非 norm-refs 章：Resolver 的 unsupported-content error 不被边界吞掉，pmToIr 的 unsupportedContent 使三种格式阻断', () => {
     const { doc: bad } = pmToIr(createG1PmDoc())
     bad.unsupportedContent = [{ nodeId: 'g1-stray', path: 'doc.content[2]', nodeType: 'stdParagraph', reason: '清单内的未知节点' }]
     for (const format of FORMATS) expect(getOutputSupportProblems(bad, format).some(problem => problem.nodeId === 'g1-stray'), format).toBe(true)

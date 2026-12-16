@@ -21,7 +21,7 @@ import { el, inlineHasContent, sub, type RenderContext, type Site } from './cont
  * 文档级资源目录 `resources`（仅校验，渲染器不读字节）。无 `kind` 的对象类型登记 shape：`legend`（`items` 复用 `where`）、
  * `figureDescription`、`inlineImage`、`resource`、`measure`。`figure.groups` 不放行。
  * `figure.unit` 与 `table.unit` 的路径后缀无法区分，二者共用 tables.ts 里的 `.unit` 声明项；
- * 行内图 `image` 的子字段（src/resourceId/alt/size）随 `image` 整体放行（旧 XML 在 `image` 处即止，下面不再下探），不单列。
+ * 行内图 `image` 的子字段（src/resourceId/alt/size）随 `image` 整体放行，不单列。
  */
 export const XML46687_FIGURES_BOUNDARY: Xml46687BoundaryContribution = {
   fields: {
