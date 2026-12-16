@@ -3,10 +3,11 @@ import type { IRTable } from '../ir/types'
 import type { IRDoc } from '../ir/types'
 import { resolve, termTailOrderProblemMessage, unsupportedContentProblemMessage } from '../ir/resolve'
 import { findCrossRefRunProjectionIssues } from '../ir/inlineProjectionDiagnostics'
-import { canonicalTermTailOrder, orderedTermTail, sameTermTailOrder } from '../ir/termTailOrder'
+import { canonicalTermTailOrder, orderedTermTail, sameTermTailOrder, type TermTailOrderDefault } from '../ir/termTailOrder'
 import type { IRTermEntry, IRTermTailOrderItem } from '../ir/types'
 import {
   XML46687_EXTRA_FIELDS, XML46687_EXTRA_MARKS, XML46687_PLAIN_KIND_SHAPES, XML46687_SHAPE_RULES,
+  type Xml46687ShapeRule,
 } from './xml46687Boundary'
 
 export interface OutputSupportProblem {
@@ -18,6 +19,45 @@ export interface OutputSupportProblem {
 
 /** 输出边界检查的目标格式。 */
 export type OutputBoundaryFormat = 'DOCX' | 'HTML' | 'XML46687'
+
+export type TermTailOrderCapability =
+  | { readonly mode: 'authored'; readonly fallback: TermTailOrderDefault }
+  | { readonly mode: 'fixed'; readonly fallback: TermTailOrderDefault; readonly fixedOrderLabel: string }
+
+export interface FormatCapabilities {
+  /** 该格式允许输出的节点 kind/shape 字段集合（含 BASE_FIELDS 与格式专属字段）。 */
+  readonly fields: Readonly<Record<string, ReadonlySet<string>>>
+  /** 该格式允许输出的 mark 类型集合。 */
+  readonly marks: ReadonlySet<string>
+  /** 没有节点 kind 的子对象 shape 映射规则，优先于默认推导链。 */
+  readonly shapeRules: readonly Xml46687ShapeRule[]
+  /** `kind` 是数据字段而不是节点 kind 的 shape 集合。 */
+  readonly plainKindShapes: ReadonlySet<string>
+  /** 是否允许在同一有输出文本的 run 上同时保留下标和上标。 */
+  readonly allowSimultaneousSubSup: boolean
+  /** 术语条目尾项顺序能力：保留作者顺序，或固定按默认次序输出。 */
+  readonly termTailOrder: TermTailOrderCapability
+  /** 表格列宽检查策略：按排版宽度规则校验，或直接放行。 */
+  readonly tableColumnWidths: 'validate' | 'passthrough'
+  /** 是否校验行内共享脚注引用/定义（footnoteRef / footnoteDefinition）作为独立原子。 */
+  readonly inlineFootnoteAtomCheck: boolean
+  /** 表格 headerRowCount 策略：支持显式指定，或要求与前导全表头行数一致。 */
+  readonly tableHeaderRowCount: 'explicit' | 'inferred'
+  /** 行内公式允许出现的位置：仅正文类容器，或任意位置（由下游渲染器核对）。 */
+  readonly inlineFormula: 'containers' | 'anywhere'
+  /** 行内公式所在 run 允许附带的 mark 类型集合。 */
+  readonly inlineFormulaAllowedMarks: ReadonlySet<string>
+  /** 行内公式是否要求非空 latex 字符串。 */
+  readonly inlineFormulaRequiresLatex: boolean
+  /** 行内图 size 允许值集合；为 null 时不在此处校验 size 枚举。 */
+  readonly inlineImageSizes: ReadonlySet<string> | null
+  /** 图宽高（imageWidth / imageHeight）允许的单位集合；为 null 时不在此处校验 measure。 */
+  readonly figureMeasureUnits: ReadonlySet<string> | null
+  /** 是否检查单个 run 内多 crossRef 或 crossRef 跨换行投影问题。 */
+  readonly crossRefRunProjectionCheck: boolean
+  /** 是否将 Resolver 产生的脚注错误（dangling/unreferenced/invalid-footnote）阻断为不支持输出。 */
+  readonly footnoteResolverCheck: boolean
+}
 
 /** Shared field contract of every format. New authoring fields must not vanish silently. */
 const BASE_FIELDS: Record<string, ReadonlySet<string>> = Object.fromEntries(Object.entries({
@@ -76,47 +116,106 @@ const APPENDIX_PRINT_FIELDS = ['orientation'] as const
  * Fields a format consumes in addition to BASE_FIELDS (kind -> extra fields).
  * BASE_FIELDS 中不存在的 kind 视为该格式新放行的整个 kind（缺省不在表内的 kind 一律报 unsupported-output）。
  */
-const EXTRA_FIELDS: Record<OutputBoundaryFormat, Readonly<Record<string, readonly string[]>>> = {
-  // HTML、DOCX 排版字段；XML46687 的字段由各领域文件登记。
-  // - termEntry.subjectField（M-9.2.9-01，G5）：定义前输出“〈领域〉”；
-  // - front.introductionClauses（M-4.3.4-02/03，G6）：引言中的条（0.1…）按条标题排版；
-  // - defList（M-10.1.4-01/-03/-04/-05，G2）：缩略语表，缩略语在前、释义在后同一行，中间是全角冒号（渲染时添加，不入 IR）。
-  //   项与公式“式中”项同形，沿用 where 形状（见 childShape）。
-  // - 规范性引用文件清单（M-4.4.2.3-02/-03/-04，G1）：新 kind normRefList / normRef，按 10.3.4 排版；
-  // - doc.bibliographyTitle（M-4.5.3-02，G1）：自定义参考文献标题替换默认标题。
-  // - list.continueNumbering（issue #70）：继续前一列项编号，HTML 写计数器起点、DOCX 写编号实例的 startOverride；
-  //   XML46687 由 blocks.ts 登记（label 写接续后的序号）。
-  // - inline.image / inlineImage（M-8.3-02，G3）：段落内行内图（含表格单元格、列项、注、示例内的段落），HTML/PDF 与 DOCX 排版输出。
-  DOCX: { meta: PRINT_META_FIELDS, cell: ['columnWidths'], appendix: APPENDIX_PRINT_FIELDS, termEntry: ['subjectField'], front: ['introductionClauses'], defList: DEF_LIST_FIELDS, ...GROUP_G1, doc: ['bibliographyTitle'], list: ['continueNumbering'], inline: ['image'], inlineImage: INLINE_IMAGE_FIELDS, figure: ['imageWidth', 'imageHeight'], measure: ['value', 'unit'] },
-  HTML: { meta: PRINT_META_FIELDS, cell: ['columnWidths'], appendix: APPENDIX_PRINT_FIELDS, termEntry: ['subjectField'], front: ['introductionClauses'], defList: DEF_LIST_FIELDS, ...GROUP_G1, doc: ['bibliographyTitle'], list: ['continueNumbering'], inline: ['image'], inlineImage: INLINE_IMAGE_FIELDS, figure: ['imageWidth', 'imageHeight'], measure: ['value', 'unit'] },
-  XML46687: XML46687_EXTRA_FIELDS,
+// HTML、DOCX 排版字段；XML46687 的字段由各领域文件登记。
+// - termEntry.subjectField（M-9.2.9-01，G5）：定义前输出“〈领域〉”；
+// - front.introductionClauses（M-4.3.4-02/03，G6）：引言中的条（0.1…）按条标题排版；
+// - defList（M-10.1.4-01/-03/-04/-05，G2）：缩略语表，缩略语在前、释义在后同一行，中间是全角冒号（渲染时添加，不入 IR）。
+//   项与公式“式中”项同形，沿用 where 形状（见 childShape）。
+// - 规范性引用文件清单（M-4.4.2.3-02/-03/-04，G1）：新 kind normRefList / normRef，按 10.3.4 排版；
+// - doc.bibliographyTitle（M-4.5.3-02，G1）：自定义参考文献标题替换默认标题。
+// - list.continueNumbering（issue #70）：继续前一列项编号，HTML 写计数器起点、DOCX 写编号实例的 startOverride；
+//   XML46687 由 blocks.ts 登记（label 写接续后的序号）。
+// - inline.image / inlineImage（M-8.3-02，G3）：段落内行内图（含表格单元格、列项、注、示例内的段落），HTML/PDF 与 DOCX 排版输出。
+const PRINT_EXTRA_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  meta: PRINT_META_FIELDS,
+  cell: ['columnWidths'],
+  appendix: APPENDIX_PRINT_FIELDS,
+  termEntry: ['subjectField'],
+  front: ['introductionClauses'],
+  defList: DEF_LIST_FIELDS,
+  ...GROUP_G1,
+  doc: ['bibliographyTitle'],
+  list: ['continueNumbering'],
+  inline: ['image'],
+  inlineImage: INLINE_IMAGE_FIELDS,
+  figure: ['imageWidth', 'imageHeight'],
+  measure: ['value', 'unit'],
 }
 
-function buildFields(format: OutputBoundaryFormat): Record<string, ReadonlySet<string>> {
-  const extra = EXTRA_FIELDS[format]
-  const merged = Object.fromEntries(Object.entries(BASE_FIELDS).map(([kind, base]) => [
+function buildFields(extra: Readonly<Record<string, readonly string[]>>): Readonly<Record<string, ReadonlySet<string>>> {
+  const merged: Record<string, ReadonlySet<string>> = Object.fromEntries(Object.entries(BASE_FIELDS).map(([kind, base]) => [
     kind, Object.prototype.hasOwnProperty.call(extra, kind) ? new Set([...base, ...extra[kind]!]) : base,
   ]))
   // 整个 kind 只对部分格式放行（如 defList）：不在 BASE_FIELDS 里，由该格式的 extra 单独引入，其余格式仍报 kind 不支持。
   for (const [kind, fields] of Object.entries(extra)) if (!Object.prototype.hasOwnProperty.call(merged, kind)) merged[kind] = new Set(fields)
   return merged
 }
-const FIELDS_BY_FORMAT: Record<OutputBoundaryFormat, Record<string, ReadonlySet<string>>> = {
-  DOCX: buildFields('DOCX'), HTML: buildFields('HTML'), XML46687: buildFields('XML46687'),
-}
+
+const PRINT_FIELDS = buildFields(PRINT_EXTRA_FIELDS)
+const XML46687_FIELDS = buildFields(XML46687_EXTRA_FIELDS)
 // WP8.M §7.1 / D-M-07：正文标准引用 mark（stdRef、mixedCitation，M-10.2-01/-02、M-10.1.7-01）本阶段在 HTML、DOCX
 // 按普通文本输出。XML46687 的 mark 集合 = MARKS 加 xml46687Boundary 汇总的 mark（WP8.2 §1.3.3）。
-const PRINT_MARKS = new Set([...MARKS, 'stdRef', 'mixedCitation'])
-const XML46687_MARKS = new Set([...MARKS, ...XML46687_EXTRA_MARKS])
-const MARKS_BY_FORMAT: Record<OutputBoundaryFormat, ReadonlySet<string>> = { DOCX: PRINT_MARKS, HTML: PRINT_MARKS, XML46687: XML46687_MARKS }
+const PRINT_MARKS: ReadonlySet<string> = new Set([...MARKS, 'stdRef', 'mixedCitation'])
+const XML46687_MARKS: ReadonlySet<string> = new Set([...MARKS, ...XML46687_EXTRA_MARKS])
+const NO_MARKS: ReadonlySet<string> = new Set()
+const NO_SHAPE_RULES: readonly Xml46687ShapeRule[] = []
 /**
  * 对象的 `kind` 字段是数据而不是节点 kind 的 shape：mark（`variable` 的 `kind`）恒如此，其余由领域登记
  * （如 `IRIdentifierPart.kind`）。不排除它们，带 `kind` 的数据字段会被当成“kind 为某某的节点”而整体误报。
  */
-const PLAIN_KIND_SHAPES: ReadonlySet<string> = new Set(['mark', ...XML46687_PLAIN_KIND_SHAPES])
+const BASE_PLAIN_KIND_SHAPES: ReadonlySet<string> = new Set(['mark'])
+const XML46687_ALL_PLAIN_KIND_SHAPES: ReadonlySet<string> = new Set(['mark', ...XML46687_PLAIN_KIND_SHAPES])
+const PRINT_INLINE_FORMULA_MARKS: ReadonlySet<string> = new Set(['bold', 'italic'])
+const PRINT_INLINE_IMAGE_SIZES: ReadonlySet<string> = new Set(['S', 'M', 'L'])
+const PRINT_FIGURE_MEASURE_UNITS: ReadonlySet<string> = new Set(['px', 'mm', 'cm', 'in', 'pt'])
 
-function fieldsFor(format: OutputBoundaryFormat): Record<string, ReadonlySet<string>> { return FIELDS_BY_FORMAT[format] }
-function marksFor(format: OutputBoundaryFormat): ReadonlySet<string> { return MARKS_BY_FORMAT[format] }
+const PRINT_BASE_CAPABILITIES: Omit<FormatCapabilities, 'allowSimultaneousSubSup' | 'termTailOrder'> = {
+  fields: PRINT_FIELDS,
+  marks: PRINT_MARKS,
+  shapeRules: NO_SHAPE_RULES,
+  plainKindShapes: BASE_PLAIN_KIND_SHAPES,
+  tableColumnWidths: 'validate',
+  inlineFootnoteAtomCheck: false,
+  tableHeaderRowCount: 'explicit',
+  inlineFormula: 'containers',
+  inlineFormulaAllowedMarks: PRINT_INLINE_FORMULA_MARKS,
+  inlineFormulaRequiresLatex: true,
+  inlineImageSizes: PRINT_INLINE_IMAGE_SIZES,
+  figureMeasureUnits: PRINT_FIGURE_MEASURE_UNITS,
+  crossRefRunProjectionCheck: true,
+  footnoteResolverCheck: false,
+}
+
+export const CAPABILITIES: Readonly<Record<OutputBoundaryFormat, FormatCapabilities>> = {
+  DOCX: {
+    ...PRINT_BASE_CAPABILITIES,
+    allowSimultaneousSubSup: false,
+    termTailOrder: { mode: 'fixed', fallback: 'resolver', fixedOrderLabel: '定义→示例→注→来源' },
+  },
+  HTML: {
+    ...PRINT_BASE_CAPABILITIES,
+    allowSimultaneousSubSup: true,
+    termTailOrder: { mode: 'fixed', fallback: 'html', fixedOrderLabel: '定义→来源→注→示例' },
+  },
+  XML46687: {
+    fields: XML46687_FIELDS,
+    marks: XML46687_MARKS,
+    shapeRules: XML46687_SHAPE_RULES,
+    plainKindShapes: XML46687_ALL_PLAIN_KIND_SHAPES,
+    allowSimultaneousSubSup: true,
+    termTailOrder: { mode: 'authored', fallback: 'resolver' },
+    tableColumnWidths: 'passthrough',
+    inlineFootnoteAtomCheck: true,
+    tableHeaderRowCount: 'inferred',
+    inlineFormula: 'anywhere',
+    inlineFormulaAllowedMarks: NO_MARKS,
+    inlineFormulaRequiresLatex: false,
+    inlineImageSizes: null,
+    figureMeasureUnits: null,
+    crossRefRunProjectionCheck: false,
+    footnoteResolverCheck: true,
+  },
+}
 
 function present(value: unknown): boolean {
   return value !== undefined && value !== null && value !== ''
@@ -147,8 +246,8 @@ function formulaSourceHasUnrenderedData(source: unknown, latex: unknown): boolea
 }
 
 export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryFormat): OutputSupportProblem[] {
-  const fields = fieldsFor(format)
-  const marks = marksFor(format)
+  const capabilities = CAPABILITIES[format]
+  const { fields, marks, plainKindShapes } = capabilities
   const problems: OutputSupportProblem[] = (doc.unsupportedContent ?? []).map(issue => ({
     code: 'unsupported-output', nodeId: issue.nodeId ?? undefined, path: issue.path,
     message: `${format} 不能输出 ${issue.path}（${issue.nodeType}）：${issue.reason}。请保留 JSON 文档。`,
@@ -158,12 +257,12 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
     if (!value || typeof value !== 'object' || Array.isArray(value)) return
     const object = value as Record<string, unknown>
     const id = typeof object.id === 'string' ? object.id : parentId
-    const kind = !PLAIN_KIND_SHAPES.has(shape) && typeof object.kind === 'string' ? object.kind : shape
-    if (format === 'DOCX' && typeof object.text === 'string' && Array.isArray(object.marks)) {
-      const marks = object.marks as Array<{ type?: unknown }>
-      const subIndex = marks.findIndex(mark => mark?.type === 'sub')
-      const supIndex = marks.findIndex(mark => mark?.type === 'sup')
-      const crossRef = marks.find(mark => mark?.type === 'crossRef') as { targetId?: unknown } | undefined
+    const kind = !plainKindShapes.has(shape) && typeof object.kind === 'string' ? object.kind : shape
+    if (!capabilities.allowSimultaneousSubSup && typeof object.text === 'string' && Array.isArray(object.marks)) {
+      const inlineMarks = object.marks as Array<{ type?: unknown }>
+      const subIndex = inlineMarks.findIndex(mark => mark?.type === 'sub')
+      const supIndex = inlineMarks.findIndex(mark => mark?.type === 'sup')
+      const crossRef = inlineMarks.find(mark => mark?.type === 'crossRef') as { targetId?: unknown } | undefined
       const refText = typeof crossRef?.targetId === 'string' ? resolution.labels[crossRef.targetId]?.refText : undefined
       const hasOutputText = object.text.length > 0 || (typeof refText === 'string' && refText.length > 0)
       if (hasOutputText && subIndex >= 0 && supIndex >= 0) {
@@ -172,7 +271,7 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
           code: 'unsupported-output',
           ...(id === undefined ? {} : { nodeId: id }),
           path: `${path}.marks[${conflictIndex}]`,
-          message: 'DOCX 不能在同一文本中同时保留下标和上标；行内格式只能保存一种垂直对齐。请保留 JSON 文档。',
+          message: `${format} 不能在同一文本中同时保留下标和上标；行内格式只能保存一种垂直对齐。请保留 JSON 文档。`,
         })
       }
     }
@@ -183,25 +282,26 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
     })
     if (kind === 'termEntry' && Object.prototype.hasOwnProperty.call(object, 'tailOrder') && object.tailOrder !== undefined) {
       const entry = object as unknown as IRTermEntry
-      const tail = orderedTermTail(entry, format === 'HTML' ? 'html' : 'resolver')
+      const tailOrder = capabilities.termTailOrder
+      const tail = orderedTermTail(entry, tailOrder.fallback)
       if (tail.issue) {
         problems.push({
           code: 'unsupported-output', ...(id === undefined ? {} : { nodeId: id }), path: `${path}.tailOrder`,
           message: `${format} 不能输出此术语尾项顺序：${tail.issue}。请保留 JSON 文档。`,
         })
-      } else if (format === 'DOCX' || format === 'HTML') {
+      } else if (tailOrder.mode === 'fixed') {
         const printable = (item: IRTermTailOrderItem) => ['definition', 'source', 'note', 'example'].includes(item.kind)
         const authoredOrder = tail.items.filter(printable).map(({ kind: itemKind, index }) => ({ kind: itemKind, index })) as IRTermTailOrderItem[]
-        const expectedOrder = canonicalTermTailOrder(entry, format === 'HTML' ? 'html' : 'resolver').filter(printable)
+        const expectedOrder = canonicalTermTailOrder(entry, tailOrder.fallback).filter(printable)
         if (!sameTermTailOrder(authoredOrder, expectedOrder)) {
           problems.push({
             code: 'unsupported-output', ...(id === undefined ? {} : { nodeId: id }), path: `${path}.tailOrder`,
-            message: `${format} 不能保留此术语尾项作者顺序；当前格式固定为${format === 'DOCX' ? '定义→示例→注→来源' : '定义→来源→注→示例'}。请保留 JSON 文档。`,
+            message: `${format} 不能保留此术语尾项作者顺序；当前格式固定为${tailOrder.fixedOrderLabel}。请保留 JSON 文档。`,
           })
         }
       }
     }
-    if ((format === 'DOCX' || format === 'HTML') && kind === 'table' && (object.rows as IRTable['rows'] | undefined)?.some(row => row.cells.some(cell => present(cell.columnWidths)))) {
+    if (capabilities.tableColumnWidths === 'validate' && kind === 'table' && (object.rows as IRTable['rows'] | undefined)?.some(row => row.cells.some(cell => present(cell.columnWidths)))) {
       try {
         for (const issue of tableColumnWidthIssues(object as unknown as IRTable)) problems.push({
           code: 'unsupported-output', nodeId: issue.nodeId,
@@ -214,11 +314,11 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
       }
     }
     if (!allowed) { report('kind'); return }
-    if (format === 'XML46687' && shape === 'inline' && (present(object.footnoteRef) || present(object.footnoteDefinition))) {
+    if (capabilities.inlineFootnoteAtomCheck && shape === 'inline' && (present(object.footnoteRef) || present(object.footnoteDefinition))) {
       if (object.text !== '' || present(object.marks) || present(object.style) || present(object.footnote) || present(object.formula) || present(object.image) || (present(object.footnoteRef) && present(object.footnoteDefinition))) report('footnoteRef')
     }
     for (const [key, child] of Object.entries(object)) {
-      if (kind === 'table' && key === 'headerRowCount' && format === 'XML46687'
+      if (kind === 'table' && key === 'headerRowCount' && capabilities.tableHeaderRowCount === 'inferred'
         && typeof child === 'number' && child !== inferredLegacyHeaderRowCount(object.rows)) {
         report(key)
         continue
@@ -233,21 +333,24 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
       }
       if (kind === 'mark' && key === 'type' && !marks.has(String(child))) { report(key); continue }
       if (shape === 'inline' && key === 'formula' && present(child)) {
-        // XML46687 放行（WP8.2 §1.3.3）：纯文本型容器里的行内公式由渲染器报 formula-in-text-only，
-        // 公式是否有可用的 MathML 也由渲染器核对（mathml-missing），所以这里既不查容器也不要求 latex。
-        if (format !== 'XML46687' && (container === undefined || !INLINE_FORMULA_CONTAINERS.has(container))) {
+        // inlineFormula === 'anywhere'（如 XML46687，WP8.2 §1.3.3）：纯文本型容器里的行内公式由渲染器报 formula-in-text-only，
+        // 公式是否有可用的 MathML 也由渲染器核对（mathml-missing），所以这里仅在受限格式下检查容器与 latex。
+        if (capabilities.inlineFormula === 'containers' && (container === undefined || !INLINE_FORMULA_CONTAINERS.has(container))) {
           problems.push({
             code: 'unsupported-output', nodeId: id, path: `${path}.${key}`,
             message: `${format} 暂未支持此位置的行内公式：${path}.${key}${id ? `（节点 ${id}）` : ''}；标题、图表题、术语名、参考文献中暂不支持行内公式。请保留 JSON 文档。`,
           })
           continue
         }
-        const printableFormulaMarks = (format === 'DOCX' || format === 'HTML') &&
-          Array.isArray(object.marks) && object.marks.every(mark => mark.type === 'bold' || mark.type === 'italic')
-        if (present(object.marks) && !printableFormulaMarks) report('marks')
+        const allowedFormulaMarks = capabilities.inlineFormulaAllowedMarks.size > 0 &&
+          Array.isArray(object.marks) &&
+          object.marks.every(mark => Boolean(mark) && typeof mark === 'object'
+            && typeof (mark as { type?: unknown }).type === 'string'
+            && capabilities.inlineFormulaAllowedMarks.has((mark as { type: string }).type))
+        if (present(object.marks) && !allowedFormulaMarks) report('marks')
         if (present(object.footnote)) report('footnote')
         const formula = child as Record<string, unknown>
-        if (format !== 'XML46687' && (typeof formula.latex !== 'string' || formula.latex.trim() === '')) report(`${key}.latex`)
+        if (capabilities.inlineFormulaRequiresLatex && (typeof formula.latex !== 'string' || formula.latex.trim() === '')) report(`${key}.latex`)
       }
       if (shape === 'inline' && key === 'image' && present(child)) {
         if (object.text !== '' && present(object.text)) report('text')
@@ -255,14 +358,14 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
         if (present(object.footnote)) report('footnote')
         if (present(object.formula)) report('formula')
         const image = child as Record<string, unknown>
-        if (format !== 'XML46687' && present(image.size) && image.size !== 'S' && image.size !== 'M' && image.size !== 'L') {
+        if (capabilities.inlineImageSizes && present(image.size) && (typeof image.size !== 'string' || !capabilities.inlineImageSizes.has(image.size))) {
           report('image.size')
         }
       }
-      if ((format === 'HTML' || format === 'DOCX') && kind === 'figure' && (key === 'imageWidth' || key === 'imageHeight') && present(child)) {
+      if (capabilities.figureMeasureUnits && kind === 'figure' && (key === 'imageWidth' || key === 'imageHeight') && present(child)) {
         const measure = child as Record<string, unknown>
         if (typeof measure.value !== 'number' || !Number.isFinite(measure.value) || measure.value <= 0 ||
-          typeof measure.unit !== 'string' || !['px', 'mm', 'cm', 'in', 'pt'].includes(measure.unit)) report(key)
+          typeof measure.unit !== 'string' || !capabilities.figureMeasureUnits.has(measure.unit)) report(key)
       }
       if (key === 'unsupportedContent') continue
       if (key === 'tailOrder') continue
@@ -274,10 +377,8 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
         : (key === 'imageWidth' || key === 'imageHeight') && kind === 'figure' ? 'measure'
         : key === 'image' && shape === 'inline' ? 'inlineImage'
         : 'inline'
-      // XML46687：领域登记的 childShape（没有 kind 的对象类型，如 titlePart/identifier）优先于上面的默认链
-      const childShape = format === 'XML46687'
-        ? XML46687_SHAPE_RULES.find(rule => rule.parent === kind && rule.key === key)?.shape ?? defaultShape
-        : defaultShape
+      // 领域登记的 childShape（没有 kind 的对象类型，如 titlePart/identifier）优先于上面的默认链
+      const childShape = capabilities.shapeRules.find(rule => rule.parent === kind && rule.key === key)?.shape ?? defaultShape
       const childContainer = `${kind}.${key}`
       if (Array.isArray(child)) child.forEach((entry, index) => visit(entry, childShape, `${path}.${key}[${index}]`, id, childContainer))
       else if (child && typeof child === 'object') visit(child, childShape, `${path}.${key}`, id, childContainer)
@@ -288,7 +389,7 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
   // HTML/DOCX replace a marked run's text with one refText. They cannot represent
   // multiple destinations in one run or one reference spanning a hard break.
   // Keep this print-only check narrow; XML and JSON retain their existing paths.
-  if (format === 'HTML' || format === 'DOCX') {
+  if (capabilities.crossRefRunProjectionCheck) {
     for (const issue of findCrossRefRunProjectionIssues(doc)) {
       problems.push({
         code: 'unsupported-output',
@@ -313,8 +414,8 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
     })
   }
 
-  if (format === 'XML46687') for (const issue of resolution.problems) {
-    if (issue.severity === 'error' && ['dangling-footnote','unreferenced-footnote','invalid-footnote'].includes(issue.code)) problems.push({code:'unsupported-output', ...(issue.nodeId !== null ? {nodeId:issue.nodeId} : {}), path:'resolver.problems[footnote]', message:`XML46687 不能输出无效脚注：${issue.message}`})
+  if (capabilities.footnoteResolverCheck) for (const issue of resolution.problems) {
+    if (issue.severity === 'error' && ['dangling-footnote','unreferenced-footnote','invalid-footnote'].includes(issue.code)) problems.push({code:'unsupported-output', ...(issue.nodeId !== null ? {nodeId:issue.nodeId} : {}), path:'resolver.problems[footnote]', message:`${format} 不能输出无效脚注：${issue.message}`})
   }
 
   // WP8.M M-Z-a（设计 §7.1，主导人 2026-10-26）：Resolver 产生的 `unsupported-content` error 一律阻断非 JSON 出口。
