@@ -12,8 +12,7 @@ import { createEditorExtensions } from '../extensions/editorExtensions'
 import { buildDocxBlob } from './docxExporter'
 import { exportSemanticHtml } from './htmlExporter'
 import { exportSemanticJson } from './jsonExporter'
-import { buildXml46687Package } from '@ses/io'
-import { buildPdfExportRequest } from './pdfExporter'
+import { buildPdfExportRequest, buildXml46687Package } from '@ses/io'
 
 function productionDoc(refType?: unknown, includeRefType = true) {
   const attrs: Record<string, unknown> = { targetId: 'chapter-target' }
@@ -71,7 +70,7 @@ describe('production-schema crossRef refType validation', () => {
     expect(() => exportSemanticHtml(doc)).toThrow(UnsupportedOutputError)
     await expect(buildDocxBlob({ pmDoc: doc, createdAt: '2026-10-08T00:00:00.000Z' }))
       .rejects.toBeInstanceOf(UnsupportedOutputError)
-    expect(() => buildPdfExportRequest(doc, {})).toThrow(UnsupportedOutputError)
+    expect(() => buildPdfExportRequest(doc.toJSON() as PMJsonNode, {})).toThrow(UnsupportedOutputError)
     const xmlResult = await buildXml46687Package({ pmDoc: doc.toJSON() as PMJsonNode })
     expect(xmlResult.xml).toBeNull()
     expect(xmlResult.problems).toContainEqual(expect.objectContaining({

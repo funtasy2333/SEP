@@ -104,14 +104,14 @@ it('round-trips formula-note typed refs through the production schema while JSON
     ]))
   }
 
-  for (const format of ['HTML', 'DOCX', 'XML'] as const) {
+  expect(getOutputSupportProblems(returned, 'XML46687')).toEqual([])
+  for (const format of ['HTML', 'DOCX'] as const) {
     expect(getOutputSupportProblems(returned, format)).toEqual(expect.arrayContaining([
       expect.objectContaining({ nodeId: 'formula', path: expect.stringContaining('.notes') }),
     ]))
   }
   expect(JSON.stringify(ir)).toBe(sourceBefore)
 })
-
 
 it('preserves an untyped native cross-reference through the production schema and keeps a figure printable', () => {
   const ir: IRDoc = {

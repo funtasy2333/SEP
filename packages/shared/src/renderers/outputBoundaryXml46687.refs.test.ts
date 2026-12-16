@@ -4,12 +4,12 @@ import { getOutputSupportProblems } from './outputBoundary'
 import { findDeclaredDifference, type Xml46687DeclaredDifference } from './xml46687Boundary'
 import { XML46687_REFS_BOUNDARY } from './xml46687Parts/refs'
 import {
-  asXml, describeDeclared, expectDeclaredDifferences, expectReleased, pathsOf,
+  describeDeclared, expectDeclarationCoverage, expectReleased, pathsOf,
 } from './__tests__/xml46687BoundaryKit'
 
 /**
  * XML46687 输出边界：规范性引用、参考文献、索引域（T2.4c，WP8.2 设计 §1.3.2～§1.3.4）的“逐项正例”。
- * 核心断言（差集恰等于声明集合、永久阻断项）在 `outputBoundaryXml46687.test.ts`；本文件持有 `refs.ts` 登记的声明项：
+ * 核心断言（夹具覆盖声明集合、永久阻断项）在 `outputBoundaryXml46687.test.ts`；本文件持有 `refs.ts` 登记的声明项：
  * `doc.bibliographyTitle`、`doc.index`（含分组/条目 shape）、`normRefList`（kind）、`bibEntry` 的类型化字段（含字段/标识符/外链 shape）。
  */
 
@@ -53,7 +53,7 @@ const INSTALLERS: Record<string, Install> = {
     doc.bibliography.push(bibEntry({ externalLink: { href: 'https://example.org/', title: '提示', target: '_blank', rel: 'noopener', displayText: '在线' } }))
   },
 }
-/** 各声明项在最小文档里触发的（旧 XML 的）问题路径。 */
+/** 最小文档中各声明项的路径。 */
 const PATHS: Record<string, string> = {
   'field:bibliographyTitle': 'doc.bibliographyTitle',
   'kind:normRefList': 'doc.body[1].children[1].kind',
@@ -85,15 +85,13 @@ describe('[M-4.5.3-02] [M-4.4.2.3-02] [M-4.5.4-01] refs.ts 的声明项：均为
   })
 })
 
-describe('逐项正例：最小文档里旧 XML 阻断，XML46687 放行', () => {
+describe('逐项正例：最小文档里 XML46687 放行', () => {
   it.each(OWN.map(declared => [describeDeclared(declared), declared] as const))('[M-4.5.3-02] [M-4.4.2.3-02] [M-4.4.2.3-03] [M-4.4.2.3-04] [M-4.5.3-05] [M-4.5.3-08] [M-4.5.3.1-03] [M-4.5.3.3-02] [M-4.5.4-01] %s', (_title, declared) => {
     const doc = installed(declared)
     expectReleased(doc, declared)
-    expectDeclaredDifferences(doc, [declared])
-    expect(pathsOf(getOutputSupportProblems(doc, 'XML'))).toEqual([PATHS[keyOf(declared)]])
   })
 
-  it('七个声明项同在一份文档里：差集恰为这七项，XML46687 一条都不阻断', () => {
+  it('七个声明项同在一份文档里：XML46687 一条都不阻断', () => {
     const doc = base()
     for (const declared of OWN) INSTALLERS[keyOf(declared)]!(doc)
     // 四个文献声明项各装了一个同 id 的条目；边界不查 id 唯一，这里换成互不相同的 id 以免混淆
@@ -103,18 +101,16 @@ describe('逐项正例：最小文档里旧 XML 阻断，XML46687 放行', () =>
       bibEntry({ id: 'b-c', identifiers: [{ id: 'i1', scheme: 'DOI', value: '10.1/x' }] }),
       bibEntry({ id: 'b-d', externalLink: { href: 'https://example.org/' } }),
     ]
-    const triggered = expectDeclaredDifferences(doc, OWN)
-    expect(triggered.size).toBe(7)
+    expect(expectDeclarationCoverage(doc, OWN)).toEqual(new Set(OWN))
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   })
 })
 
 describe('[M-4.5.4-03] [M-4.5.4-04] [M-4.5.4-05] [M-4.5.4-06] 各层 shape 放行后零问题，且不连带放行未知字段', () => {
-  it('索引的三层（索引、分组、条目）放行后 XML46687 零问题；旧 XML 在 doc.index 一处阻断，不下钻', () => {
+  it('索引的三层（索引、分组、条目）在 XML46687 中均放行', () => {
     const doc = base()
     doc.index = structuredClone(index)
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-    expect(pathsOf(getOutputSupportProblems(doc, 'XML'))).toEqual(['doc.index'])
   })
 
   it.each([
@@ -169,11 +165,11 @@ describe('[M-4.5.4-03] [M-4.5.4-04] [M-4.5.4-05] [M-4.5.4-06] 各层 shape 放�
     expect(pathsOf(getOutputSupportProblems(styled, 'XML46687'))).toEqual(['doc.bibliographyTitle[0].style'])
   })
 
-  it('其余问题与旧 XML 逐字相同：放行只由新结构触发（未知字段两者同样报告）', () => {
+  it('XML46687 精确报告未知字段', () => {
     const plain = base()
     expect(getOutputSupportProblems(plain, 'XML46687')).toEqual([])
     const withUnrelated = base()
     ;(withUnrelated.body[0]!.children[0] as unknown as Record<string, unknown>).extra = '未知'
-    expect(asXml(getOutputSupportProblems(withUnrelated, 'XML46687'))).toEqual(getOutputSupportProblems(withUnrelated, 'XML'))
+    expect(pathsOf(getOutputSupportProblems(withUnrelated, 'XML46687'))).toEqual(['doc.body[0].children[0].extra'])
   })
 })

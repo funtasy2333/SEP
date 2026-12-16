@@ -75,15 +75,13 @@ describe('附录方向：输出边界', () => {
     expect(orientationProblems(landscape, 'DOCX')).toEqual([])
   })
 
-  it('XML 与 GB/T 46687.2 XML 无法表达附录方向：明确报 unsupported-output，不静默丢弃', () => {
-    for (const format of ['XML', 'XML46687'] as const) {
-      const problems = orientationProblems(landscape, format)
-      expect(problems).toHaveLength(1)
-      expect(problems[0]).toMatchObject({ code: 'unsupported-output', nodeId: 'app-b', path: 'doc.appendices[0].orientation' })
-    }
+  it('GB/T 46687.2 XML 无法表达附录方向：明确报 unsupported-output，不静默丢弃', () => {
+    const problems = orientationProblems(landscape, 'XML46687')
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toMatchObject({ code: 'unsupported-output', nodeId: 'app-b', path: 'doc.appendices[0].orientation' })
   })
 
   it('纵向附录在所有格式都不产生方向问题', () => {
-    for (const format of ['HTML', 'DOCX', 'XML', 'XML46687'] as const) expect(orientationProblems(portrait, format)).toEqual([])
+    for (const format of ['HTML', 'DOCX', 'XML46687'] as const) expect(orientationProblems(portrait, format)).toEqual([])
   })
 })

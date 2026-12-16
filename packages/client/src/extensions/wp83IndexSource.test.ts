@@ -21,7 +21,8 @@ describe('WP8.3 索引源文字', () => {
     const result = pmToIr(reopened.toJSON() as PMJsonNode).doc
     expect(result.index?.groups[0]?.entries[0]).toEqual(entry)
     expect(schema.nodeFromJSON(irToPm(result)).toJSON()).toEqual(first.toJSON())
-    for (const format of ['XML', 'HTML', 'DOCX'] as const) {
+    expect(getOutputSupportProblems(result, 'XML46687')).toEqual([])
+    for (const format of ['HTML', 'DOCX'] as const) {
       expect(getOutputSupportProblems(result, format).some(problem => problem.path.includes('index'))).toBe(true)
     }
     const outputDoc = { ...result, meta: completeMeta(), body: result.body.map(chapter => ({ ...chapter, secType: 'scope' as const, title: [{ text: '范围' }] })) }

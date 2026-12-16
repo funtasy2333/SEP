@@ -23,7 +23,8 @@ describe('WP8.3 组节点保存', () => {
     expect(result.doc.unsupportedContent ?? []).toEqual([])
     expect(result.doc.body[0]!.children[0]).toMatchObject(group)
     expect(schema.nodeFromJSON(irToPm(result.doc)).toJSON()).toEqual(first.toJSON())
-    for (const format of ['HTML', 'DOCX', 'XML'] as const) {
+    expect(getOutputSupportProblems(result.doc, 'XML46687')).toEqual([])
+    for (const format of ['HTML', 'DOCX'] as const) {
       expect(getOutputSupportProblems(result.doc, format).some(problem => problem.path.includes('children[0]'))).toBe(true)
     }
     const outputDoc = { ...result.doc, meta: completeMeta(), body: result.doc.body.map(chapter => ({ ...chapter, secType: 'scope' as const, title: [{ text: '范围' }] })) }
