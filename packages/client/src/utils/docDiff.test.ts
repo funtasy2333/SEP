@@ -103,3 +103,42 @@ it('重复前言之间的列表仍在两个容器之间', () => {
   const doc = checkedDoc(foreword('前一段'), list('中间项'), foreword('后一段'))
   expect(docToText(doc)).toBe('[前言]\n  前一段\n\n• 中间项\n[前言]\n  后一段\n')
 })
+
+it.each([
+  ['chapter', [leaf('chapterTitle', '章')]],
+  ['clause', [leaf('clauseTitle', '条')]],
+  ['foreword', []],
+  ['warning', []],
+  ['quoteBlock', []],
+  ['introduction', []],
+  ['appendix', [leaf('appendixLabel', '资料性'), leaf('appendixTitle', '附录')]],
+] as const)('%s 内的普通表格保留位置和单元格修改', (type, titles) => {
+  const build = (text: string) => checkedDoc({
+    type, content: [...titles, leaf('paragraph', '前文'), grid(text), leaf('paragraph', '后文')],
+  })
+  const before = build('修改前')
+  expect(docToText(before)).toMatch(/前文\s+\[表\]\s+\| 修改前 \|\s+后文/)
+  expect(diffDocuments(before, build('修改后')).stats).toMatchObject({ removed: 1, added: 1 })
+})
+
+it('引言中条和段落换位可见，条编号保持不变', () => {
+  const clause = { type: 'clause', content: [leaf('clauseTitle', '标题')] }
+  const paragraph = leaf('paragraph', '段落')
+  const before = checkedDoc({ type: 'introduction', content: [clause, paragraph] })
+  const after = checkedDoc({ type: 'introduction', content: [paragraph, clause] })
+  expect(docToText(before)).toBe('[引言]\n  0.1 标题\n  段落\n')
+  expect(docToText(after)).toBe('[引言]\n  段落\n  0.1 标题\n')
+  expect(diffDocuments(before, after).stats).toMatchObject({ removed: 1, added: 1 })
+})
+
+it.each(['listItem', 'tableCell', 'tableHeader'])('%s 内嵌表的修改只出现一次', type => {
+  const build = (text: string) => {
+    const item = { type, content: [leaf('paragraph', '内容'), grid(text)] }
+    return checkedDoc(type === 'listItem'
+      ? { type: 'bulletList', content: [item] }
+      : { type: 'table', content: [{ type: 'tableRow', content: [item] }] })
+  }
+  const before = build('修改前')
+  expect(docToText(before).match(/修改前/g)).toHaveLength(1)
+  expect(diffDocuments(before, build('修改后')).stats).toMatchObject({ removed: 1, added: 1 })
+})

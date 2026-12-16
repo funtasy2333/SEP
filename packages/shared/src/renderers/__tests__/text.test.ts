@@ -46,3 +46,23 @@ it('保留独立块不改变持久化 IR、缺失 ID、诊断或编号', () => {
   expect({ doc, warnings }).toEqual(original)
   expect(resolve(doc)).toEqual(resolve(original.doc))
 })
+
+it('源投影保留嵌套普通表和引言悬置段，导出诊断、缺失 ID 与编号保持一致', () => {
+  const leaf = (type: string, text: string) => ({ type, content: [{ type: 'text', text }] })
+  const table = { type: 'table', content: [{ type: 'tableRow', content: [
+    { type: 'tableCell', content: [leaf('paragraph', '单元格')] },
+  ] }] }
+  const pm = { type: 'doc', content: [
+    { type: 'introduction', content: [
+      { type: 'clause', content: [leaf('clauseTitle', '标题'), table] },
+      leaf('paragraph', '悬置段'),
+    ] },
+    { type: 'chapter', content: [leaf('chapterTitle', '正文')] },
+  ] }
+  const original = pmToIr(pm)
+  const { doc, warnings, source } = pmToIrWithSource(pm)
+  expect({ doc, warnings }).toEqual(original)
+  expect(doc.unsupportedContent).toContainEqual(expect.objectContaining({ reason: expect.stringContaining('悬置段') }))
+  expect(resolve(doc)).toEqual(resolve(original.doc))
+  expect(renderText(resolve(doc), source)).toMatch(/0\.1 标题\s+\[表\]\s+\| 单元格 \|\s+悬置段\s+1 正文/)
+})

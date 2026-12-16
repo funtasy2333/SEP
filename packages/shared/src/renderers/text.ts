@@ -64,12 +64,12 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
   }
 
   function children(nodes: IRChapterChild[], indent = ''): string[] {
-    return nodes.flatMap(block).map(line => indent + line)
+    return (source?.children.get(nodes) ?? nodes).flatMap(block).map(line => indent + line)
   }
 
   // 列项、注和示例共用首段同行、后续块缩进的规则。
   function labeled(marker: string, nodes: IRChapterChild[]): string[] {
-    const [first, ...rest] = nodes
+    const [first, ...rest] = source?.children.get(nodes) ?? nodes
     return first?.kind === 'paragraph'
       ? [marker + text(first.content), ...children(rest, '  ')]
       : [marker, ...children(nodes, '  ')]

@@ -113,12 +113,15 @@ export type TextSection =
 /** 编辑器中会被语义转换归一化的原文，仅供需要原始排版的投影使用，不写入持久化 IR。 */
 export class PmSourceDetails {
   sections: TextSection[] = []
+  // 仅为含有 IR 无法表示的子块的容器保留原序列，缺失或重复的 nodeId 不影响定位。
+  children = new WeakMap<IRClauseChild[], IRClauseChild[]>()
   lists = new Map<NodeId, { ordered: boolean; start: number }>()
   descriptions = new Map<NodeId, { content: IRInline[]; hasWhereList: boolean }>()
 }
 
 class Ctx {
   source?: PmSourceDetails
+  extra?: Ctx
 
   warnings: string[] = []
   unsupportedContent: IRUnsupportedContent[] = []
@@ -595,13 +598,14 @@ function convertStarterList(node: PMJsonNode, ctx: Ctx): IRList {
     const content: (IRParagraph | IRList)[] = []
     for (const child of li.content ?? []) {
       if (child.type === 'paragraph' || child.type === 'stdParagraph') {
-        content.push({ kind: 'paragraph', id: ctx.id(child), content: convertInlines(child.content, ctx) })
+        appendChild(content, child, ctx, { kind: 'paragraph', id: ctx.id(child), content: convertInlines(child.content, ctx) })
       } else if (child.type === 'bulletList' || child.type === 'orderedList') {
-        content.push(convertStarterList(child, ctx))
+        appendChild(content, child, ctx, convertStarterList(child, ctx))
       } else if (child.type === 'stdList') {
-        content.push(convertStdList(child, ctx))
+        appendChild(content, child, ctx, convertStdList(child, ctx))
       } else {
         ctx.unknown(child.type, '列表项', child)
+        appendChild(content, child, ctx, null)
       }
     }
     items.push({ id: itemId, content })
@@ -783,12 +787,12 @@ function convertTableCellBlocks(
       const nodeId = child.attrs?.nodeId
       const id =
         typeof nodeId === 'string' && nodeId.length > 0 ? nodeId : `${cellId}.p${seq}`
-      out.push({ kind: 'paragraph', id, content: convertInlines(child.content, ctx) })
+      appendChild(out, child, ctx, { kind: 'paragraph', id, content: convertInlines(child.content, ctx) })
     } else if (child.type === 'table' || child.type === 'stdTable') {
       ctx.unsupportedContent.push({ nodeId: typeof child.attrs?.nodeId === 'string' ? child.attrs.nodeId : null, path: ctx.path(child, '表格单元格'), nodeType: child.type, reason: '当前IR/新国标交换模型不支持嵌套表格' })
+      appendChild(out, child, ctx, null)
     } else {
-      const block = convertBlock(child, ctx, '表格单元格')
-      if (block) out.push(block)
+      appendChild(out, child, ctx, convertBlock(child, ctx, '表格单元格'))
     }
     seq += 1
   }
@@ -1273,8 +1277,7 @@ function convertBlock(node: PMJsonNode, ctx: Ctx, where: string): IRBlock | null
 function convertBlocks(content: PMJsonNode[] | undefined, ctx: Ctx, where: string): IRBlock[] {
   const out: IRBlock[] = []
   for (const node of content ?? []) {
-    const block = convertBlock(node, ctx, where)
-    if (block) out.push(block)
+    appendChild(out, node, ctx, convertBlock(node, ctx, where))
   }
   return out
 }
@@ -1430,6 +1433,32 @@ function convertTbxLangSet(node: PMJsonNode, ctx: Ctx): IRTermLanguageSet {
 
 // ----- 章 / 条 / 附录 -----
 
+/** 已转换的块直接复用。仅对语义 IR 舍弃的块使用独立上下文，隔离 ID 和诊断。 */
+function appendChild<T extends IRClauseChild>(
+  out: T[], node: PMJsonNode, ctx: Ctx, block: T | null,
+): void {
+  const projected = ctx.source?.children.get(out)
+  if (block) {
+    out.push(block)
+    projected?.push(block)
+  } else if (ctx.source) {
+    const blocks = sourceBlocks(node, ctx.extra ?? ctx)
+    if (!blocks.length) return
+    if (projected) projected.push(...blocks)
+    else ctx.source.children.set(out, [...out, ...blocks])
+  }
+}
+
+function convertClauseChild(node: PMJsonNode, ctx: Ctx, where: string): IRClauseChild | IRTermEntry[] | null {
+  if (node.type === 'clause') return convertClause(node, ctx)
+  if (node.type === 'termDef') {
+    const entries: IRTermEntry[] = []
+    convertTermDef(node, ctx, entries)
+    return entries
+  }
+  return convertBlock(node, ctx, where)
+}
+
 function convertClauseChildren(
   content: PMJsonNode[] | undefined,
   ctx: Ctx,
@@ -1439,16 +1468,10 @@ function convertClauseChildren(
   const out: IRClauseChild[] = []
   for (const node of content ?? []) {
     if (skipTypes.includes(node.type)) continue
-    if (node.type === 'clause') {
-      out.push(convertClause(node, ctx))
-    } else if (node.type === 'termDef') {
-      const entries: IRTermEntry[] = []
-      convertTermDef(node, ctx, entries)
-      out.push(...entries)
-    } else {
-      const block = convertBlock(node, ctx, where)
-      if (block) out.push(block)
-    }
+    const child = convertClauseChild(node, ctx, where)
+    if (Array.isArray(child)) {
+      for (const entry of child) appendChild(out, node, ctx, entry)
+    } else appendChild(out, node, ctx, child)
   }
   return out
 }
@@ -1488,15 +1511,23 @@ function convertClause(node: PMJsonNode, ctx: Ctx): IRClause {
  * 多个引言容器合并时，后一个容器里的块同样排在前一个容器的条之后，按同一规则诊断。
  */
 function convertIntroduction(node: PMJsonNode, doc: IRDoc, ctx: Ctx): void {
+  const children: IRClauseChild[] | undefined = ctx.source && []
+  if (children) ctx.source?.sections.push({ kind: 'introduction', children })
   for (const child of node.content ?? []) {
     if (child.type === 'clause') {
       const clauses = doc.front.introductionClauses ?? []
-      clauses.push(convertClause(child, ctx))
+      const clause = convertClause(child, ctx)
+      clauses.push(clause)
+      children?.push(clause)
       doc.front.introductionClauses = clauses
       continue
     }
     const block = convertBlock(child, ctx, '引言')
-    if (!block) continue
+    if (!block) {
+      if (ctx.extra) children?.push(...sourceBlocks(child, ctx.extra))
+      continue
+    }
+    children?.push(block)
     if (doc.front.introductionClauses?.length) {
       ctx.unsupportedContent.push({
         nodeId: typeof child.attrs?.nodeId === 'string' ? child.attrs.nodeId : null,
@@ -2066,7 +2097,7 @@ export function pmToIrWithSource(pmDoc: PMJsonNode) {
   return { ...convertDocument(pmDoc, ctx), source: ctx.source }
 }
 
-/** 仅为比较保留编辑器允许、标准文档顶层不支持的块；不参与文档的诊断、ID 分配与编号。 */
+/** 仅为比较保留编辑器允许、当前 IR 容器不支持的块；不参与文档的诊断、ID 分配与编号。 */
 function sourceBlocks(node: PMJsonNode, ctx: Ctx): IRClauseChild[] {
   if (node.type === 'table') {
     return [convertStdTable({ type: 'stdTable', content: [{ type: 'tableCaption' }, node] }, ctx)]
@@ -2081,8 +2112,11 @@ function sourceBlocks(node: PMJsonNode, ctx: Ctx): IRClauseChild[] {
     const text = keys.map(key => strAttr(node.attrs, key)).filter(Boolean).join(' · ')
     return text ? [wrapParagraph(ctx.id(node), 'field', [{ text }])] : []
   }
-  const blocks = convertClauseChildren([node], ctx, '独立块', [])
-  if (blocks.length || !node.content?.length) return blocks
+  const block = convertClauseChild(node, ctx, '独立块')
+  if (Array.isArray(block)) {
+    if (block.length) return block
+  } else if (block) return [block]
+  if (!node.content?.length) return []
 
   // 独立的元数据、TBX、索引等字段组没有块级 IR。按字段保留行内内容，避免父子重复输出。
   const runs = convertInlines(node.content, ctx)
@@ -2133,6 +2167,7 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
   let sawBibliography = false
   const extra = ctx.source && new Ctx()
   if (extra) {
+    ctx.extra = extra
     extra.source = ctx.source
     extra.missingPrefix = '__source-'
   }
@@ -2161,26 +2196,22 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
         }
         break
       case 'foreword': {
-        const start = doc.front.foreword.length
         if (sawForeword) {
           ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '前言'), nodeType: node.type, reason: '多个foreword容器合并后无法保留原容器边界' })
-          doc.front.foreword.push(...convertBlocks(node.content, ctx, '前言'))
-        } else doc.front.foreword = convertBlocks(node.content, ctx, '前言')
+        }
+        const blocks = convertBlocks(node.content, ctx, '前言')
+        if (sawForeword) doc.front.foreword.push(...blocks)
+        else doc.front.foreword = blocks
         sawForeword = true
-        sections?.push({ kind: 'foreword', children: doc.front.foreword.slice(start) })
+        sections?.push({ kind: 'foreword', children: ctx.source?.children.get(blocks) ?? blocks.slice() })
         break
       }
       case 'introduction': {
-        const start = doc.front.introduction.length
-        const clauseStart = doc.front.introductionClauses?.length ?? 0
         if (sawIntroduction) {
           ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '引言'), nodeType: node.type, reason: '多个introduction容器合并后无法保留原容器边界' })
         }
         convertIntroduction(node, doc, ctx)
         sawIntroduction = true
-        sections?.push({ kind: 'introduction', children: [
-          ...doc.front.introduction.slice(start), ...doc.front.introductionClauses?.slice(clauseStart) ?? [],
-        ] })
         break
       }
       case 'chapter':
