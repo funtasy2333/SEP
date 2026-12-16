@@ -1,11 +1,10 @@
 // @vitest-environment happy-dom
 import { getSchema } from '@tiptap/core'
-import { importXml46687 } from '@ses/io'
+import { buildPdfExportRequest, importXml46687 } from '@ses/io'
 import { irMetaFromDocumentMeta, type PMJsonNode } from '@ses/shared'
 import { describe, expect, it } from 'vitest'
 import { createEditorExtensions } from '../extensions/editorExtensions'
 import { prepareDocxInput } from './docxExporter'
-import { buildPdfExportRequest } from './pdfExporter'
 import { prepareXmlImportDocumentUpdate } from './xmlDocumentMeta'
 
 const OLD_META = {
@@ -127,7 +126,7 @@ describe('GB/T 46687.2 XML 导入后的 DocumentMeta 同步', () => {
       issuer: '旧发布机构',
     })
 
-    const pdf = buildPdfExportRequest(printNode, irMetaFromDocumentMeta(update.meta))
+    const pdf = buildPdfExportRequest(printNode.toJSON() as PMJsonNode, irMetaFromDocumentMeta(update.meta))
     expect(pdf.docTitle).toBe('新地方标准名称')
     expect(pdf.filename).toBe('新地方标准名称')
     expect(pdf.html).toContain('新地方标准名称')

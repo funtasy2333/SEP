@@ -3,7 +3,7 @@
  * WP9.2e：PDF 请求构建与语义 HTML 导出迁入 @ses/io 后，client 输出与迁移前逐项相同的对照测试。
  *
  * 下面的 legacy* 函数是迁移前 client 实现的原样拷贝（extractToc 仍用浏览器 DOMParser，这里由 happy-dom 提供），
- * 作为对照基准；被测对象是 client 现在的薄壳（调用 @ses/io，目次提取不依赖 DOMParser）。
+ * 作为对照基准；被测对象是 @ses/io 的 buildPdfExportRequest 与 client 的 htmlExporter（目次提取不依赖 DOMParser）。
  * 语义 JSON 的对照由 jsonExporter.test.ts 的字节级 golden 承担。
  */
 import { readFileSync } from 'node:fs'
@@ -11,7 +11,7 @@ import { resolve as resolvePath } from 'node:path'
 import { getSchema } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { describe, expect, it } from 'vitest'
-import { extractPdfTocTargets } from '@ses/io'
+import { buildPdfExportRequest, extractPdfTocTargets, type PdfExportRequest, type PdfTocTarget } from '@ses/io'
 import {
   irMetaFromDocumentMeta,
   pmToIr,
@@ -23,7 +23,6 @@ import {
 import { fullRendererFixture } from '../../../shared/src/renderers/__tests__/fullRendererFixture'
 import { createEditorExtensions } from '../extensions/editorExtensions'
 import { exportSemanticHtml } from './htmlExporter'
-import { buildPdfExportRequest, type PdfExportRequest, type PdfTocTarget } from './pdfExporter'
 
 // ---------- 迁移前实现（原样拷贝，仅改名） ----------
 
@@ -226,9 +225,10 @@ describe('迁移前后 client 输出一致（对照迁移前实现）', () => {
 
     it.each(META_CASES)('buildPdfExportRequest（%s）：html、toc、docTitle、filename 全部相同', (_metaName, meta) => {
       const node = makeNode()
-      const before = JSON.stringify(node.toJSON())
-      expect(buildPdfExportRequest(node, meta)).toEqual(legacyBuildPdfExportRequest(node, meta))
-      expect(JSON.stringify(node.toJSON())).toBe(before)
+      const pmJson = node.toJSON() as PMJsonNode
+      const before = JSON.stringify(pmJson)
+      expect(buildPdfExportRequest(pmJson, meta)).toEqual(legacyBuildPdfExportRequest(node, meta))
+      expect(JSON.stringify(pmJson)).toBe(before)
     })
 
     it('exportSemanticHtml：字符串逐字相同', () => {
@@ -239,7 +239,7 @@ describe('迁移前后 client 输出一致（对照迁移前实现）', () => {
 
   it('正文较短且只到二级条时，目次保留分区和转义文本并只列到章', () => {
     const node = nodeOf(specialCharsDoc('范围 & "A" <b>', '条 > 款', '附 <录>'))
-    const { html, toc } = buildPdfExportRequest(node, {})
+    const { html, toc } = buildPdfExportRequest(node.toJSON() as PMJsonNode, {})
     expect(toc).toEqual([
       { target: 'front_foreword', text: '前言', division: 'front' },
       { target: 'front_intro', text: '引言', division: 'front' },
