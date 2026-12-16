@@ -1,14 +1,6 @@
 /**
  * WP8.M G3 输出边界：figure.legend（M-8.5-01～06）、IRInline.image（M-8.3-02）、figure.examples（M-8.4-03）
  * 与 figure.notes（M-8.2-11）。
- *
- * 设计 §7.1：图例、图中示例、行内图本阶段只做模型、Schema 与显示，HTML、DOCX、XML、XML46687 四种格式都报
- * unsupported-output（由既有机制自动生效：figure 字段表、inline 字段表都不含它们，BASE_FIELDS 不改）；
- * figure.notes 是唯一的“新放行”（渲染器早已支持），四种格式的边界都不报，HTML 与 DOCX 另有渲染回归（wp8mG3Render.test.ts）。
- *
- * WP8.2 T2.4b：XML46687 自此放行图例、图中示例、行内图与文档级资源目录（`XML46687_FIGURES_BOUNDARY`，已声明差异），
- * 渲染器写成 fig/legend、fig 内的 non-normative-example、inline-graphic；HTML、DOCX、旧 XML 的阻断断言**保持不变**
- * （下面 `BLOCKING_FORMATS`），XML46687 的断言改为“放行且已声明”。放行后的输出见 xml46687.figures.test.ts。
  */
 
 import { describe, expect, it } from 'vitest'
@@ -20,9 +12,9 @@ import {
 import { getOutputSupportProblems, type OutputBoundaryFormat } from '../outputBoundary'
 import { findDeclaredDifference } from '../xml46687Boundary'
 
-const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML', 'XML46687']
+const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML46687']
 /** 仍阻断 G3 内容的格式（XML46687 自 WP8.2 T2.4b 起放行）。 */
-const BLOCKING_FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML']
+const BLOCKING_FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX']
 
 /** 只含一章、一幅图的最小文档，便于逐项断言路径。 */
 function docWith(figure: IRFigure, extra: IRParagraph[] = []): IRDoc {
@@ -38,10 +30,10 @@ function docWith(figure: IRFigure, extra: IRParagraph[] = []): IRDoc {
 
 const paths = (doc: IRDoc, format: OutputBoundaryFormat) => getOutputSupportProblems(doc, format).map(problem => problem.path)
 
-describe('[M-8.5-01] 输出边界：figure.legend 四种格式都报 unsupported-output', () => {
+describe('[M-8.5-01] 输出边界：figure.legend HTML、DOCX 报 unsupported-output', () => {
   const figure = g3Figure('b-fig', '图', { legend: g3Legend('b-legend', '图例', legendItem('b-lg-1', '1', '主电路')) })
 
-  it('HTML、DOCX、旧 XML 每种格式恰报一条，路径是 figure.legend，带图的节点 id 与格式名', () => {
+  it('HTML、DOCX 每种格式恰报一条，路径是 figure.legend，带图的节点 id 与格式名', () => {
     for (const format of BLOCKING_FORMATS) {
       const problems = getOutputSupportProblems(docWith(figure), format)
       expect(problems.map(problem => problem.path), format).toEqual(['doc.body[0].children[0].legend'])
@@ -51,13 +43,12 @@ describe('[M-8.5-01] 输出边界：figure.legend 四种格式都报 unsupported
     }
   })
 
-  it('XML46687 自 WP8.2 T2.4b 起放行图例（已声明差异），旧 XML 仍阻断', () => {
+  it('XML46687 自 WP8.2 T2.4b 起放行图例（已声明差异）', () => {
     expect(getOutputSupportProblems(docWith(figure), 'XML46687')).toEqual([])
     expect(findDeclaredDifference(docWith(figure), 'doc.body[0].children[0].legend')).toMatchObject({ kind: 'field', name: 'legend', task: 'T2.4b' })
-    expect(getOutputSupportProblems(docWith(figure), 'XML').map(problem => problem.path)).toEqual(['doc.body[0].children[0].legend'])
   })
 
-  it('空数组 / 缺省的图例不报（present 判定）；去掉图例后四种格式都没有问题', () => {
+  it('空数组 / 缺省的图例不报（present 判定）；去掉图例后三种格式都没有问题', () => {
     for (const format of FORMATS) expect(paths(docWith(g3Figure('b-fig', '图')), format), format).toEqual([])
   })
 
@@ -77,10 +68,10 @@ describe('[M-8.5-01] 输出边界：figure.legend 四种格式都报 unsupported
   })
 })
 
-describe('[M-8.4-03] 输出边界：figure.examples 四种格式都报 unsupported-output', () => {
+describe('[M-8.4-03] 输出边界：figure.examples HTML、DOCX 报 unsupported-output', () => {
   const figure = g3Figure('b-fig', '图', { examples: [g3Example('b-ex', { text: '图中示例。' })] })
 
-  it('HTML、DOCX、旧 XML 每种格式恰报一条，路径是 figure.examples；XML46687 自 WP8.2 T2.4b 起放行（已声明差异）', () => {
+  it('HTML、DOCX 每种格式恰报一条，路径是 figure.examples；XML46687 自 WP8.2 T2.4b 起放行（已声明差异）', () => {
     for (const format of BLOCKING_FORMATS) {
       const problems = getOutputSupportProblems(docWith(figure), format)
       expect(problems.map(problem => problem.path), format).toEqual(['doc.body[0].children[0].examples'])
@@ -90,7 +81,7 @@ describe('[M-8.4-03] 输出边界：figure.examples 四种格式都报 unsupport
     expect(findDeclaredDifference(docWith(figure), 'doc.body[0].children[0].examples')).toMatchObject({ kind: 'field', name: 'examples', task: 'T2.4b' })
   })
 
-  it('空 examples 数组不报；与 notes 并存时（HTML、DOCX、旧 XML）只有 examples 被报，notes 仍放行；XML46687 两者都放行', () => {
+  it('空 examples 数组不报；与 notes 并存时（HTML、DOCX）只有 examples 被报，notes 仍放行；XML46687 两者都放行', () => {
     for (const format of FORMATS) {
       expect(paths(docWith(g3Figure('b-fig', '图', { examples: [] })), format), format).toEqual([])
       const both = g3Figure('b-fig', '图', { notes: [g3Note('b-n', { text: '注' })], examples: [g3Example('b-ex', { text: '例' })] })
@@ -99,23 +90,16 @@ describe('[M-8.4-03] 输出边界：figure.examples 四种格式都报 unsupport
   })
 })
 
-describe('[M-8.3-02] 输出边界：IRInline.image 仅旧 XML 报 unsupported-output，HTML、DOCX 与 XML46687 放行', () => {
-  it('段落内的行内图：旧 XML 每个图一条，路径是 content[n].image；HTML、DOCX、XML46687 放行', () => {
+describe('[M-8.3-02] 输出边界：IRInline.image 在三种格式均放行', () => {
+  it('段落内多个行内图均放行', () => {
     const doc = docWith(g3Figure('b-fig', '图'), [para('b-p', { text: '见' }, inlineImage({ size: 'M' }), { text: '与' }, inlineImage())])
-    const problems = getOutputSupportProblems(doc, 'XML')
-    expect(problems.map(problem => problem.path)).toEqual([
-      'doc.body[0].children[0].content[1].image', 'doc.body[0].children[0].content[3].image',
-    ])
-    expect(problems[0]).toMatchObject({ code: 'unsupported-output', nodeId: 'b-p' })
-    expect(problems[0]!.message).toContain('XML')
     for (const format of ['HTML', 'DOCX', 'XML46687'] as const) {
       expect(getOutputSupportProblems(doc, format), format).toEqual([])
     }
     expect(findDeclaredDifference(doc, 'doc.body[0].children[0].content[1].image')).toMatchObject({ kind: 'field', name: 'image', task: 'T2.4b' })
   })
 
-  it('列项、注、单元格里的行内图在旧 XML 中同样被报（不会因为嵌套较深而漏报）；HTML、DOCX、XML46687 一个也不报', () => {
-    expect(paths(g3IrDoc(), 'XML').filter(path => path.endsWith('.image'))).toHaveLength(6) // 范围章 1 + 资源图段 2 + 列项 1 + 注 1 + 单元格 1
+  it('列项、注、单元格里的行内图均放行', () => {
     for (const format of ['HTML', 'DOCX', 'XML46687'] as const) {
       expect(paths(g3IrDoc(), format).filter(path => path.endsWith('.image')), format).toEqual([])
     }
@@ -134,7 +118,7 @@ describe('[M-8.3-02] 输出边界：IRInline.image 仅旧 XML 报 unsupported-ou
 })
 
 describe('[M-8.2-11] 输出边界：figure.notes 放行（唯一的新放行，渲染器早已支持）', () => {
-  it('图注不论一条还是多条，四种格式的边界都没有问题', () => {
+  it('图注不论一条还是多条，三种格式的边界都没有问题', () => {
     const one = g3Figure('b-fig', '图', { notes: [g3Note('b-n1', { text: '图注。' })] })
     const two = g3Figure('b-fig', '图', { notes: [g3Note('b-n1', { text: '图注一。' }), g3Note('b-n2', { text: '图注二。' })] })
     for (const format of FORMATS) {
@@ -143,9 +127,8 @@ describe('[M-8.2-11] 输出边界：figure.notes 放行（唯一的新放行，�
     }
   })
 
-  it('图注内的内容走既有字段表：注内行内图仅旧 XML 报，HTML、DOCX、XML46687 放行', () => {
+  it('图注内的内容走既有字段表：注内行内图在 HTML、DOCX、XML46687 放行', () => {
     const figure = g3Figure('b-fig', '图', { notes: [g3Note('b-n1', { text: '图注。' }, inlineImage())] })
-    expect(paths(docWith(figure), 'XML')).toEqual(['doc.body[0].children[0].notes[0].content[0].content[1].image'])
     for (const format of ['HTML', 'DOCX', 'XML46687'] as const) {
       expect(paths(docWith(figure), format), format).toEqual([])
     }
@@ -158,18 +141,18 @@ describe('[M-8.2-11] 输出边界：figure.notes 放行（唯一的新放行，�
     }
   })
 
-  it('完整 G3 文档：HTML、DOCX 因 legend / examples 被阻断，行内图放行；旧 XML 仍阻断 image；XML46687 全部放行', () => {
+  it('完整 G3 文档：HTML、DOCX 阻断 legend / examples，三种格式均放行行内图', () => {
     expect(paths(g3IrDoc(), 'XML46687')).toEqual([])
     for (const format of BLOCKING_FORMATS) {
       const reported = paths(g3IrDoc(), format)
       expect(reported.some(path => path.endsWith('.legend')), format).toBe(true)
       expect(reported.some(path => path.endsWith('.examples')), format).toBe(true)
-      expect(reported.some(path => path.endsWith('.image')), format).toBe(format === 'XML')
+      expect(reported.some(path => path.endsWith('.image')), format).toBe(false)
       expect(reported.some(path => path.includes('.notes')), format).toBe(false)
     }
   })
 
-  it('图 1 的内容（图例 + 注 + 示例）在 HTML、DOCX、旧 XML 下各只因图例、示例被报，注没有被报；XML46687 全部放行', () => {
+  it('图 1 的内容（图例 + 注 + 示例）在 HTML、DOCX 下各只因图例、示例被报，注没有被报；XML46687 全部放行', () => {
     for (const format of BLOCKING_FORMATS) {
       expect(paths(docWith(g3Figure1()), format).sort(), format).toEqual(['doc.body[0].children[0].examples', 'doc.body[0].children[0].legend'])
     }

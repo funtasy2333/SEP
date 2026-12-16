@@ -4,12 +4,12 @@ import { getOutputSupportProblems } from './outputBoundary'
 import { findDeclaredDifference, type Xml46687DeclaredDifference } from './xml46687Boundary'
 import { XML46687_TERMS_BOUNDARY } from './xml46687Parts/terms'
 import {
-  asXml, describeDeclared, expectDeclaredDifferences, expectReleased, pathsOf,
+  describeDeclared, expectDeclarationCoverage, expectReleased, pathsOf,
 } from './__tests__/xml46687BoundaryKit'
 
 /**
  * XML46687 输出边界：术语与缩略语域（T2.4c，WP8.2 设计 §1.3.2～§1.3.4）的“逐项正例”。
- * 核心断言（差集恰等于声明集合、永久阻断项）在 `outputBoundaryXml46687.test.ts`；本文件持有 `terms.ts` 登记的声明项：
+ * 核心断言（夹具覆盖声明集合、永久阻断项）在 `outputBoundaryXml46687.test.ts`；本文件持有 `terms.ts` 登记的声明项：
  * `termEntry.subjectField`、`termEntry.languageSets`（含各层 shape）、`defList`（kind）。
  */
 
@@ -70,19 +70,16 @@ function expectedPath(declared: Xml46687DeclaredDifference): string {
   return declared.kind === 'kind' ? 'doc.body[0].children[0].kind' : `doc.body[0].children[0].${declared.name}`
 }
 
-describe('逐项正例：最小文档里旧 XML 阻断，XML46687 放行', () => {
+describe('逐项正例：最小文档里 XML46687 放行', () => {
   it.each(OWN.map(declared => [describeDeclared(declared), declared] as const))('[M-9.2.9-01] [M-9.2.1-06] [M-9.2.1-07] [M-10.1.4-01] %s', (_title, declared) => {
     const doc = installed(declared)
     expectReleased(doc, declared)
-    expectDeclaredDifferences(doc, [declared])
-    expect(pathsOf(getOutputSupportProblems(doc, 'XML'))).toEqual([expectedPath(declared)])
   })
 
-  it('三个声明项同在一份文档里：差集恰为这三项，XML46687 一条都不阻断', () => {
+  it('三个声明项同在一份文档里：XML46687 一条都不阻断', () => {
     const doc = docWith()
     for (const declared of OWN) INSTALLERS[keyOf(declared)]!(doc)
-    const triggered = expectDeclaredDifferences(doc, OWN)
-    expect(triggered.size).toBe(3)
+    expect(expectDeclarationCoverage(doc, OWN)).toEqual(new Set(OWN))
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   })
 })
@@ -91,8 +88,6 @@ describe('[M-9.2.1-06] 各层 shape 放行后零问题，且不连带放行未�
   it('languageSets 的四层（语言集、术语组、术语变体、术语描述符）放行后 XML46687 零问题；描述符的数据字段 kind 不被当成节点 kind', () => {
     const doc = docWith(entry({ languageSets }))
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-    // 对照：描述符里的行内 mark（bold）走 inline shape，同样零问题；旧 XML 在 languageSets 一处阻断，不下钻
-    expect(pathsOf(getOutputSupportProblems(doc, 'XML'))).toEqual(['doc.body[0].children[0].languageSets'])
   })
 
   it.each([
@@ -106,12 +101,9 @@ describe('[M-9.2.1-06] 各层 shape 放行后零问题，且不连带放行未�
     expect(pathsOf(getOutputSupportProblems(doc, 'XML46687'))).toEqual([path])
   })
 
-  it('termEntry.nestedEntries 仍被阻断（D-T-09 永久阻断，不随 languageSets 放行）；与旧 XML 逐字相同', () => {
+  it('termEntry.nestedEntries 仍被阻断（D-T-09 永久阻断，不随 languageSets 放行）', () => {
     const doc = docWith(entry({ languageSets, nestedEntries: [entry({ id: 'child' })] }))
     expect(pathsOf(getOutputSupportProblems(doc, 'XML46687'))).toEqual(['doc.body[0].children[0].nestedEntries'])
-    expect(asXml(getOutputSupportProblems(doc, 'XML46687'))).toEqual(
-      getOutputSupportProblems(doc, 'XML').filter(problem => problem.path.endsWith('.nestedEntries')),
-    )
   })
 
   it('语言集里的 tailOrder（languageSet 项）仍按既有规则校验：顺序数组无效时 XML46687 阻断，有效时放行', () => {

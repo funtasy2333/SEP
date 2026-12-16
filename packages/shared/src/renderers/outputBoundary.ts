@@ -17,7 +17,7 @@ export interface OutputSupportProblem {
 }
 
 /** 输出边界检查的目标格式。 */
-export type OutputBoundaryFormat = 'DOCX' | 'HTML' | 'XML' | 'XML46687'
+export type OutputBoundaryFormat = 'DOCX' | 'HTML' | 'XML46687'
 
 /** Shared field contract of every format. New authoring fields must not vanish silently. */
 const BASE_FIELDS: Record<string, ReadonlySet<string>> = Object.fromEntries(Object.entries({
@@ -67,26 +67,17 @@ const GROUP_G1: Readonly<Record<string, readonly string[]>> = {
   normRef: ['kind', 'id', 'entryType', 'ref', 'title', 'content'],
 }
 
-/*
- * WP8.M G3（设计 §7.1）：图例 figure.legend（M-8.5-01～06）、图中示例 figure.examples（M-8.4-03）
- * 本阶段只做模型、Schema 与显示，HTML、DOCX、旧 XML 报 unsupported-output；行内图 IRInline.image（M-8.3-02）
- * 在 HTML、DOCX、XML46687 中放行，仅旧 XML 报 unsupported-output（测试：wp8mG3Boundary.test.ts）。
- * figure.notes（M-8.2-11）是 BASE_FIELDS.figure 早有的字段，HTML 与 DOCX 渲染器早已逐条输出，随 PM 现可保存而首次到达渲染器，
- * 无需改动本表（回归：wp8mG3Render.test.ts）；旧 XML 序列化器曾不输出图中注，已于 WP8.4 移除。
+/**
+ * 附录整体横页（#75）：HTML/PDF、DOCX 按横页排版。GB/T 46687.2 的 `app` 没有方向属性，
+ * 无法表达，按本表的通则报 unsupported-output，不静默丢弃（改回纵向即可导出 XML）。
  */
-
+const APPENDIX_PRINT_FIELDS = ['orientation'] as const
 /**
  * Fields a format consumes in addition to BASE_FIELDS (kind -> extra fields).
  * BASE_FIELDS 中不存在的 kind 视为该格式新放行的整个 kind（缺省不在表内的 kind 一律报 unsupported-output）。
  */
-const NO_EXTRA_FIELDS: Readonly<Record<string, readonly string[]>> = {}
-/**
- * 附录整体横页（#75）：HTML/PDF、DOCX 按横页排版。GB/T 46687.2 的 `app` 与旧 XML 都没有方向属性，
- * 无法表达，按本表的通则报 unsupported-output，不静默丢弃（改回纵向即可导出 XML）。
- */
-const APPENDIX_PRINT_FIELDS = ['orientation'] as const
 const EXTRA_FIELDS: Record<OutputBoundaryFormat, Readonly<Record<string, readonly string[]>>> = {
-  // WP8.M §7.1 本阶段排版，仅 HTML、DOCX 放行；XML46687 留给 WP8.2：
+  // HTML、DOCX 排版字段；XML46687 的字段由各领域文件登记。
   // - termEntry.subjectField（M-9.2.9-01，G5）：定义前输出“〈领域〉”；
   // - front.introductionClauses（M-4.3.4-02/03，G6）：引言中的条（0.1…）按条标题排版；
   // - defList（M-10.1.4-01/-03/-04/-05，G2）：缩略语表，缩略语在前、释义在后同一行，中间是全角冒号（渲染时添加，不入 IR）。
@@ -94,13 +85,10 @@ const EXTRA_FIELDS: Record<OutputBoundaryFormat, Readonly<Record<string, readonl
   // - 规范性引用文件清单（M-4.4.2.3-02/-03/-04，G1）：新 kind normRefList / normRef，按 10.3.4 排版；
   // - doc.bibliographyTitle（M-4.5.3-02，G1）：自定义参考文献标题替换默认标题。
   // - list.continueNumbering（issue #70）：继续前一列项编号，HTML 写计数器起点、DOCX 写编号实例的 startOverride；
-  //   旧 XML 序列化器按每个列表从头编号、不能表达接续，继续阻断（不静默改号）；XML46687 由 blocks.ts 登记（label 写接续后的序号）。
+  //   XML46687 由 blocks.ts 登记（label 写接续后的序号）。
   // - inline.image / inlineImage（M-8.3-02，G3）：段落内行内图（含表格单元格、列项、注、示例内的段落），HTML/PDF 与 DOCX 排版输出。
   DOCX: { meta: PRINT_META_FIELDS, cell: ['columnWidths'], appendix: APPENDIX_PRINT_FIELDS, termEntry: ['subjectField'], front: ['introductionClauses'], defList: DEF_LIST_FIELDS, ...GROUP_G1, doc: ['bibliographyTitle'], list: ['continueNumbering'], inline: ['image'], inlineImage: INLINE_IMAGE_FIELDS, figure: ['imageWidth', 'imageHeight'], measure: ['value', 'unit'] },
   HTML: { meta: PRINT_META_FIELDS, cell: ['columnWidths'], appendix: APPENDIX_PRINT_FIELDS, termEntry: ['subjectField'], front: ['introductionClauses'], defList: DEF_LIST_FIELDS, ...GROUP_G1, doc: ['bibliographyTitle'], list: ['continueNumbering'], inline: ['image'], inlineImage: INLINE_IMAGE_FIELDS, figure: ['imageWidth', 'imageHeight'], measure: ['value', 'unit'] },
-  XML: NO_EXTRA_FIELDS,
-  // XML46687 比 XML 多放行的字段/kind/mark 由各领域文件登记（renderers/xml46687Parts/*.ts 的 XML46687_*_BOUNDARY），
-  // 汇总在 xml46687Boundary.ts；XML46687_DECLARED_DIFFERENCES 逐项列出差异，outputBoundaryXml46687.test.ts 据此断言。
   XML46687: XML46687_EXTRA_FIELDS,
 }
 
@@ -114,13 +102,13 @@ function buildFields(format: OutputBoundaryFormat): Record<string, ReadonlySet<s
   return merged
 }
 const FIELDS_BY_FORMAT: Record<OutputBoundaryFormat, Record<string, ReadonlySet<string>>> = {
-  DOCX: buildFields('DOCX'), HTML: buildFields('HTML'), XML: buildFields('XML'), XML46687: buildFields('XML46687'),
+  DOCX: buildFields('DOCX'), HTML: buildFields('HTML'), XML46687: buildFields('XML46687'),
 }
 // WP8.M §7.1 / D-M-07：正文标准引用 mark（stdRef、mixedCitation，M-10.2-01/-02、M-10.1.7-01）本阶段在 HTML、DOCX
-// 按普通文本输出；旧 XML 不放行。XML46687 的 mark 集合 = MARKS 加 xml46687Boundary 汇总的 mark（WP8.2 §1.3.3）。
+// 按普通文本输出。XML46687 的 mark 集合 = MARKS 加 xml46687Boundary 汇总的 mark（WP8.2 §1.3.3）。
 const PRINT_MARKS = new Set([...MARKS, 'stdRef', 'mixedCitation'])
 const XML46687_MARKS = new Set([...MARKS, ...XML46687_EXTRA_MARKS])
-const MARKS_BY_FORMAT: Record<OutputBoundaryFormat, ReadonlySet<string>> = { DOCX: PRINT_MARKS, HTML: PRINT_MARKS, XML: MARKS, XML46687: XML46687_MARKS }
+const MARKS_BY_FORMAT: Record<OutputBoundaryFormat, ReadonlySet<string>> = { DOCX: PRINT_MARKS, HTML: PRINT_MARKS, XML46687: XML46687_MARKS }
 /**
  * 对象的 `kind` 字段是数据而不是节点 kind 的 shape：mark（`variable` 的 `kind`）恒如此，其余由领域登记
  * （如 `IRIdentifierPart.kind`）。不排除它们，带 `kind` 的数据字段会被当成“kind 为某某的节点”而整体误报。
@@ -129,8 +117,6 @@ const PLAIN_KIND_SHAPES: ReadonlySet<string> = new Set(['mark', ...XML46687_PLAI
 
 function fieldsFor(format: OutputBoundaryFormat): Record<string, ReadonlySet<string>> { return FIELDS_BY_FORMAT[format] }
 function marksFor(format: OutputBoundaryFormat): ReadonlySet<string> { return MARKS_BY_FORMAT[format] }
-/** XML-family formats share the legacy-XML header-row check. */
-function isXmlFormat(format: OutputBoundaryFormat): boolean { return format === 'XML' || format === 'XML46687' }
 
 function present(value: unknown): boolean {
   return value !== undefined && value !== null && value !== ''
@@ -227,21 +213,12 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
           message:`${format} 不能映射表格列宽：${error instanceof Error ? error.message : String(error)}。请保留 JSON 文档。`})
       }
     }
-    // 小写罗马列项（WP8.M G7，M-5.7-04）：只有旧 XML（format==='XML'）阻断——旧序列化器会把它降为阿拉伯数字（toXmlListType），
-    // 导出后 i) 变成 1)，属静默降级。XML46687 放行（GB/T 46687.2 5.7.2 有 roman-lower，WP8.2 消费）；HTML/DOCX 已真排。
-    // 这是 XML 与 XML46687 在字段表之外唯一有意的分叉，outputBoundaryXml46687.test.ts 把它列为已知例外。
-    if (format === 'XML' && kind === 'list' && object.listType === 'roman') {
-      problems.push({
-        code: 'unsupported-output', nodeId: id, path: `${path}.listType`,
-        message: `XML 不能输出罗马列项：旧 XML 序列化器会把它降为阿拉伯数字，改变列项编号：${path}.listType${id ? `（节点 ${id}）` : ''}。请保留 JSON 文档，或导出 HTML/DOCX。`,
-      })
-    }
     if (!allowed) { report('kind'); return }
     if (format === 'XML46687' && shape === 'inline' && (present(object.footnoteRef) || present(object.footnoteDefinition))) {
       if (object.text !== '' || present(object.marks) || present(object.style) || present(object.footnote) || present(object.formula) || present(object.image) || (present(object.footnoteRef) && present(object.footnoteDefinition))) report('footnoteRef')
     }
     for (const [key, child] of Object.entries(object)) {
-      if (kind === 'table' && key === 'headerRowCount' && isXmlFormat(format)
+      if (kind === 'table' && key === 'headerRowCount' && format === 'XML46687'
         && typeof child === 'number' && child !== inferredLegacyHeaderRowCount(object.rows)) {
         report(key)
         continue
@@ -256,9 +233,8 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
       }
       if (kind === 'mark' && key === 'type' && !marks.has(String(child))) { report(key); continue }
       if (shape === 'inline' && key === 'formula' && present(child)) {
-        // 旧 XML 一律阻断；XML46687 放行（WP8.2 §1.3.3）：纯文本型容器里的行内公式由渲染器报 formula-in-text-only，
+        // XML46687 放行（WP8.2 §1.3.3）：纯文本型容器里的行内公式由渲染器报 formula-in-text-only，
         // 公式是否有可用的 MathML 也由渲染器核对（mathml-missing），所以这里既不查容器也不要求 latex。
-        if (format === 'XML') { report(key); continue }
         if (format !== 'XML46687' && (container === undefined || !INLINE_FORMULA_CONTAINERS.has(container))) {
           problems.push({
             code: 'unsupported-output', nodeId: id, path: `${path}.${key}`,
@@ -274,15 +250,13 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
         if (format !== 'XML46687' && (typeof formula.latex !== 'string' || formula.latex.trim() === '')) report(`${key}.latex`)
       }
       if (shape === 'inline' && key === 'image' && present(child)) {
-        if (format !== 'XML') {
-          if (object.text !== '' && present(object.text)) report('text')
-          if (present(object.marks)) report('marks')
-          if (present(object.footnote)) report('footnote')
-          if (present(object.formula)) report('formula')
-          const image = child as Record<string, unknown>
-          if (format !== 'XML46687' && present(image.size) && image.size !== 'S' && image.size !== 'M' && image.size !== 'L') {
-            report('image.size')
-          }
+        if (object.text !== '' && present(object.text)) report('text')
+        if (present(object.marks)) report('marks')
+        if (present(object.footnote)) report('footnote')
+        if (present(object.formula)) report('formula')
+        const image = child as Record<string, unknown>
+        if (format !== 'XML46687' && present(image.size) && image.size !== 'S' && image.size !== 'M' && image.size !== 'L') {
+          report('image.size')
         }
       }
       if ((format === 'HTML' || format === 'DOCX') && kind === 'figure' && (key === 'imageWidth' || key === 'imageHeight') && present(child)) {

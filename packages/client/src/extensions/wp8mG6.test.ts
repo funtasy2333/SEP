@@ -3,7 +3,7 @@
  * WP8.M G6：引言中的条（docs/wp8.m/design.md §3.6、§4.6；矩阵 M-4.3.4-02、M-4.3.4-03；约定 C-S-10、X-05、R-7）。
  *
  * 四类用例：Schema、往返（PM→IR→PM）、HTML 往返、保存重开（Editor + replaceEditorDocument + exportSemanticJson）；
- * 外加输出边界（HTML/DOCX/XML/XML46687）与显示（编辑器编号投影、大纲）。生产 Schema 对引言不做改动：
+ * 外加输出边界（HTML/DOCX/XML46687）与显示（编辑器编号投影、大纲）。生产 Schema 对引言不做改动：
  * `introduction` 的内容表达式 `block+` 本来就含 `clause`，缺的只是 pmToIr / irToPm 的映射。
  */
 
@@ -155,7 +155,7 @@ describe('[M-4.3.4-02][M-4.3.4-03] 往返：生产 PM → pmToIr → Resolver �
     expect(doc.unsupportedContent![0]).toMatchObject({ nodeId: 'g6-hanging', nodeType: 'stdParagraph' })
     expect(doc.unsupportedContent![0]!.reason).toContain('悬置段')
     expect(doc.front.introduction.map(block => block.id)).toEqual(['g6-hanging'])
-    for (const format of ['HTML', 'DOCX', 'XML', 'XML46687'] as OutputBoundaryFormat[]) {
+    for (const format of ['HTML', 'DOCX', 'XML46687'] as OutputBoundaryFormat[]) {
       expect(getOutputSupportProblems(doc, format).some(problem => problem.nodeId === 'g6-hanging'), format).toBe(true)
     }
     expect(() => irToPm(doc)).toThrow()
@@ -263,17 +263,11 @@ describe('[M-4.3.4-02][M-4.3.4-03] 保存重开：Editor + replaceEditorDocument
   })
 })
 
-describe('[M-4.3.4-02] 输出边界：HTML、DOCX、XML46687 放行，XML 阻断（来自生产 PM）', () => {
+describe('[M-4.3.4-02] 输出边界：HTML、DOCX、XML46687 放行（来自生产 PM）', () => {
   const { doc } = pmToIr(schema.nodeFromJSON(createG6Fixture()).toJSON() as PMJsonNode)
 
   it.each([['HTML', []], ['DOCX', []]] as const)('%s：没有 unsupported-output', (format, expected) => {
     expect(getOutputSupportProblems(doc, format)).toEqual(expected)
-  })
-
-  it('XML：unsupported-output 指向 front.introductionClauses', () => {
-    const problems = getOutputSupportProblems(doc, 'XML')
-    expect(problems.map(problem => problem.path)).toEqual(['doc.front.introductionClauses'])
-    expect(problems[0]).toMatchObject({ code: 'unsupported-output' })
   })
 
   // WP8.2 T2.4a-1：XML46687 放行引言条（写成 sec_0.<n>），并登记为已声明差异

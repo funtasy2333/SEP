@@ -7,7 +7,7 @@
  *   1. Schema、IR 原生版本一致（shared 的 wp8mFixtures.ts）；
  *   2. 总往返：生产 Schema → PM → IR → PM → 保存重开（Editor + replaceEditorDocument）→ exportSemanticJson，两轮后 JSON 相等，Resolver 无 error；
  *   3. HTML 往返（DOMSerializer / DOMParser）；
- *   4. 输出边界：HTML、DOCX、XML、XML46687 与设计 §3.4 表 + §7.1 逐项一致；
+ *   4. 输出边界：HTML、DOCX、XML46687 与设计 §3.4 表 + §7.1 逐项一致；
  *   5. 把 §7.1 暂不排版的结构（图例、图中示例、行内图、列宽、边框样式）剥掉后，文档能真实渲染 HTML 与 DOCX。
  */
 
@@ -16,7 +16,7 @@ import { Editor } from '@tiptap/vue-3'
 import { DOMParser, DOMSerializer } from '@tiptap/pm/model'
 import { describe, expect, it } from 'vitest'
 import {
-  XML46687_DECLARED_DIFFERENCES, findDeclaredDifference, getOutputSupportProblems, irToPm, pmToIr, renderDocx, renderHtml, resolve,
+  getOutputSupportProblems, irToPm, pmToIr, renderDocx, renderHtml, resolve,
   type IRDoc, type OutputBoundaryFormat, type OutputSupportProblem, type PMJsonNode,
 } from '@ses/shared'
 import { replaceEditorDocument } from '../utils/editorDocument'
@@ -27,7 +27,7 @@ import { createWp8mFixture, WP8M_NEW_MARK_TYPES, WP8M_NEW_NODE_TYPES } from './_
 
 const extensions = createEditorExtensions()
 const schema = getSchema(extensions)
-const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML', 'XML46687']
+const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML46687']
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
@@ -397,67 +397,14 @@ describe('[M-Z] 输出边界：全要素文档的 getOutputSupportProblems 与�
     expect(problemsOf(format).some(problem => /introductionClauses|bibliographyTitle|subjectField|\.kind$|marks\[\d+\]\.type/.test(problem.path))).toBe(false)
   })
 
-  it('XML：G1（清单、两种 mark、标题）、G2（缩略语表）、G5（领域）、G6（引言条）、G3、G8 全部阻断；罗马列项因旧序列化器降级为数字也阻断', () => {
-    const paths = problemsOf('XML').map(problem => problem.path.replace(/^doc\./, ''))
-    for (const pattern of [
-      /^front\.introductionClauses$/, /^bibliographyTitle$/, /\.kind$/, /\.subjectField$/, /marks\[\d+\]\.type$/,
-      /\.image$/, /\.legend$/, /\.examples$/, /\.columns$/, /\.style$/, /^resources$/, /\.listType$/,
-    ]) expect(paths.some(path => pattern.test(path)), String(pattern)).toBe(true)
-    // 清单与缩略语表两种新 kind 各被阻断
-    const kinds = problemsOf('XML').filter(problem => problem.path.endsWith('.kind')).map(problem => problem.nodeId)
-    expect(kinds).toEqual(expect.arrayContaining(['g1-nrl', 'g2-list', 'g2-list-clause', 'g2-list-app']))
-    // 每个罗马列项各一条（正文列表与示例块内的列表）
-    expect(problemsOf('XML').filter(problem => problem.path.endsWith('.listType')).map(problem => problem.nodeId)).toEqual(['g7-l-roman', 'g7-e2-l'])
-    // figure.notes 与多块注 / 示例在 XML 字段表内放行
-    expect(paths.some(path => path.endsWith('.notes'))).toBe(false)
-    expect(problemsOf('XML').some(problem => ['g7-n2', 'g7-e2', 'g7-fw-note', 'g7-t1-note'].includes(problem.nodeId ?? ''))).toBe(false)
-  })
-
-  // WP8.2 T2.4a-1：XML46687 不再与 XML 一致。差集（XML 阻断而 XML46687 放行）必须逐条落在 XML46687_DECLARED_DIFFERENCES 内，
-  // XML46687 不得比 XML 多阻断，共同阻断的问题逐条相同。差集是计算值，T2.4b / T2.4c 再放行字段时本测试无需修改。
-  const keyOf = (problem: OutputSupportProblem) => `${problem.nodeId ?? '-'} ${problem.path}`
-  const differenceOf = () => {
-    const xml = problemsOf('XML')
-    const xml46687 = problemsOf('XML46687')
-    const xmlKeys = new Set(xml.map(keyOf))
-    const nextKeys = new Set(xml46687.map(keyOf))
-    return {
-      xml, xml46687,
-      onlyXml: xml.filter(problem => !nextKeys.has(keyOf(problem))),
-      onlyNew: xml46687.filter(problem => !xmlKeys.has(keyOf(problem))),
-      common: xml.filter(problem => nextKeys.has(keyOf(problem))),
-    }
-  }
-
-  it('XML46687 与 XML 的差集恰等于已声明差异（XML46687_DECLARED_DIFFERENCES，计算值）：不比 XML 多阻断，共同阻断的逐条相同', () => {
-    const { xml46687, onlyXml, onlyNew, common } = differenceOf()
-    expect(XML46687_DECLARED_DIFFERENCES.length).toBeGreaterThan(0)
-    expect(onlyNew).toEqual([])
-    expect(onlyXml.length).toBeGreaterThan(0)
-    for (const problem of onlyXml) expect(findDeclaredDifference(doc, problem.path), `${keyOf(problem)} 应是已声明差异`).toBeDefined()
-    // 共同阻断的问题：nodeId 与路径相同，消息只差格式名
-    const strip = (problem: OutputSupportProblem) => ({ nodeId: problem.nodeId, path: problem.path })
-    expect(xml46687.map(strip)).toEqual(common.map(strip))
-    expect(xml46687.map(problem => problem.message)).toEqual(common.map(problem => problem.message.replace(/^XML /, 'XML46687 ')))
-  })
-
-  it('差集里包含旧 XML 阻断的两个罗马列项（XML46687 的 roman-lower 自 T2.4a-1 起消费），且每个罗马列项都被声明项覆盖', () => {
-    const { onlyXml } = differenceOf()
-    const roman = onlyXml.filter(problem => problem.path.endsWith('.listType'))
-    expect(roman.map(problem => problem.nodeId)).toEqual(['g7-l-roman', 'g7-e2-l'])
-    for (const problem of roman) expect(findDeclaredDifference(doc, problem.path)).toMatchObject({ kind: 'field', name: 'listType' })
-    expect(problemsOf('XML46687').some(problem => problem.path.endsWith('.listType'))).toBe(false)
-  })
-
   it('没有 unsupportedContent 或 Resolver unsupported-content error 带来的额外阻断：每种格式都没有 resolver 来源的问题', () => {
     for (const format of FORMATS) expect(problemsOf(format).some(problem => problem.path.startsWith('resolver.')), format).toBe(false)
   })
 
-  it('四种格式的问题数量（回归基线）：HTML 15、DOCX 15、XML 与 XML46687 之差恰为被声明差异覆盖的问题数（计算值）', () => {
+  it('HTML、DOCX 仅阻断 G3、G8 的未支持结构，XML46687 全部放行', () => {
     expect(problemsOf('HTML')).toHaveLength(G3_BLOCKED.length + G8_BLOCKED.length)
     expect(problemsOf('DOCX')).toHaveLength(G3_BLOCKED.length + G8_BLOCKED.length)
-    const covered = problemsOf('XML').filter(problem => findDeclaredDifference(doc, problem.path) !== undefined)
-    expect(problemsOf('XML').length - problemsOf('XML46687').length).toBe(covered.length)
+    expect(problemsOf('XML46687')).toEqual([])
   })
 })
 
@@ -490,13 +437,10 @@ describe('[M-Z] 真实渲染：去掉 §7.1 暂不排版的结构后，HTML（sc
   const { labels } = resolve(stripped)
   const docxOptions = { formulaOmml: {}, images: {}, stage: 'approval_draft' as const, createdAt: '2026-10-26T08:00:00.000Z' }
 
-  it('剥离后 HTML、DOCX 没有任何 unsupported-output；旧 XML 仍因 G1/G2/G5/G6 的新结构阻断；XML46687 的阻断是 XML 的子集', () => {
+  it('剥离后各格式均无 unsupported-output', () => {
     expect(getOutputSupportProblems(stripped, 'HTML')).toEqual([])
     expect(getOutputSupportProblems(stripped, 'DOCX')).toEqual([])
-    expect(getOutputSupportProblems(stripped, 'XML').length).toBeGreaterThan(0)
-    // WP8.2 逐步放行：XML46687 阻断的路径都是 XML 也阻断的（随 T2.4b / T2.4c 放行而减少，不在这里钉数量）
-    const xmlPaths = new Set(getOutputSupportProblems(stripped, 'XML').map(problem => problem.path))
-    for (const problem of getOutputSupportProblems(stripped, 'XML46687')) expect(xmlPaths.has(problem.path), problem.path).toBe(true)
+    expect(getOutputSupportProblems(stripped, 'XML46687')).toEqual([])
   })
 
   it.each(['screen', 'print'] as const)('HTML %s：各组结构都按 §7.1 排版', variant => {

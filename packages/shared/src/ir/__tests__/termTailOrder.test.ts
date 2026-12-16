@@ -70,7 +70,7 @@ describe('术语尾项显式顺序校验', () => {
     expect(resolve(doc).problems).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'unsupported-content', nodeId: 'term-main', severity: 'error' }),
     ]))
-    for (const format of ['DOCX', 'HTML', 'XML'] as const) {
+    for (const format of ['DOCX', 'HTML', 'XML46687'] as const) {
       expect(getOutputSupportProblems(doc, format)).toContainEqual(expect.objectContaining({
         code: 'unsupported-output', nodeId: 'term-main', path: 'doc.body[0].children[0].tailOrder',
       }))
@@ -90,7 +90,7 @@ describe('术语尾项显式顺序校验', () => {
     const doc = docWithTerm(term)
     const docxProblems = getOutputSupportProblems(doc, 'DOCX')
     const htmlProblems = getOutputSupportProblems(doc, 'HTML')
-    const xmlProblems = getOutputSupportProblems(doc, 'XML')
+    const xmlProblems = getOutputSupportProblems(doc, 'XML46687')
     expect(docxProblems.some(problem => problem.path.endsWith('.tailOrder'))).toBe(false)
     expect(htmlProblems).toContainEqual(expect.objectContaining({ nodeId: 'term-main', path: 'doc.body[0].children[0].tailOrder' }))
     expect(xmlProblems.some(problem => problem.path.endsWith('.tailOrder'))).toBe(false)

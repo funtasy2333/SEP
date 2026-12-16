@@ -15,25 +15,12 @@ import {
   type Xml46687DeclaredDifference,
 } from './xml46687Boundary'
 import {
-  asXml, boundaryDifference, describeDeclared, expectDeclaredDifferences, expectReleased, pathsOf,
+  describeDeclared, expectDeclarationCoverage, pathsOf,
 } from './__tests__/xml46687BoundaryKit'
 import type { IRDoc, IRInline, IRMark, IRParagraph } from '../ir/types'
 
 /**
  * XML46687 输出边界（WP8.2 设计 §1.3.2～§1.3.4）。
- *
- * 旧版本的前提是“XML46687 与 XML 完全一致，唯一例外是罗马列项”。WP8.2 逐步放行后这句话不再成立，**不能**靠放宽断言
- * （例如把 `toEqual` 改成 `toContain`）来过关，所以改成显式的**差异集合**断言：
- *
- * 1. 常量 `XML46687_DECLARED_DIFFERENCES`（导出自 shared 的 `xml46687Boundary.ts`，由各领域文件里的分段常量拼成）穷举
- *    XML46687 比 XML 多放行的全部字段/kind/mark 类型；
- * 2. 差集（XML 阻断而 XML46687 不阻断）里每一条都落在某个已声明差异内；XML46687 不得比 XML 多阻断；
- *    已声明的项必须被真正触发——新增放行而不登记，或登记了却没有真正放行，测试都失败；
- * 3. 逐项正例（`it.each`，本文件覆盖 `task: 'T2.4a'` 的声明项；T2.4b/T2.4c 在各自的 `outputBoundaryXml46687.<域>.test.ts` 里覆盖自己的）；
- * 4. 仍阻断清单：行内样式、`figure.groups`、`termEntry.nestedEntries` 等永久阻断项，路径精确；
- * 5. 未声明差异的问题与 XML 逐字相同（只把格式名统一）。
- *
- * 差集一律是**计算值**，不写死个数。
  */
 
 const base = (): IRDoc => ({
@@ -219,36 +206,35 @@ describe('[M-4.3.2-30] XML46687_DECLARED_DIFFERENCES：导出自 shared，登记
   })
 })
 
-describe('XML46687 输出边界：差集恰等于声明集合（计算值）', () => {
-  it('富文档（既有的 WP6 扩展字段、元数据与行内数据）：差集每条都已声明，XML46687 不比 XML 多阻断；共同阻断的问题逐条相同', () => {
+describe('XML46687 输出边界：声明项覆盖', () => {
+  it('富文档覆盖提出单位、归口单位，边界检查不修改输入', () => {
     const doc = richDoc()
     const before = JSON.stringify(doc)
-    expect(getOutputSupportProblems(doc, 'XML').length).toBeGreaterThan(10)
-    const triggered = expectDeclaredDifferences(doc, [])
+    expect(getOutputSupportProblems(doc, 'XML46687').length).toBeGreaterThan(0)
+    const triggered = expectDeclarationCoverage(doc, [])
     // 既有富文档里至少触发了提出单位、归口单位这两项
     expect([...triggered].map(entry => entry.name)).toEqual(expect.arrayContaining(['proposer', 'technicalCommittee']))
     expect(JSON.stringify(doc)).toBe(before)
   })
 
-  it('T2.4a 放行项的富文档：全部 T2.4a 声明项都被触发，差集没有任何未声明的项，XML46687 一条都不阻断', () => {
+  it('T2.4a 放行项的富文档：全部 T2.4a 声明项都被触发，XML46687 一条都不阻断', () => {
     const doc = releasedDoc()
-    const triggered = expectDeclaredDifferences(doc, OWN)
+    const triggered = expectDeclarationCoverage(doc, OWN)
     expect([...triggered].filter(entry => entry.task === 'T2.4a')).toHaveLength(OWN.length)
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-    expect(getOutputSupportProblems(doc, 'XML').length).toBeGreaterThanOrEqual(OWN.length)
   })
 
-  it.each(OWN.map(entry => [describeDeclared(entry), entry] as const))('逐项正例 [%s]：最小文档里 XML 阻断，XML46687 放行', (_title, entry) => {
+  it.each(OWN.map(entry => [describeDeclared(entry), entry] as const))('逐项正例 [%s]：最小文档里 XML46687 放行', (_title, entry) => {
     const doc = installedDoc(entry)
-    expectReleased(doc, entry)
     const paired = ['footnoteRef','footnoteDefinition'].includes(entry.name) ? OWN.filter(x => ['footnoteRef','footnoteDefinition'].includes(x.name)) : [entry]
-    expectDeclaredDifferences(doc, paired)
+    expectDeclarationCoverage(doc, paired)
+    expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   })
 
-  it('新增放行而不登记会被发现：把一个已放行的字段从声明集合里去掉，差集断言失败', () => {
+  it('声明集合能区分 proposer 与未登记路径', () => {
     const doc = installedDoc(OWN.find(entry => entry.name === 'proposer')!)
-    const problem = boundaryDifference(doc).onlyXml[0]!
-    expect(findDeclaredDifference(doc, problem.path)?.name).toBe('proposer')
+    const path = 'doc.meta.proposer'
+    expect(findDeclaredDifference(doc, path)?.name).toBe('proposer')
     // 对照：没有声明项能覆盖一个“假想的”路径
     expect(findDeclaredDifference(doc, 'doc.meta.notDeclared')).toBeUndefined()
   })
@@ -281,7 +267,7 @@ describe('差异对照函数（describeBoundaryDifference / findDeclaredDifferen
   })
 })
 
-describe('XML46687 输出边界：既有检查与 XML 保持一致', () => {
+describe('XML46687 输出边界：阻断路径和格式专属检查', () => {
   it('富文档确实覆盖了各类阻断，永久阻断项在 XML46687 下仍精确报出', () => {
     const found = pathsOf(getOutputSupportProblems(richDoc(), 'XML46687'))
     for (const expected of [
@@ -303,7 +289,6 @@ describe('XML46687 输出边界：既有检查与 XML 保持一致', () => {
   it('消息中使用的是调用时传入的格式名', () => {
     const problems = getOutputSupportProblems(richDoc(), 'XML46687')
     expect(problems.some(problem => problem.message.includes('XML46687'))).toBe(true)
-    expect(getOutputSupportProblems(richDoc(), 'XML').some(problem => problem.message.includes('XML46687'))).toBe(false)
   })
 
   it('仅属于 DOCX 的检查（上下标并存）与仅属于 HTML/DOCX 的检查（多 crossRef、crossRef 换行）不对 XML46687 生效', () => {
@@ -317,14 +302,13 @@ describe('XML46687 输出边界：既有检查与 XML 保持一致', () => {
     expect(paths(getOutputSupportProblems(richDoc(), 'HTML'))).toContain('doc.body[0].children[0].content[4].text')
   })
 
-  it('打印元数据 proposer/technicalCommittee：HTML/DOCX 放行；XML46687 自 T2.4a-1 起放行（已声明），旧 XML 阻断；applicant 各格式一致', () => {
+  it('打印元数据 proposer/technicalCommittee：HTML/DOCX 放行；XML46687 自 T2.4a-1 起放行（已声明）；applicant 各格式一致', () => {
     for (const field of ['proposer', 'technicalCommittee'] as const) {
       const doc = base()
       doc.meta[field] = '单位'
       expect(getOutputSupportProblems(doc, 'HTML')).toEqual([])
       expect(getOutputSupportProblems(doc, 'DOCX')).toEqual([])
       expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-      expect(paths(getOutputSupportProblems(doc, 'XML'))).toEqual([`doc.meta.${field}`])
       expect(findDeclaredDifference(doc, `doc.meta.${field}`)).toMatchObject({ kind: 'field', name: field })
       doc.meta[field] = ''
       expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
@@ -332,29 +316,23 @@ describe('XML46687 输出边界：既有检查与 XML 保持一致', () => {
     const doc = base()
     doc.meta.applicant = '起草单位'
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-    expect(getOutputSupportProblems(doc, 'XML')).toEqual([])
   })
 
-  it('单元格列宽仅 DOCX 放行；XML46687 在领域放行（T2.4b 的声明项）之前与 XML 一样阻断', () => {
+  it('单元格列宽在 DOCX 和 XML46687 放行', () => {
     const doc = pushChild(base(), {
       kind: 'table', id: 'width-table', caption: [], orientation: 'portrait', headerRowCount: 0, notes: [],
       rows: [{ id: 'r', cells: [{ id: 'c', colspan: 1, rowspan: 1, header: false, columnWidths: [70], content: [] }] }],
     })
-    const path = 'doc.body[0].children[1].rows[0].cells[0].columnWidths'
     expect(getOutputSupportProblems(doc, 'DOCX')).toEqual([])
-    expect(paths(getOutputSupportProblems(doc, 'XML'))).toEqual([path])
-    // 差异只由声明集合决定：登记了 columnWidths 才放行，否则与 XML 相同
-    const declared = XML46687_DECLARED_DIFFERENCES.some(entry => entry.name === 'columnWidths')
-    expect(paths(getOutputSupportProblems(doc, 'XML46687'))).toEqual(declared ? [] : [path])
+    expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   })
 
-  it('headerRowCount 仅在与旧表头推断一致时放行（与 XML 相同），一致时无问题', () => {
+  it('headerRowCount 仅在与旧表头推断一致时放行，一致时无问题', () => {
     const mismatch = pushChild(base(), {
       kind: 'table', id: 'mixed', caption: [], orientation: 'portrait', headerRowCount: 1, notes: [],
       rows: [{ id: 'row', cells: [{ id: 'cell', colspan: 1, rowspan: 1, header: false, content: [] }] }],
     })
     expect(paths(getOutputSupportProblems(mismatch, 'XML46687'))).toEqual(['doc.body[0].children[1].headerRowCount'])
-    expect(asXml(getOutputSupportProblems(mismatch, 'XML46687'))).toEqual(getOutputSupportProblems(mismatch, 'XML'))
     expect(getOutputSupportProblems(mismatch, 'HTML')).toEqual([])
     const consistent = pushChild(base(), {
       kind: 'table', id: 'consistent', caption: [], orientation: 'portrait', headerRowCount: 1, notes: [],
@@ -363,13 +341,10 @@ describe('XML46687 输出边界：既有检查与 XML 保持一致', () => {
     expect(getOutputSupportProblems(consistent, 'XML46687')).toEqual([])
   })
 
-  it('干净文档、类型错误的引用、合法的类型化引用：二者结论一致', () => {
+  it('干净文档、类型错误的引用、合法的类型化引用：分别校验', () => {
     const clean = base()
     const typedMismatch = setParagraph(base(), [{ text: '图引用', marks: [{ type: 'crossRef', targetId: 'chapter', targetKind: 'figure' }] }])
     const typedOk = setParagraph(base(), [{ text: '章引用', marks: [{ type: 'crossRef', targetId: 'chapter', targetKind: 'chapter' }] }])
-    for (const doc of [clean, typedMismatch, typedOk]) {
-      expect(asXml(getOutputSupportProblems(doc, 'XML46687'))).toEqual(getOutputSupportProblems(doc, 'XML'))
-    }
     expect(getOutputSupportProblems(clean, 'XML46687')).toEqual([])
     expect(getOutputSupportProblems(typedOk, 'XML46687')).toEqual([])
     expect(paths(getOutputSupportProblems(typedMismatch, 'XML46687'))).toEqual(['resolver.problems[dangling-typed-ref]'])
@@ -385,29 +360,26 @@ describe('XML46687 输出边界：既有检查与 XML 保持一致', () => {
     expect(() => assertOutputSupported(releasedDoc(), 'XML46687')).not.toThrow()
   })
 
-  it('罗马列项（roman-lower，[M-5.7-04]）：旧 XML 阻断（旧序列化器降为阿拉伯数字），XML46687 放行并登记为已声明差异', () => {
+  it('罗马列项（roman-lower，[M-5.7-04]）：XML46687 放行并登记为已声明差异', () => {
     const minimal = pushChild(base(), {
       kind: 'list', id: 'only-roman', listType: 'roman',
       items: [{ id: 'only-roman-i', content: [{ kind: 'paragraph', id: 'only-roman-i.p0', content: [{ text: '项' }] }] }],
     })
-    expect(paths(getOutputSupportProblems(minimal, 'XML'))).toEqual(['doc.body[0].children[1].listType'])
-    expect(getOutputSupportProblems(minimal, 'XML')[0]).toMatchObject({ code: 'unsupported-output', nodeId: 'only-roman' })
     expect(getOutputSupportProblems(minimal, 'XML46687')).toEqual([])
     expect(getOutputSupportProblems(minimal, 'HTML')).toEqual([])
     expect(getOutputSupportProblems(minimal, 'DOCX')).toEqual([])
-    expect(() => assertOutputSupported(minimal, 'XML')).toThrow(UnsupportedOutputError)
     expect(() => assertOutputSupported(minimal, 'XML46687')).not.toThrow()
     expect(findDeclaredDifference(minimal, 'doc.body[0].children[1].listType')).toMatchObject({ kind: 'field', name: 'listType' })
   })
 
-  it('OutputBoundaryFormat 四个取值都可传入，旧的三个取值保持原样', () => {
-    const formats: OutputBoundaryFormat[] = ['DOCX', 'HTML', 'XML', 'XML46687']
+  it('OutputBoundaryFormat 三个取值均可传入', () => {
+    const formats: OutputBoundaryFormat[] = ['DOCX', 'HTML', 'XML46687']
     for (const format of formats) expect(getOutputSupportProblems(base(), format)).toEqual([])
   })
 })
 
 /** 仍阻断清单：永久阻断（丢弃会改变内容含义，或有用户已定决议），XML46687 精确报出路径。 */
-const XML46687_STILL_BLOCKED: ReadonlyArray<{ name: string; build: () => IRDoc; paths: string[]; xmlAlsoBlocksReleased?: true }> = [
+const XML46687_STILL_BLOCKED: ReadonlyArray<{ name: string; build: () => IRDoc; paths: string[] }> = [
   {
     name: '行内样式（颜色、字号……）：D-S-06，5.1 只允许七种格式',
     build: () => setParagraph(base(), [{ text: '红字', style: { color: '#ff0000' } } as IRInline]),
@@ -440,24 +412,20 @@ const XML46687_STILL_BLOCKED: ReadonlyArray<{ name: string; build: () => IRDoc; 
     name: '带 marks 的行内公式：公式 run 不得同时带 marks',
     build: () => setParagraph(base(), [{ text: '', marks: [{ type: 'bold' }], formula: { id: 'f-marked', latex: 'x' } }]),
     paths: ['doc.body[0].children[0].content[0].marks'],
-    xmlAlsoBlocksReleased: true,
   },
   {
     name: '行内样式即使与已放行的 mark 同在一个 run 上',
     build: () => setParagraph(base(), [{ text: '粗红', marks: [{ type: 'strike' }], style: { color: '#f00' } } as IRInline]),
     paths: ['doc.body[0].children[0].content[0].style'],
-    xmlAlsoBlocksReleased: true,
   },
 ]
 
 describe('XML46687 输出边界：仍阻断清单', () => {
   it.each(XML46687_STILL_BLOCKED.map(entry => [entry.name, entry] as const))('%s', (_title, entry) => {
     const doc = entry.build()
-    expect(paths(getOutputSupportProblems(doc, 'XML46687'))).toEqual(entry.paths)
-    for (const problem of getOutputSupportProblems(doc, 'XML46687')) expect(problem.code).toBe('unsupported-output')
-    // 永久阻断项与旧 XML 完全相同（含顺序、nodeId、消息）；同一 run 上另有已放行项的，旧 XML 在别的路径上同样阻断
-    if (entry.xmlAlsoBlocksReleased) expect(getOutputSupportProblems(doc, 'XML').length).toBeGreaterThan(0)
-    else expect(asXml(getOutputSupportProblems(doc, 'XML46687'))).toEqual(getOutputSupportProblems(doc, 'XML'))
+    const problems = getOutputSupportProblems(doc, 'XML46687')
+    expect(paths(problems)).toEqual(entry.paths)
+    for (const problem of problems) expect(problem.code).toBe('unsupported-output')
   })
 })
 
@@ -465,12 +433,6 @@ describe('XML46687 输出边界：两处实现陷阱的回归', () => {
   it('[M-5.5-02] mark 对象的 kind 字段是数据，不是节点 kind：带 kind/name 的 variable mark 在 XML46687 下零问题', () => {
     const doc = setParagraph(base(), [{ text: 'x', marks: [{ type: 'variable', kind: 'quantity', name: 'x' }] }])
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-    // 旧 XML：variable 类型不放行，kind/name 字段也不放行——报的是 type/kind/name 三个字段，而不是把 mark 当成“kind 为 quantity 的节点”
-    expect(paths(getOutputSupportProblems(doc, 'XML'))).toEqual([
-      'doc.body[0].children[0].content[0].marks[0].type',
-      'doc.body[0].children[0].content[0].marks[0].kind',
-      'doc.body[0].children[0].content[0].marks[0].name',
-    ])
     expect(paths(getOutputSupportProblems(doc, 'HTML'))).toContain('doc.body[0].children[0].content[0].marks[0].type')
   })
 
@@ -479,10 +441,9 @@ describe('XML46687 输出边界：两处实现陷阱的回归', () => {
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   })
 
-  it('[M-7.1-04] 行内公式不再被 XML46687 提前拦截；旧 XML 仍一律阻断；HTML/DOCX 的容器限制不变', () => {
+  it('[M-7.1-04] 行内公式不再被 XML46687 提前拦截；HTML/DOCX 的容器限制不变', () => {
     const inParagraph = setParagraph(base(), [{ text: '', formula: { id: 'inline-f', latex: 'x^2' } }])
     expect(getOutputSupportProblems(inParagraph, 'XML46687')).toEqual([])
-    expect(paths(getOutputSupportProblems(inParagraph, 'XML'))).toEqual(['doc.body[0].children[0].content[0].formula'])
     expect(getOutputSupportProblems(inParagraph, 'HTML')).toEqual([])
     // 标题里的行内公式：HTML/DOCX 仍拒绝；XML46687 边界放行（纯文本型容器由渲染器报 formula-in-text-only，标题是 inline 容器本就可写）
     const inTitle = base()
@@ -500,19 +461,18 @@ describe('XML46687 输出边界：两处实现陷阱的回归', () => {
   })
 })
 
-describe('DOCX/HTML/XML 的行为不因新增格式而改变', () => {
-  it('富文档在三个原有格式下的阻断路径保持各自的格式差异', () => {
+describe('DOCX/HTML/XML46687 格式差异', () => {
+  it('富文档在三种格式下的阻断路径保持各自的格式差异', () => {
     const docx = paths(getOutputSupportProblems(richDoc(), 'DOCX'))
     const html = paths(getOutputSupportProblems(richDoc(), 'HTML'))
-    const xml = paths(getOutputSupportProblems(richDoc(), 'XML'))
-    // 打印格式承认 proposer/technicalCommittee，XML 不承认
+    const xml = paths(getOutputSupportProblems(richDoc(), 'XML46687'))
     expect(docx).not.toContain('doc.meta.proposer')
     expect(html).not.toContain('doc.meta.technicalCommittee')
-    expect(xml).toContain('doc.meta.proposer')
+    expect(xml).not.toContain('doc.meta.proposer')
     // 列宽由 DOCX 和 HTML 承认；headerRowCount 仅 XML 额外检查
     expect(docx).not.toContain('doc.body[0].children[2].rows[0].cells[0].columnWidths')
     expect(html).not.toContain('doc.body[0].children[2].rows[0].cells[0].columnWidths')
-    expect(xml).toContain('doc.body[0].children[2].rows[0].cells[0].columnWidths')
+    expect(xml).not.toContain('doc.body[0].children[2].rows[0].cells[0].columnWidths')
     expect(docx).not.toContain('doc.body[0].children[2].headerRowCount')
     expect(html).not.toContain('doc.body[0].children[2].headerRowCount')
     expect(xml).toContain('doc.body[0].children[2].headerRowCount')
