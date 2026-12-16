@@ -465,7 +465,7 @@
                             :disabled="disabled"
                             controls-position="right"
                             style="width: 96px"
-                            @update:model-value="(val: number | undefined) => typeof val === 'number' && patchBackCoverBlock(idx, { widthMm: clamp(val, COVER_LOGO_MIN_MM, BACK_COVER_IMAGE_MAX_WIDTH_MM) })"
+                            @update:model-value="(val: number | undefined) => typeof val === 'number' && patchBackCoverBlock(idx, { widthMm: clampTenths(val, COVER_LOGO_MIN_MM, BACK_COVER_IMAGE_MAX_WIDTH_MM) })"
                           />
                         </div>
                         <div class="inline-num">
@@ -480,7 +480,7 @@
                             :disabled="disabled"
                             controls-position="right"
                             style="width: 96px"
-                            @update:model-value="(val: number | undefined) => typeof val === 'number' && patchBackCoverBlock(idx, { heightMm: clamp(val, COVER_LOGO_MIN_MM, BACK_COVER_IMAGE_MAX_HEIGHT_MM) })"
+                            @update:model-value="(val: number | undefined) => typeof val === 'number' && patchBackCoverBlock(idx, { heightMm: clampTenths(val, COVER_LOGO_MIN_MM, BACK_COVER_IMAGE_MAX_HEIGHT_MM) })"
                           />
                         </div>
                       </div>
@@ -611,7 +611,7 @@
                     controls-position="right"
                     style="width: 100%"
                     data-testid="watermark-font-size"
-                    @change="(val: number | undefined) => typeof val === 'number' && updateWatermarkField({ fontSizePt: Math.round(clamp(val, WATERMARK_FONT_MIN_PT, WATERMARK_FONT_MAX_PT)) })"
+                    @change="(val: number | undefined) => typeof val === 'number' && updateWatermarkField({ fontSizePt: Math.round(clampTenths(val, WATERMARK_FONT_MIN_PT, WATERMARK_FONT_MAX_PT)) })"
                   />
                 </el-form-item>
                 <el-form-item label="旋转角度 (°)">
@@ -625,7 +625,7 @@
                     controls-position="right"
                     style="width: 100%"
                     data-testid="watermark-rotation"
-                    @change="(val: number | undefined) => typeof val === 'number' && updateWatermarkField({ rotationDeg: Math.round(clamp(val, -90, 90)) })"
+                    @change="(val: number | undefined) => typeof val === 'number' && updateWatermarkField({ rotationDeg: Math.round(clampTenths(val, -90, 90)) })"
                   />
                 </el-form-item>
                 <el-form-item label="透明度 (0.01 ~ 1.0)">
@@ -764,6 +764,7 @@ import {
   WATERMARK_MAX_OPACITY,
   WATERMARK_MIN_OPACITY,
   WATERMARK_TEXT_MAX_LENGTH,
+  clamp,
   cloneCoverLayout,
   isReplaceMarkForbidden,
   parseCoverLogoDataUrl,
@@ -973,12 +974,12 @@ function nextBlockId(): string {
   return `bc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.round(Math.min(max, Math.max(min, value)) * 10) / 10
+function clampTenths(value: number, min: number, max: number): number {
+  return Math.round(clamp(value, min, max) * 10) / 10
 }
 
 function clampOpacity(value: number): number {
-  return Math.round(Math.min(WATERMARK_MAX_OPACITY, Math.max(WATERMARK_MIN_OPACITY, value)) * 100) / 100
+  return Math.round(clamp(value, WATERMARK_MIN_OPACITY, WATERMARK_MAX_OPACITY) * 100) / 100
 }
 
 function emitNormalized(next: CoverLayoutConfig | undefined): void {
@@ -1037,8 +1038,8 @@ function computeLogoSizeMm(naturalWidth: number, naturalHeight: number): { width
     heightMm = Math.min(COVER_LOGO_MAX_HEIGHT_MM, widthMm / ratio)
   }
   return {
-    widthMm: clamp(widthMm, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_WIDTH_MM),
-    heightMm: clamp(heightMm, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_HEIGHT_MM),
+    widthMm: clampTenths(widthMm, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_WIDTH_MM),
+    heightMm: clampTenths(heightMm, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_HEIGHT_MM),
   }
 }
 
@@ -1179,20 +1180,20 @@ function commitLogoDimension(field: 'widthMm' | 'heightMm', value: number | unde
   const prevH = logo.value.heightMm || 14
   const nextLogo: CoverLogoConfig = { ...logo.value }
   if (field === 'widthMm') {
-    const newW = clamp(value, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_WIDTH_MM)
+    const newW = clampTenths(value, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_WIDTH_MM)
     nextLogo.widthMm = newW
     logoWidthDraft.value = newW
     if (lockLogoAspectRatio.value && prevW > 0) {
-      const scaledH = clamp((newW * prevH) / prevW, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_HEIGHT_MM)
+      const scaledH = clampTenths((newW * prevH) / prevW, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_HEIGHT_MM)
       nextLogo.heightMm = scaledH
       logoHeightDraft.value = scaledH
     }
   } else {
-    const newH = clamp(value, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_HEIGHT_MM)
+    const newH = clampTenths(value, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_HEIGHT_MM)
     nextLogo.heightMm = newH
     logoHeightDraft.value = newH
     if (lockLogoAspectRatio.value && prevH > 0) {
-      const scaledW = clamp((newH * prevW) / prevH, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_WIDTH_MM)
+      const scaledW = clampTenths((newH * prevW) / prevH, COVER_LOGO_MIN_MM, COVER_LOGO_MAX_WIDTH_MM)
       nextLogo.widthMm = scaledW
       logoWidthDraft.value = scaledW
     }
@@ -1204,7 +1205,7 @@ function commitLogoDimension(field: 'widthMm' | 'heightMm', value: number | unde
 
 function commitLogoOffset(field: 'offsetXMm' | 'offsetYMm', value: number | undefined): void {
   if (!logo.value) return
-  const num = typeof value === 'number' && Number.isFinite(value) ? clamp(value, -40, 40) : 0
+  const num = typeof value === 'number' && Number.isFinite(value) ? clampTenths(value, -40, 40) : 0
   if (field === 'offsetXMm') logoOffsetXDraft.value = num
   else logoOffsetYDraft.value = num
   const updated: CoverLogoConfig = { ...logo.value }
@@ -1245,7 +1246,7 @@ function updateTopRightText(text: string): void {
 
 function commitTopRightFont(value: number | undefined): void {
   if (replaceMarkBlocked.value || typeof value !== 'number' || !Number.isFinite(value)) return
-  const pt = Math.round(clamp(value, TOP_RIGHT_MARK_MIN_PT, TOP_RIGHT_MARK_MAX_PT))
+  const pt = Math.round(clampTenths(value, TOP_RIGHT_MARK_MIN_PT, TOP_RIGHT_MARK_MAX_PT))
   topRightFontDraft.value = pt
   const next = cloneCoverLayout(props.modelValue) ?? {}
   next.topRightMark = {
@@ -1528,20 +1529,20 @@ function commitWatermarkDimension(field: 'widthMm' | 'heightMm', value: number |
   const prevH = current?.heightMm ?? 90
   const patch: Partial<WatermarkConfig> = {}
   if (field === 'widthMm') {
-    const newW = clamp(value, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM)
+    const newW = clampTenths(value, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM)
     patch.widthMm = newW
     wmWidthDraft.value = newW
     if (lockWatermarkAspectRatio.value && prevW > 0) {
-      const scaledH = clamp((newW * prevH) / prevW, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM)
+      const scaledH = clampTenths((newW * prevH) / prevW, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM)
       patch.heightMm = scaledH
       wmHeightDraft.value = scaledH
     }
   } else {
-    const newH = clamp(value, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM)
+    const newH = clampTenths(value, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM)
     patch.heightMm = newH
     wmHeightDraft.value = newH
     if (lockWatermarkAspectRatio.value && prevH > 0) {
-      const scaledW = clamp((newH * prevW) / prevH, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM)
+      const scaledW = clampTenths((newH * prevW) / prevH, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM)
       patch.widthMm = scaledW
       wmWidthDraft.value = scaledW
     }
@@ -1566,8 +1567,8 @@ async function applyWatermarkFile(file: File): Promise<void> {
     return
   }
   const ratio = loaded.width && loaded.height ? loaded.width / loaded.height : 1
-  const widthMm = clamp(80, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM)
-  const heightMm = clamp(widthMm / ratio, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM)
+  const widthMm = clampTenths(80, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM)
+  const heightMm = clampTenths(widthMm / ratio, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM)
   wmUploadError.value = ''
   updateWatermarkField({
     kind: 'image',
@@ -1602,8 +1603,8 @@ function reuseCoverLogoForWatermark(): void {
   updateWatermarkField({
     kind: 'image',
     dataUrl: logo.value.dataUrl,
-    widthMm: clamp(logo.value.widthMm * 2.5, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM),
-    heightMm: clamp(logo.value.heightMm * 2.5, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM),
+    widthMm: clampTenths(logo.value.widthMm * 2.5, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM),
+    heightMm: clampTenths(logo.value.heightMm * 2.5, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM),
   })
 }
 </script>

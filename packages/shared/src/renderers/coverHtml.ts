@@ -8,6 +8,7 @@ import { COVER_LOGO_MIN_MM, WATERMARK_FONT_MAX_PT, WATERMARK_FONT_MIN_PT, WATERM
 import { COVER_ASSETS } from './docx/assets'
 import { industryLogoFamily, localRegionCode, normalizeCoverStdCode, primaryCoverStdCode, STAGE_LABELS, typeMarkCode } from './docx/cover'
 import { escapeXmlText } from './docx/xml'
+import { clamp } from '../utils/number'
 
 function text(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -248,23 +249,23 @@ export function renderWatermarkPreviewHtml(meta: IRDocMeta, watermark: Watermark
 /** Page backgrounds repeat in Vivliostyle; fixed-position HTML does not. */
 export function renderWatermarkPrintCss(watermark: WatermarkConfig): string {
   if (!watermark.enabled) return ''
-  const clamp = (value: number | undefined, fallback: number, min: number, max: number) =>
-    typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback
-  const opacity = clamp(watermark.opacity, 0.2, WATERMARK_MIN_OPACITY, WATERMARK_MAX_OPACITY)
+  const clampFinite = (value: number | undefined, fallback: number, min: number, max: number) =>
+    typeof value === 'number' && Number.isFinite(value) ? clamp(value, min, max) : fallback
+  const opacity = clampFinite(watermark.opacity, 0.2, WATERMARK_MIN_OPACITY, WATERMARK_MAX_OPACITY)
   // A square image centered on the page keeps the same physical logo size in
   // portrait and landscape while embedding large image payloads only once.
   const side = 297
   const center = side / 2
   let content: string
   if (watermark.kind === 'text') {
-    const size = clamp(watermark.fontSizePt, 48, WATERMARK_FONT_MIN_PT, WATERMARK_FONT_MAX_PT) * 25.4 / 72
-    const angle = clamp(watermark.rotationDeg, -45, -90, 90)
+    const size = clampFinite(watermark.fontSizePt, 48, WATERMARK_FONT_MIN_PT, WATERMARK_FONT_MAX_PT) * 25.4 / 72
+    const angle = clampFinite(watermark.rotationDeg, -45, -90, 90)
     const color = /^#[0-9a-f]{6}$/i.test(watermark.color ?? '') ? watermark.color : '#8c8c8c'
     const label = escapeXmlText((watermark.text?.trim() || '内部草案').slice(0, WATERMARK_TEXT_MAX_LENGTH))
     content = `<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="central" font-family="Times New Roman, SimSun, 宋体, serif" font-size="${size}" fill="${color}" opacity="${opacity}" transform="rotate(${angle} ${center} ${center})">${label}</text>`
   } else if (watermark.kind === 'image' && watermark.dataUrl && parseCoverLogoDataUrl(watermark.dataUrl)) {
-    const w = clamp(watermark.widthMm, 90, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM)
-    const h = clamp(watermark.heightMm, 90, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM)
+    const w = clampFinite(watermark.widthMm, 90, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_WIDTH_MM)
+    const h = clampFinite(watermark.heightMm, 90, COVER_LOGO_MIN_MM, WATERMARK_IMAGE_MAX_HEIGHT_MM)
     content = `<image x="${center - w / 2}" y="${center - h / 2}" width="${w}" height="${h}" opacity="${opacity}" preserveAspectRatio="none" href="${watermark.dataUrl}"/>`
   } else return ''
   const image = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${side}mm" height="${side}mm" viewBox="0 0 ${side} ${side}">${content}</svg>`)}`

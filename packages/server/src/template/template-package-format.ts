@@ -3,6 +3,7 @@ import { TextDecoder } from 'node:util';
 import {
   DocumentStage,
   StandardType,
+  isPlainObject,
   validateCoverLayout,
   type CoverLayoutConfig,
   type StandardTemplate,
@@ -64,10 +65,6 @@ const DEFAULT_META_STRING_FIELDS = [
   'proposer',
   'technicalCommittee',
 ] as const;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function badRequest(path: string, detail: string): BadRequestException {
   return new BadRequestException(`${path} ${detail}`);

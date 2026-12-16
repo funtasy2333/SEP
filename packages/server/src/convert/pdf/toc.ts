@@ -21,6 +21,7 @@ import {
   BACK_COVER_SENTINEL,
   BODY_START_SENTINEL,
   FRONT_START_SENTINEL,
+  escapeHtml,
 } from '@ses/shared';
 
 export type TocDivision = 'front' | 'body';
@@ -270,11 +271,4 @@ export function injectTocPageNumbers(
       return `<span class="ses-toc-page" data-target="${target}">${escapeHtml(num)}</span>`;
     },
   );
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }

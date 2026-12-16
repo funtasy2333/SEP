@@ -5,6 +5,7 @@ import { formulaLatexWithMarks } from '../formulaTextStyle'
 import { assertOutputSupported } from './outputBoundary'
 import { fullWidthFormulaLabel } from './formulaLabel'
 import { sourceWithLabel } from './sourceLabel'
+import { escapeAttr, escapeHtml } from '../utils/escape'
 /**
  * HTML 渲染器（Phase 5.5 / WP4）。
  *
@@ -86,19 +87,6 @@ export const BODY_START_SENTINEL = 'SESBODYSTARTANCHOR'
 export const FRONT_START_SENTINEL = 'SESFRONTSTARTANCHOR'
 /** 封底页的第一遍定位上界标记：防止封底文字误入正文目次页码扫描。 */
 export const BACK_COVER_SENTINEL = 'SESBACKCOVERANCHOR'
-
-// ---------- 转义 ----------
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
-
-function escapeAttr(text: string): string {
-  return escapeHtml(text).replace(/"/g, '&quot;')
-}
 
 // ---------- 渲染上下文 ----------
 
@@ -1015,7 +1003,7 @@ export function renderHtml(doc: IRDoc, labels: Labels, opts: RenderHtmlOptions =
   ctx.push(`<title>${title}</title>`)
   for (const field of ['applicant', 'proposer', 'technicalCommittee'] as const) {
     const value = doc.meta[field]
-    if (value) ctx.push(`<meta name="ses-${field}" content="${escapeAttr(value).replace(/\r/g, '&#13;').replace(/\n/g, '&#10;').replace(/\t/g, '&#9;')}" />`)
+    if (value) ctx.push(`<meta name="ses-${field}" content="${escapeAttr(value, { escapeWhitespace: true })}" />`)
   }
   // KaTeX's stylesheet may be loaded after this one by the PDF pipeline.
   // The scoped selector keeps inline math at the paragraph's size in either order.

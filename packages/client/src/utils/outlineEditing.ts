@@ -1,6 +1,6 @@
 import { Fragment, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model'
 import { TextSelection, type Transaction } from '@tiptap/pm/state'
-import { generateNodeId } from '@ses/shared'
+import { clamp, generateNodeId } from '@ses/shared'
 import { hasReferenceLostAsParagraph, hasReferenceTo, retargetReference } from './textBlockFormat'
 
 /**
@@ -395,8 +395,7 @@ function placeSelection(tr: Transaction, containerPos: number, built: Built, foc
   const select = (block: PMNode, pos: number, offsets: [number, number]) => {
     if (!block.isTextblock) return
     const size = block.content.size
-    const clamp = (value: number) => Math.max(0, Math.min(value, size))
-    tr.setSelection(TextSelection.create(tr.doc, pos + 1 + clamp(offsets[0]), pos + 1 + clamp(offsets[1])))
+    tr.setSelection(TextSelection.create(tr.doc, pos + 1 + clamp(offsets[0], 0, size), pos + 1 + clamp(offsets[1], 0, size)))
   }
   if (focus.kind === 'block') {
     // 先按节点身份，再按 nodeId（引用改写可能换过节点对象）。

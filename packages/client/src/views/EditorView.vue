@@ -379,6 +379,7 @@ import ValidationPanel from '@/components/editor/ValidationPanel.vue'
 import { useStandardEditorCore } from '@/composables/useStandardEditorCore'
 
 import { installRemoteDocument, replaceEditorDocument } from '@/utils/editorDocument'
+import { downloadBlob } from '@/utils/download'
 import { createDocumentValidationExtension } from '@/extensions/plugins/documentValidation'
 import { useDocumentValidation } from '@/composables/useDocumentValidation'
 import { hasNodeIdIssues, normalizeNodeIds } from '@/extensions/plugins/ensureNodeId'
@@ -1801,18 +1802,6 @@ async function handleExportFormat(format: 'docx' | 'pdf' | 'xml' | 'html' | 'jso
 /** 下载文件辅助函数 */
 function downloadFile(content: string, filename: string, mimeType: string) {
   downloadBlob(new Blob([content], { type: `${mimeType};charset=utf-8` }), filename)
-}
-
-/** 下载 Blob（PDF/DOCX 等二进制）辅助函数 */
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
 }
 
 /** 复制代码内容 */

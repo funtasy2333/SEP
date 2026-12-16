@@ -64,6 +64,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useZIndex } from 'element-plus'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
+import { escapeHtml } from '@ses/shared'
 import { isComplexInlineLatex, loadMathLive, validateMathLatex, WHERE_SYMBOL_SHORTCUTS, type MathfieldStatics } from '@/utils/mathlive'
 
 /** MathLive `<math-field>` 元素在本组件内用到的接口。 */
@@ -171,10 +172,6 @@ const previewHtml = computed(() => {
     return `<span class="math-dlg-preview-invalid">${escapeHtml(latex)}</span>`
   }
 })
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
 
 function prepareMathfield(field: MathfieldLike): void {
   field.value = source.value

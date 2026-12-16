@@ -1,10 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
+import { isPlainObject } from '@ses/shared';
 import { parseBaseRevision } from './document-update';
 import type { TrashSnapshotEntry } from './document.service';
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function parsePositiveId(value: unknown, label: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {

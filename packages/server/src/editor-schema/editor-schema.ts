@@ -5,7 +5,7 @@ import {
   type EditorSchema,
 } from '@client/editor-schema';
 import type { ContentValidator } from '@ses/io';
-import type { PMJsonNode } from '@ses/shared';
+import { isRecord, type PMJsonNode } from '@ses/shared';
 import {
   EditorContentError,
   type EditorContentProblem,
@@ -129,10 +129,6 @@ type PathSegment = string | number;
 /** RFC 6901 JSON Pointer；段只有 'content' 与数组下标，不需要转义。 */
 function toPointer(segments: readonly PathSegment[]): string {
   return segments.map((segment) => `/${segment}`).join('');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** 回显调用方给出的字符串前去掉控制字符并截断，避免长文本或换行进入响应。 */

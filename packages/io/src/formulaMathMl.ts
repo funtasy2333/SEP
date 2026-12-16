@@ -6,7 +6,7 @@
  */
 
 import katex from 'katex'
-import type { IRDoc, NodeId, Xml46687Problem } from '@ses/shared'
+import { isRecord, type IRDoc, type NodeId, type Xml46687Problem } from '@ses/shared'
 
 export interface MathMlText {
   text: string
@@ -110,10 +110,6 @@ export interface ConvertFormulasToMathMlResult {
   /** 公式 NodeId → MathML 元素字符串。只含 IR 自身没有 MathML 而由 LaTeX 转出的公式（原生 MathML 由渲染器直接取用 IR 值）。 */
   mathml: Record<NodeId, string>
   problems: Xml46687Problem[]
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** KaTeX 的 ParseError 消息里，出错位置用组合下划线（U+0332）标注，面向用户的消息里去掉它。 */

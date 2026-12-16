@@ -7,7 +7,8 @@
  */
 
 import type { IRBlock, IRClauseChild, IRDoc, IRTermEntry, NodeId } from '../../ir/types'
-import { isRecord, type TargetInfo, type TargetKind } from './context'
+import { isRecord } from '../../utils/guards'
+import type { TargetInfo, TargetKind } from './context'
 
 /** xref 的 `ref-type`（及 `custom-type`）。 */
 export interface XrefType {

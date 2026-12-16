@@ -1,16 +1,11 @@
+import { isRecord } from '../utils/guards'
 import type { IRToPmDiagnostic } from './irToPm'
 
 const EXISTING_EMPTY_REFERENCE_MARKS = new Set(['crossRef', 'bibRef', 'termRef'])
 const ATOM_MARKS = new Set(['tableFootnoteRef'])
 
-type UnknownRecord = Record<string, unknown>
-
 export interface CrossRefRunProjectionIssue extends IRToPmDiagnostic {
   kind: 'multiple-crossrefs' | 'crossref-newline'
-}
-
-function isRecord(value: unknown): value is UnknownRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function hasNonEmptyStyle(value: unknown): boolean {
