@@ -73,7 +73,7 @@ import type {
   IRCodeBlock,
   NodeId,
 } from './types'
-import { canonicalTermTailOrder, sameTermTailOrder } from './termTailOrder'
+import { canonicalTermTailOrder, resolveTermTailItem, sameTermTailOrder, type OrderedTermTailItem } from './termTailOrder'
 import {
   CELL_BORDER_STYLES, CELL_BORDER_STYLE_KEYS, columnAlignProblem, columnWidthProblem, isCellBorderStyle, tableGridWidth,
 } from './tableColumns'
@@ -113,6 +113,8 @@ export type TextSection =
 /** 编辑器中会被语义转换归一化的原文，仅供需要原始排版的投影使用，不写入持久化 IR。 */
 export class PmSourceDetails {
   sections: TextSection[] = []
+  termTails = new WeakMap<IRTermEntry, OrderedTermTailItem[]>()
+  referenceAttrs = new WeakMap<IRMark, Record<string, unknown>>()
   // 仅为含有 IR 无法表示的子块的容器保留原序列，缺失或重复的 nodeId 不影响定位。
   children = new WeakMap<IRClauseChild[], IRClauseChild[]>()
   lists = new Map<NodeId, { ordered: boolean; start: number }>()
@@ -300,7 +302,9 @@ function convertMarks(
           ctx.unsupportedContent.push({ nodeId: ownerId, path: ctx.path(sourceNode, '行内标记'), nodeType: 'crossRef', reason: `引用类型「${rawKind}」没有映射到IR目标类型` })
           ctx.warnings.push(`交叉引用类型「${rawKind}」没有IR映射`)
         }
-        out.push({ type: 'crossRef', targetId: refId, ...(targetKind ? { targetKind } : {}) })
+        const mark: IRMark = { type: 'crossRef', targetId: refId, ...(targetKind ? { targetKind } : {}) }
+        out.push(mark)
+        if (attrs) ctx.source?.referenceAttrs.set(mark, attrs)
       } else {
         ctx.unknown(m.type, '行内标记', sourceNode ?? { type: m.type, attrs: m.attrs })
       }
@@ -1307,6 +1311,13 @@ function convertTermDef(node: PMJsonNode, ctx: Ctx, out: IRTermEntry[]): void {
   }
   const nested: IRTermEntry[] = []
   const tailOrder: IRTermTailOrderItem[] = []
+  // 普通条目没有 IR tailOrder，重复来源也只能在对比文本中保留。
+  const authored: (IRTermTailOrderItem | IRInline[])[] | undefined = ctx.source ? [] : undefined
+  function recordTail(item: IRTermTailOrderItem) {
+    tailOrder.push(item)
+    // 旧文档没有 termDefinition 时，首个普通段已作为主定义输出。
+    if (item.kind !== 'definition' || entry.definition.length > 0) authored?.push(item)
+  }
   let defSeq = 0
   for (const child of node.content ?? []) {
     switch (child.type) {
@@ -1327,7 +1338,7 @@ function convertTermDef(node: PMJsonNode, ctx: Ctx, out: IRTermEntry[]): void {
       }
       case 'tbxLangSet': {
         entry.languageSets ??= []
-        tailOrder.push({ kind: 'languageSet', index: entry.languageSets.length })
+        recordTail({ kind: 'languageSet', index: entry.languageSets.length })
         entry.languageSets.push(convertTbxLangSet(child, ctx))
         break
       }
@@ -1343,41 +1354,43 @@ function convertTermDef(node: PMJsonNode, ctx: Ctx, out: IRTermEntry[]): void {
       case 'termSource': {
         const source = convertInlines(child.content, ctx)
         if (entry.source !== undefined) {
+          authored?.push(source)
           ctx.unsupportedContent.push({ nodeId: id, path: ctx.path(child, `术语条目/${id}`), nodeType: child.type, reason: '一个术语条目包含多个来源字段，IR只允许一个' })
         } else {
-          tailOrder.push({ kind: 'source', index: 0 })
+          recordTail({ kind: 'source', index: 0 })
           entry.source = source
         }
         break
       }
       case 'stdParagraph': {
         const inlines = convertInlines(child.content, ctx)
-        // 「[来源：……]」段按 IRTermEntry.source 处理（最多一个，后续重复并入定义）
+        // 「[来源：……]」段按 IRTermEntry.source 处理（仅保留首个，重复来源报告诊断）
         if (/^\s*[[［]来源/.test(plainText(inlines))) {
           if (entry.source !== undefined) {
+            authored?.push(inlines)
             ctx.unsupportedContent.push({ nodeId: ctx.id(child), path: ctx.path(child, `术语条目/${id}`), nodeType: child.type, reason: '一个术语条目包含多个来源字段，IR只允许一个' })
           } else {
-            tailOrder.push({ kind: 'source', index: 0 })
+            recordTail({ kind: 'source', index: 0 })
             entry.source = inlines
           }
         } else {
-          tailOrder.push({ kind: 'definition', index: Math.max(0, entry.definition.length - 1) })
+          recordTail({ kind: 'definition', index: Math.max(0, entry.definition.length - 1) })
           entry.definition.push({ kind: 'paragraph', id: ctx.id(child), content: inlines })
         }
         break
       }
       case 'note': {
-        tailOrder.push({ kind: 'note', index: entry.notes.length })
+        recordTail({ kind: 'note', index: entry.notes.length })
         entry.notes.push(convertNote(child, ctx))
         break
       }
       case 'example': {
-        tailOrder.push({ kind: 'example', index: entry.examples.length })
+        recordTail({ kind: 'example', index: entry.examples.length })
         entry.examples.push(convertExample(child, ctx))
         break
       }
       case 'termDef': {
-        tailOrder.push({ kind: 'nestedEntry', index: nested.length })
+        recordTail({ kind: 'nestedEntry', index: nested.length })
         convertTermDef(child, ctx, nested)
         break
       }
@@ -1387,6 +1400,11 @@ function convertTermDef(node: PMJsonNode, ctx: Ctx, out: IRTermEntry[]): void {
   }
   out.push(entry)
   if (nested.length > 0) entry.nestedEntries = nested
+  if (authored) {
+    ctx.source?.termTails.set(entry, authored.map(item => Array.isArray(item)
+      ? { kind: 'source', index: 0, value: item }
+      : resolveTermTailItem(entry, item)))
+  }
   if ((entry.nestedEntries?.length ?? 0) > 0 || (entry.languageSets?.length ?? 0) > 0) {
     const pmOrder = canonicalTermTailOrder(entry, 'pm')
     const resolverOrder = canonicalTermTailOrder(entry, 'resolver')

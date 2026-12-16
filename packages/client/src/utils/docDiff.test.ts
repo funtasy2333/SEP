@@ -142,3 +142,35 @@ it.each(['listItem', 'tableCell', 'tableHeader'])('%s 内嵌表的修改只出�
   expect(docToText(before).match(/修改前/g)).toHaveLength(1)
   expect(diffDocuments(before, build('修改后')).stats).toMatchObject({ removed: 1, added: 1 })
 })
+
+it('术语尾部保留交错的注、段落、示例和来源', () => {
+  const note = leaf('note', '说明')
+  const paragraph = leaf('stdParagraph', '补充')
+  const term = (...tail: unknown[]) => checkedDoc({
+    type: 'termDef', content: [
+      leaf('termName', '术语'), leaf('termDefinition', '定义'), ...tail,
+      leaf('example', '举例'),
+      leaf('termSource', '来源甲'), note, leaf('termSource', '来源乙'),
+    ],
+  })
+  expect(docToText(term(note, paragraph))).toContain('  注：说明\n  补充\n  示例：举例\n  来源甲\n  注：说明\n  来源乙')
+  expect(diffDocuments(term(note, paragraph), term(paragraph, note)).stats.added).toBeGreaterThan(0)
+})
+
+it('交叉引用跨格式比较完整文本，保留不同目标、间隔和未解析文本', () => {
+  const ref = (text: string, targetId = 'a', bold = false) => ({
+    type: 'text', text, marks: [
+      ...(bold ? [{ type: 'bold' }] : []),
+      { type: 'crossRef', attrs: { targetId, refType: 'chapter' } },
+    ],
+  })
+  const build = (...content: unknown[]) => checkedDoc(
+    { type: 'chapter', attrs: { nodeId: 'a' }, content: [leaf('chapterTitle', '甲'), { type: 'stdParagraph', content }] },
+    { type: 'chapter', attrs: { nodeId: 'b' }, content: [leaf('chapterTitle', '乙')] },
+  )
+  expect(docToText(build(ref('第'), ref('1章', 'a', true)))).toBe(docToText(build(ref('第1章'))))
+  expect(docToText(build(ref('第1章第'), ref('1章', 'a', true)))).toContain('第1章第1章\n')
+  expect(docToText(build(ref('首'), { type: 'hardBreak' }, ref('章')))).toContain('首（第1章）\n章（第1章）')
+  expect(docToText(build(ref('首'), ref('章', 'a', true), ref('次章', 'b'), ref('未知', 'missing'),
+    ref('甲'), { type: 'text', text: '和' }, ref('乙')))).toContain('首章（第1章）次章（第2章）未知甲（第1章）和乙（第1章）')
+})

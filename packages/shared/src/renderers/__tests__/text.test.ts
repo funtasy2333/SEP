@@ -66,3 +66,27 @@ it('源投影保留嵌套普通表和引言悬置段，导出诊断、缺失 ID 
   expect(resolve(doc)).toEqual(resolve(original.doc))
   expect(renderText(resolve(doc), source)).toMatch(/0\.1 标题\s+\[表\]\s+\| 单元格 \|\s+悬置段\s+1 正文/)
 })
+
+it('嵌套术语和重复来源保留原序，不改变导出 IR 和诊断', () => {
+  const leaf = (type: string, text: string) => ({ type, content: [{ type: 'text', text }] })
+  const pm = { type: 'doc', content: [{ type: 'chapter', content: [
+    leaf('chapterTitle', '术语和定义'),
+    { type: 'termDef', content: [
+      leaf('termName', '外层'), leaf('termDefinition', '定义'), leaf('termSource', '来源甲'),
+      { type: 'termDef', content: [leaf('termName', '内层'), leaf('termDefinition', '子定义')] },
+      leaf('stdParagraph', '[来源：乙]'), leaf('note', '说明'), leaf('termSource', '来源丙'),
+    ] },
+  ] }] }
+  const { doc, warnings, source } = pmToIrWithSource(pm)
+  expect({ doc, warnings }).toEqual(pmToIr(pm))
+  expect(doc.unsupportedContent?.filter(item => item.reason.includes('多个来源'))).toHaveLength(2)
+  expect(renderText(resolve(doc), source)).toMatch(/来源甲\s+.*内层\s+子定义\s+\[来源：乙\]\s+注：说明\s+来源丙/)
+})
+
+it('旧术语缺少主定义时首个普通段只显示一次', () => {
+  const { doc, source } = pmToIrWithSource({ type: 'doc', content: [{ type: 'termDef', content: [
+    { type: 'termName', content: [{ type: 'text', text: '名称' }] },
+    { type: 'stdParagraph', content: [{ type: 'text', text: '定义' }] },
+  ] }] })
+  expect(renderText(resolve(doc), source).trim()).toBe('名称\n  定义')
+})

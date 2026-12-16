@@ -37,22 +37,51 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
   const prefix = (id: string) => labels[id] ? labels[id].label + ' ' : ''
 
   function text(runs: IRInline[] = []): string {
-    return runs.map(run => {
-      if (run.formula) {
-        const latex = run.formula.latex ?? run.formula.mathml ?? run.text
-        return latex ? `$${latex}$` : ''
-      }
-      if (run.image) {
-        const { alt, size, resourceId } = run.image
-        return '[' + ['行内图', alt, size && `size=${size}`, resourceId && `res=${resourceId}`].filter(Boolean).join(' ') + ']'
-      }
-      const note = run.footnote ?? run.footnoteDefinition
-      if (note) return `[脚注：${text(note.content)}]`
-      const ref = run.marks?.find(mark => mark.type === 'crossRef')
+    const parts: string[] = []
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i]!
+      const ref = reference(run)
       const target = ref && labels[ref.targetId]?.refText
-      if (target && target !== run.text) return run.text ? `${run.text}（${target}）` : target
-      return run.footnoteRef?.refText ?? run.text
-    }).join('')
+      if (!ref || !target) {
+        parts.push(single(run))
+        continue
+      }
+      // 与编辑器一致，先拼接仅格式不同的相邻引用文本。
+      const attrs = source?.referenceAttrs.get(ref)
+      let display = run.text
+      while (i + 1 < runs.length) {
+        const next = reference(runs[i + 1]!)
+        if (!next || next.targetId !== ref.targetId || next.targetKind !== ref.targetKind) break
+        const other = source?.referenceAttrs.get(next)
+        if (attrs?.refText !== other?.refText || attrs?.refType !== other?.refType ||
+          attrs?.targetId !== other?.targetId || attrs?.refId !== other?.refId) break
+        display += runs[++i]!.text
+      }
+      const count = display.length / target.length
+      if (!display) parts.push(target)
+      else if (Number.isInteger(count) && display === target.repeat(count)) parts.push(display)
+      else parts.push(display + '（' + target + '）')
+    }
+    return parts.join('')
+  }
+
+  function reference(run: IRInline) {
+    if (run.formula || run.image || run.footnote || run.footnoteDefinition || run.footnoteRef || run.text === '\n') return
+    return run.marks?.find(mark => mark.type === 'crossRef')
+  }
+
+  function single(run: IRInline): string {
+    if (run.formula) {
+      const latex = run.formula.latex ?? run.formula.mathml ?? run.text
+      return latex ? `$${latex}$` : ''
+    }
+    if (run.image) {
+      const { alt, size, resourceId } = run.image
+      return '[' + ['行内图', alt, size && `size=${size}`, resourceId && `res=${resourceId}`].filter(Boolean).join(' ') + ']'
+    }
+    const note = run.footnote ?? run.footnoteDefinition
+    if (note) return `[脚注：${text(note.content)}]`
+    return run.footnoteRef?.refText ?? run.text
   }
 
   function legend(value?: IRLegend): string[] {
@@ -89,7 +118,7 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
         if (text(node.termEn)) lines.push('  ' + text(node.termEn))
         if (text(node.subjectField)) lines.push(`  〈${text(node.subjectField)}〉`)
         if (node.definition[0]) lines.push(...children([node.definition[0]], '  '))
-        for (const item of orderedTermTail(node, 'pm').items) {
+        for (const item of source?.termTails.get(node) ?? orderedTermTail(node, 'pm').items) {
           if (item.kind === 'source') lines.push('  ' + text(item.value))
           else if (item.kind === 'languageSet') {
             for (const group of item.value.groups) {
