@@ -108,17 +108,27 @@ export type TextSection =
   | { kind: 'foreword' | 'introduction'; children: IRClauseChild[] }
   | { kind: 'bibliography'; entries: IRBibEntry[]; title?: IRInline[] }
   | { kind: 'index'; index: IRIndex }
-  | { kind: 'metadata'; meta: IRDocMeta }
+  | { kind: 'metadata'; meta: IRDocMeta; items?: MetadataTextItem[] }
 
 /** 编辑器中会被语义转换归一化的原文，仅供需要原始排版的投影使用，不写入持久化 IR。 */
 export class PmSourceDetails {
+  inlines = new WeakMap<IRInline[], IRInline[]>()
+  appendixLabels = new WeakMap<IRAppendix, IRInline[]>()
+  legendTitles = new WeakMap<IRLegend, IRInline[]>()
+  termNamesEn = new WeakMap<IRTermEntry, IRInline[]>()
+  subjectFields = new WeakMap<IRTermEntry, IRInline[]>()
   sections: TextSection[] = []
+  bibliographyParts = new WeakMap<IRBibEntry, IRInline[][]>()
   termTails = new WeakMap<IRTermEntry, OrderedTermTailItem[]>()
   referenceAttrs = new WeakMap<IRMark, Record<string, unknown>>()
   // 仅为含有 IR 无法表示的子块的容器保留原序列，缺失或重复的 nodeId 不影响定位。
   children = new WeakMap<IRClauseChild[], IRClauseChild[]>()
-  lists = new Map<NodeId, { ordered: boolean; start: number }>()
-  descriptions = new Map<NodeId, { content: IRInline[]; hasWhereList: boolean }>()
+  lists = new WeakMap<IRList, { ordered: boolean; start: number }>()
+  formulas = new WeakMap<IRFormula, {
+    content?: IRInline[]
+    description?: IRInline[]
+    hasWhereList: boolean
+  }>()
 }
 
 class Ctx {
@@ -344,6 +354,8 @@ function convertInlineImage(node: PMJsonNode, ctx: Ctx): IRInlineImage {
 function convertInlines(content: PMJsonNode[] | undefined, ctx: Ctx): IRInline[] {
   if (!content) return []
   const out: IRInline[] = []
+  let authored: IRInline[] | undefined
+  let copied = 0
   for (const value of content as unknown[]) {
     if (!isPmJsonNode(value)) {
       ctx.warnings.push('无效的行内节点结构，已跳过')
@@ -428,8 +440,16 @@ function convertInlines(content: PMJsonNode[] | undefined, ctx: Ctx): IRInline[]
       out.push(inline)
     } else {
       ctx.unknown(child.type, '行内内容', child)
+      // inline* 允许嵌套文献字段。比较时按原位展开，隔离额外的诊断和编号。
+      if (ctx.source && (child.type === 'bibField' || child.type === 'bibStructured')) {
+        const nested = convertInlines(child.content, ctx.extra ?? ctx)
+        authored ??= []
+        authored.push(...out.slice(copied), ...(ctx.source.inlines.get(nested) ?? nested))
+        copied = out.length
+      }
     }
   }
+  if (authored) ctx.source?.inlines.set(out, authored.concat(out.slice(copied)))
   return out
 }
 
@@ -589,10 +609,6 @@ function convertStdList(node: PMJsonNode, ctx: Ctx): IRList {
 function convertStarterList(node: PMJsonNode, ctx: Ctx): IRList {
   const id = ctx.id(node)
   const items: IRList['items'] = []
-  if (ctx.source) {
-    const start = Number(node.attrs?.start)
-    ctx.source.lists.set(id, { ordered: node.type === 'orderedList', start: Number.isInteger(start) ? start : 1 })
-  }
   for (const li of node.content ?? []) {
     if (li.type !== 'listItem') {
       ctx.unknown(li.type, '列表', li)
@@ -614,13 +630,18 @@ function convertStarterList(node: PMJsonNode, ctx: Ctx): IRList {
     }
     items.push({ id: itemId, content })
   }
-  return {
+  const list: IRList = {
     kind: 'list',
     id,
     listType: node.type === 'orderedList' ? 'number' : 'dash',
     ...(node.type === 'orderedList' ? { level: 2 as const } : {}),
     items,
   }
+  if (ctx.source) {
+    const start = Number(node.attrs?.start)
+    ctx.source.lists.set(list, { ordered: node.type === 'orderedList', start: Number.isInteger(start) ? start : 1 })
+  }
+  return list
 }
 
 function convertNoteLike<K extends 'note' | 'example'>(
@@ -755,6 +776,7 @@ function convertLegend(node: PMJsonNode, ctx: Ctx): IRLegend {
   const titleNode = node.content?.find((child) => child.type === 'figureLegendTitle')
   const title = titleNode ? convertInlines(titleNode.content, ctx) : []
   if (title.length > 0) legend.title = title
+  else if (ctx.source?.inlines.has(title)) ctx.source.legendTitles.set(legend, title)
   legend.items = convertDefItems({ type: node.type, content: (node.content ?? []).filter((child) => child.type !== 'figureLegendTitle') }, ctx, '图例')
   return legend
 }
@@ -1128,28 +1150,30 @@ function convertFormula(node: PMJsonNode, ctx: Ctx): IRFormula {
   const whereLists = node.content?.filter((c) => c.type === 'whereList') ?? []
   const desc = descriptions[0]
   const typedWhere = whereLists[0]
-  if (ctx.source && desc) {
-    ctx.source.descriptions.set(id, {
-      content: convertInlines(desc.content, new Ctx()),
-      hasWhereList: !!typedWhere,
-    })
-  }
   if (descriptions.length > 1 || whereLists.length > 1) ctx.unsupportedContent.push({ nodeId: id, path: ctx.path(node, '公式'), nodeType: node.type, reason: '公式存在重复的formulaDescription/whereList，无法按单一IR列表无损表达' })
   if (typedWhere && desc && (desc.content ?? []).length > 0) ctx.unsupportedContent.push({ nodeId: id, path: ctx.path(desc, '公式说明'), nodeType: desc.type, reason: 'formula同时包含自由文本formulaDescription与类型化whereList，二者不能确定性合并' })
   const allowed = new Set(['formulaContent', 'formulaDescription', 'formulaNote', 'whereList'])
   for (const child of node.content ?? []) if (!allowed.has(child.type)) ctx.unknown(child.type, '公式', child)
   const whereList: IRFormula['whereList'] = []
+  let description: IRInline[] | undefined
   if (typedWhere) {
+    // 导出只转换结构化列表。对比额外读取自由说明，隔离其诊断和 ID 分配。
+    if (desc && ctx.source) {
+      const isolated = new Ctx()
+      isolated.source = ctx.source
+      description = convertInlines(desc.content, isolated)
+    }
     whereList.push(...convertDefItems(typedWhere, ctx, '公式式中列表'))
   } else if (desc) {
-    whereList.push(...parseWhereList(convertInlines(desc.content, ctx), id))
+    description = convertInlines(desc.content, ctx)
+    whereList.push(...parseWhereList(description, id))
   }
   const notes: IRFormulaNote[] = []
   for (const note of node.content?.filter((child) => child.type === 'formulaNote') ?? []) {
     notes.push({ id: ctx.id(note), content: convertInlines(note.content, ctx) })
   }
   const preserveFormulaSource = sourceInlines.some(run => run.footnote || run.formula || run.style || (run.marks?.length ?? 0) > 0)
-  return {
+  const formula: IRFormula = {
     kind: 'formula',
     id,
     latex,
@@ -1160,6 +1184,12 @@ function convertFormula(node: PMJsonNode, ctx: Ctx): IRFormula {
     whereList,
     ...(notes.length ? { notes } : {}),
   }
+  ctx.source?.formulas.set(formula, {
+    ...(content ? { content: sourceInlines } : {}),
+    ...(description ? { description } : {}),
+    hasWhereList: !!typedWhere,
+  })
+  return formula
 }
 
 // ----- 规范性引用文件清单（M-4.4.2.3-02/-03/-04） -----
@@ -1308,6 +1338,7 @@ function convertTermDef(node: PMJsonNode, ctx: Ctx, out: IRTermEntry[]): void {
   if (termEn) {
     const inlines = convertInlines(termEn.content, ctx)
     if (inlines.length > 0) entry.termEn = inlines
+    else if (ctx.source?.inlines.has(inlines)) ctx.source.termNamesEn.set(entry, inlines)
   }
   const nested: IRTermEntry[] = []
   const tailOrder: IRTermTailOrderItem[] = []
@@ -1328,7 +1359,10 @@ function convertTermDef(node: PMJsonNode, ctx: Ctx, out: IRTermEntry[]): void {
         // M-9.2.9-01：条目级领域，固定在术语名之后、定义之前（PM Schema 保证至多一个且位置固定）。
         // 空节点不丢信息（IR 上无对应内容），直接忽略；脱离 Schema 校验的多个节点则明确报告而非静默覆盖。
         const subjectField = convertInlines(child.content, ctx)
-        if (subjectField.length === 0) break
+        if (subjectField.length === 0) {
+          if (ctx.source?.inlines.has(subjectField)) ctx.source.subjectFields.set(entry, subjectField)
+          break
+        }
         if (entry.subjectField !== undefined) {
           ctx.unsupportedContent.push({ nodeId: id, path: ctx.path(child, `术语条目/${id}`), nodeType: child.type, reason: '一个术语条目包含多个领域字段，IR只允许一个' })
         } else {
@@ -1587,7 +1621,7 @@ function convertChapter(node: PMJsonNode, ctx: Ctx): IRChapter {
 }
 
 function convertAppendix(node: PMJsonNode, ctx: Ctx): IRAppendix {
-  return {
+  const appendix: IRAppendix = {
     kind: 'appendix',
     id: ctx.id(node),
     normative: node.attrs?.normative === true,
@@ -1596,6 +1630,10 @@ function convertAppendix(node: PMJsonNode, ctx: Ctx): IRAppendix {
     children: convertClauseChildren(node.content, ctx, '附录', ['appendixLabel', 'appendixTitle']),
     ...(node.attrs?.orientation === 'landscape' ? { orientation: 'landscape' as const } : {}),
   }
+  if (ctx.source && ctx.extra) {
+    ctx.source.appendixLabels.set(appendix, childInlines(node, 'appendixLabel', ctx.extra))
+  }
+  return appendix
 }
 
 /** 参考文献的默认标题；只有与它不同的标题才写入 IR（M-4.5.3-02） */
@@ -1605,13 +1643,7 @@ const DEFAULT_BIBLIOGRAPHY_TITLE = '参考文献'
  * bibliographyTitle → `IRDoc.bibliographyTitle`。标题是默认的单个无格式“参考文献”（或空节点）时返回 undefined，
  * 使旧文档与默认标题不产生新字段（extensionVersion 不变）；其余一律保留（带格式、带引用的自定义标题都写入）。
  */
-function convertBibliographyTitle(node: PMJsonNode, ctx: Ctx): IRInline[] | undefined {
-  const titleNode = node.content?.find((child) => child.type === 'bibliographyTitle')
-  if (!titleNode) return undefined
-  // 含脚注原子的标题不写入 IR：沿用既有的 unmappedFootnotes 路径（preserveUnmappedFootnotes 报 invalid-footnote，
-  // 阻断所有渲染出口）；PM 文档本身（语义 JSON 的来源）不受影响，作者删除标题中的脚注后即可正常保存与输出。
-  if ((titleNode.content ?? []).some((child) => child.type === 'footnoteRef' || child.type === 'tableFootnoteRef')) return undefined
-  const inlines = convertInlines(titleNode.content, ctx)
+function customBibliographyTitle(inlines: IRInline[]): IRInline[] | undefined {
   if (inlines.length === 0) return undefined
   const [only] = inlines
   if (inlines.length === 1 && only!.text === DEFAULT_BIBLIOGRAPHY_TITLE
@@ -1630,9 +1662,19 @@ function convertBibliography(node: PMJsonNode, ctx: Ctx): IRBibEntry[] {
     // Display numbers belong to Resolver, including entries saved by the old
     // editor with a literal "[1] " prefix. Preserve the source JSON and marks.
     let prefixLength = legacyBibliographyPrefixLength(child.content)
-    const entryInlineContent: PMJsonNode[] = []
+    // 先转换正文再转换字段，保持导出时的 ID 分配和诊断顺序。
+    const structuredNodes: PMJsonNode[] = []
+    let entryInlineContent: PMJsonNode[] = []
+    const groups = [entryInlineContent]
     for (const item of child.content ?? []) {
-      if (item.type === 'bibStructured') continue
+      if (item.type === 'bibStructured') {
+        structuredNodes.push(item)
+        if (ctx.source) {
+          entryInlineContent = []
+          groups.push(entryInlineContent)
+        }
+        continue
+      }
       if (prefixLength > 0 && item.type === 'text') {
         const removed = Math.min(prefixLength, item.text?.length ?? 0)
         prefixLength -= removed
@@ -1640,15 +1682,18 @@ function convertBibliography(node: PMJsonNode, ctx: Ctx): IRBibEntry[] {
         if (text) entryInlineContent.push({ ...item, text })
       } else entryInlineContent.push(item)
     }
-    const entry: IRBibEntry = { kind: 'bibEntry', id: ctx.id(child), content: convertInlines(entryInlineContent, ctx) }
+    const id = ctx.id(child)
+    const runs = groups.map(group => convertInlines(group, ctx))
+    const entry: IRBibEntry = { kind: 'bibEntry', id, content: runs.length === 1 ? runs[0]! : runs.flat() }
     if (typeof child.attrs?.entryType === 'string') entry.entryType = child.attrs.entryType
-    const structuredNodes = child.content?.filter((item) => item.type === 'bibStructured') ?? []
-    if (structuredNodes.length > 0) {
-      for (const structured of structuredNodes) {
+    const parts = ctx.source && structuredNodes.length ? [runs[0]!] : undefined
+    for (const [i, structured] of structuredNodes.entries()) {
       for (const fieldNode of structured.content ?? []) {
         if (fieldNode.type === 'bibField') {
           entry.fields ??= []
-          entry.fields.push({ id: ctx.id(fieldNode), name: typeof fieldNode.attrs?.name === 'string' ? fieldNode.attrs.name : '', value: convertInlines(fieldNode.content, ctx) })
+          const field = { id: ctx.id(fieldNode), name: typeof fieldNode.attrs?.name === 'string' ? fieldNode.attrs.name : '', value: convertInlines(fieldNode.content, ctx) }
+          entry.fields.push(field)
+          parts?.push(field.value)
         } else if (fieldNode.type === 'bibIdentifier') {
           entry.identifiers ??= []
           entry.identifiers.push({ id: ctx.id(fieldNode), scheme: typeof fieldNode.attrs?.scheme === 'string' ? fieldNode.attrs.scheme : '', value: typeof fieldNode.attrs?.value === 'string' ? fieldNode.attrs.value : '' })
@@ -1667,8 +1712,9 @@ function convertBibliography(node: PMJsonNode, ctx: Ctx): IRBibEntry[] {
           }
         } else ctx.unknown(fieldNode.type, '类型化参考文献', fieldNode)
       }
-      }
+      parts?.push(runs[i + 1]!)
     }
+    if (parts) ctx.source?.bibliographyParts.set(entry, parts)
     out.push(entry)
   }
   return out
@@ -1983,7 +2029,10 @@ function readStructuredMetaAttrs(pmDoc: PMJsonNode, coverPage: PMJsonNode | unde
   if (copyrights !== undefined) meta.copyrights = copyrights
 }
 
-function convertMetadataBlock(node: PMJsonNode, meta: IRDocMeta, ctx: Ctx): void {
+// Keep identifier parts together while recording visible fields in PM order.
+type MetadataTextItem = IRInline[] | IRIdentifier
+
+function convertMetadataBlock(node: PMJsonNode, meta: IRDocMeta, ctx: Ctx, items?: MetadataTextItem[]): void {
   // A visible metadataBlock is authoritative, including omitted/empty categories.
   delete meta.titleParts
   delete meta.identifiers
@@ -2000,6 +2049,7 @@ function convertMetadataBlock(node: PMJsonNode, meta: IRDocMeta, ctx: Ctx): void
         if (typeof child.attrs?.role === 'string') item.role = child.attrs.role
         meta.titleParts ??= []
         meta.titleParts.push(item)
+        items?.push(item.content)
         break
       }
       case 'standardIdentifier': {
@@ -2016,6 +2066,7 @@ function convertMetadataBlock(node: PMJsonNode, meta: IRDocMeta, ctx: Ctx): void
         if (!item.value && item.parts.length === 0) ctx.unsupportedContent.push({ nodeId: item.id, path: ctx.path(child, '标准编号'), nodeType: child.type, reason: 'standardIdentifier既无完整编号value也无组成部分' })
         meta.identifiers ??= []
         meta.identifiers.push(item)
+        items?.push(item)
         break
       }
       case 'language': {
@@ -2026,10 +2077,13 @@ function convertMetadataBlock(node: PMJsonNode, meta: IRDocMeta, ctx: Ctx): void
         meta.languages.push({ id, tag, ...(typeof child.attrs?.usage === 'string' ? { usage: child.attrs.usage } : {}) })
         break
       }
-      case 'publisher':
+      case 'publisher': {
+        const item = { id: ctx.id(child), name: convertInlines(child.content, ctx), ...(typeof child.attrs?.role === 'string' ? { role: child.attrs.role } : {}), ...(typeof child.attrs?.identifier === 'string' ? { identifier: child.attrs.identifier } : {}) }
         meta.publishers ??= []
-        meta.publishers.push({ id: ctx.id(child), name: convertInlines(child.content, ctx), ...(typeof child.attrs?.role === 'string' ? { role: child.attrs.role } : {}), ...(typeof child.attrs?.identifier === 'string' ? { identifier: child.attrs.identifier } : {}) })
+        meta.publishers.push(item)
+        items?.push(item.name)
         break
+      }
       case 'adoption': {
         const id = ctx.id(child)
         const reference = typeof child.attrs?.reference === 'string' ? child.attrs.reference : ''
@@ -2046,10 +2100,13 @@ function convertMetadataBlock(node: PMJsonNode, meta: IRDocMeta, ctx: Ctx): void
         meta.replacedStandards.push({ id, reference, ...(typeof child.attrs?.relation === 'string' ? { relation: child.attrs.relation } : {}) })
         break
       }
-      case 'copyright':
+      case 'copyright': {
+        const item = { id: ctx.id(child), ...(typeof child.attrs?.holder === 'string' ? { holder: [{ text: child.attrs.holder }] } : {}), ...(typeof child.attrs?.year === 'string' ? { year: child.attrs.year } : {}), ...(typeof child.attrs?.language === 'string' ? { language: child.attrs.language } : {}), statement: convertInlines(child.content, ctx) }
         meta.copyrights ??= []
-        meta.copyrights.push({ id: ctx.id(child), ...(typeof child.attrs?.holder === 'string' ? { holder: [{ text: child.attrs.holder }] } : {}), ...(typeof child.attrs?.year === 'string' ? { year: child.attrs.year } : {}), ...(typeof child.attrs?.language === 'string' ? { language: child.attrs.language } : {}), statement: convertInlines(child.content, ctx) })
+        meta.copyrights.push(item)
+        items?.push(item.statement)
         break
+      }
       default:
         ctx.unknown(child.type, '结构化元数据', child)
     }
@@ -2138,7 +2195,7 @@ function sourceBlocks(node: PMJsonNode, ctx: Ctx): IRClauseChild[] {
 
   // 独立的元数据、TBX、索引等字段组没有块级 IR。按字段保留行内内容，避免父子重复输出。
   const runs = convertInlines(node.content, ctx)
-  return runs.length
+  return (ctx.source?.inlines.get(runs) ?? runs).length
     ? [wrapParagraph(ctx.id(node), 'field', runs)]
     : node.content.flatMap(child => sourceBlocks(child, ctx))
 }
@@ -2158,6 +2215,13 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
     ctx.warnings.push(`根节点类型「${pmDoc.type}」不是 standardDoc，按 standardDoc 处理`)
   }
 
+  const extra = ctx.source && new Ctx()
+  if (extra) {
+    ctx.extra = extra
+    extra.source = ctx.source
+    extra.missingPrefix = '__source-'
+  }
+
   const coverPages = pmDoc.content?.filter((c) => c.type === 'coverPage') ?? []
   const coverPage = coverPages[0]
   for (const duplicate of coverPages.slice(1)) {
@@ -2171,8 +2235,9 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
   }
 
   const metadataBlocks = pmDoc.content?.filter((c) => c.type === 'metadataBlock') ?? []
+  const metadataItems: MetadataTextItem[] | undefined = ctx.source ? [] : undefined
   if (metadataBlocks.length > 0) {
-    convertMetadataBlock(metadataBlocks[0], doc.meta, ctx)
+    convertMetadataBlock(metadataBlocks[0], doc.meta, ctx, metadataItems)
     if (metadataBlocks.length > 1) {
       metadataBlocks.slice(1).forEach((node) => ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '元数据'), nodeType: node.type, reason: '文档只能有一个authoritative metadataBlock' }))
     }
@@ -2183,12 +2248,6 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
   let sawForeword = false
   let sawIntroduction = false
   let sawBibliography = false
-  const extra = ctx.source && new Ctx()
-  if (extra) {
-    ctx.extra = extra
-    extra.source = ctx.source
-    extra.missingPrefix = '__source-'
-  }
   const sections = ctx.source?.sections
   if (!metadataBlocks.length) sections?.push({ kind: 'metadata', meta: doc.meta })
   function keepBlock(node: PMJsonNode) {
@@ -2206,11 +2265,12 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
         node.content?.forEach(keepBlock)
         break
       case 'metadataBlock':
-        if (node === metadataBlocks[0]) sections?.push({ kind: 'metadata', meta: doc.meta })
+        if (node === metadataBlocks[0]) sections?.push({ kind: 'metadata', meta: doc.meta, items: metadataItems })
         else if (extra) {
           const meta: IRDocMeta = { standardType: 'gb' }
-          convertMetadataBlock(node, meta, extra)
-          sections?.push({ kind: 'metadata', meta })
+          const items: MetadataTextItem[] = []
+          convertMetadataBlock(node, meta, extra, items)
+          sections?.push({ kind: 'metadata', meta, items })
         }
         break
       case 'foreword': {
@@ -2242,17 +2302,23 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
         break
       case 'bibliography': {
         const start = doc.bibliography.length
+        const titleNode = node.content?.find(child => child.type === 'bibliographyTitle')
+        // 含脚注的标题仅在对比上下文中转换，保留导出时的 unmappedFootnotes 诊断。
+        const sourceOnly = sawBibliography || titleNode?.content?.some(child =>
+          child.type === 'footnoteRef' || child.type === 'tableFootnoteRef')
         if (sawBibliography) {
           ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '参考文献'), nodeType: node.type, reason: 'IR仅支持一个bibliography容器；多容器被合并后无法保留容器边界' })
           doc.bibliography.push(...convertBibliography(node, ctx))
         } else {
           doc.bibliography = convertBibliography(node, ctx)
-          const bibliographyTitle = convertBibliographyTitle(node, ctx)
-          if (bibliographyTitle) doc.bibliographyTitle = bibliographyTitle
         }
+        const titleCtx = sourceOnly ? extra : ctx
+        const runs = titleNode && titleCtx ? convertInlines(titleNode.content, titleCtx) : []
+        const title = customBibliographyTitle(runs)
+        if (!sourceOnly && title) doc.bibliographyTitle = title
         sections?.push({
           kind: 'bibliography', entries: doc.bibliography.slice(start),
-          title: sawBibliography && extra ? convertBibliographyTitle(node, extra) : doc.bibliographyTitle,
+          title: ctx.source?.inlines.get(runs) ?? title,
         })
         sawBibliography = true
         break

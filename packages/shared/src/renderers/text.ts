@@ -36,7 +36,12 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
   }
   const prefix = (id: string) => labels[id] ? labels[id].label + ' ' : ''
 
+  function sourceInlines(runs: IRInline[]): IRInline[] {
+    return source?.inlines.get(runs) ?? runs
+  }
+
   function text(runs: IRInline[] = []): string {
+    runs = sourceInlines(runs)
     const parts: string[] = []
     for (let i = 0; i < runs.length; i++) {
       const run = runs[i]!
@@ -87,7 +92,7 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
   function legend(value?: IRLegend): string[] {
     if (!value) return []
     return [
-      `[图例] ${text(value.title)}`.trimEnd(),
+      `[图例] ${text(value.title ?? source?.legendTitles.get(value))}`.trimEnd(),
       ...value.items.map(item => `  ${text(item.term)}：${text(item.definition)}`),
     ]
   }
@@ -115,8 +120,10 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
         ]
       case 'termEntry': {
         const lines = [`${prefix(node.id)}${text(node.term)}`]
-        if (text(node.termEn)) lines.push('  ' + text(node.termEn))
-        if (text(node.subjectField)) lines.push(`  〈${text(node.subjectField)}〉`)
+        const termEn = text(node.termEn ?? source?.termNamesEn.get(node))
+        const subject = text(node.subjectField ?? source?.subjectFields.get(node))
+        if (termEn) lines.push('  ' + termEn)
+        if (subject) lines.push(`  〈${subject}〉`)
         if (node.definition[0]) lines.push(...children([node.definition[0]], '  '))
         for (const item of source?.termTails.get(node) ?? orderedTermTail(node, 'pm').items) {
           if (item.kind === 'source') lines.push('  ' + text(item.value))
@@ -139,7 +146,7 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
       case 'code':
         return node.text.split('\n')
       case 'list': {
-        const list = source?.lists.get(node.id)
+        const list = source?.lists.get(node)
         return node.items.flatMap((item, i) => {
           const marker = list?.ordered ? `${list.start + i}. ` : list ? '• ' : (markers[item.id] ?? '—') + ' '
           return labeled(marker, item.content)
@@ -166,20 +173,22 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
         return [
           `[图] ${text(node.caption)}`,
           ...(node.captionEn ? ['  ' + text(node.captionEn)] : []),
+          ...(node.descriptions ?? []).map(d => '  ' + text(d.content)),
+          ...(node.groups ?? []).flatMap(g => g.descriptions.map(d => '  ' + text(d.content))),
           ...legend(node.legend).map(line => '  ' + line),
           ...children(node.notes, '  '),
           ...children(node.examples ?? [], '  '),
-          ...(node.descriptions ?? []).map(d => '  ' + text(d.content)),
-          ...(node.groups ?? []).flatMap(g => g.descriptions.map(d => '  ' + text(d.content))),
         ]
       case 'formulaGroup':
         return children(node.formulas)
       case 'formula': {
-        const lines = ['[公式] ' + (node.sourceInlines ? text(node.sourceInlines) : node.latex)]
-        const desc = source?.descriptions.get(node.id)
-        if (desc && text(desc.content)) lines.push('  ' + text(desc.content))
+        const original = source?.formulas.get(node)
+        const content = original?.content ?? node.sourceInlines
+        const lines = ['[公式] ' + (content ? text(content) : node.latex)]
+        const description = text(original?.description)
+        if (description) lines.push('  ' + description)
         for (const note of node.notes ?? []) lines.push('  注：' + text(note.content))
-        if (node.whereList.length && (!desc || desc.hasWhereList)) {
+        if (node.whereList.length && (!original?.description || original.hasWhereList)) {
           lines.push('  式中：')
           for (const item of node.whereList) lines.push(`    ${text(item.term)}——${text(item.definition)}`)
         }
@@ -189,10 +198,17 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
         return ['[缩略语]', ...node.items.map(item => `  ${text(item.term)}：${text(item.definition)}`)]
       case 'normRefList':
         return node.entries.flatMap(entry => {
-          // 引用文件每条一行，脚注另起一行，以免混入文件名称。
-          const fields = entry.entryType === 'std' ? [entry.ref, entry.title] : [entry.content]
-          const line = fields.map(field => text(field.filter(run => !run.footnote))).filter(Boolean).join('　')
-          return [line, ...fields.flat().filter(run => run.footnote).map(run => '  ' + text([run]))]
+          // 仅条目末尾连续的脚注另起一行。中间脚注保留原位，避免合并两侧的引用。
+          const fields = (entry.entryType === 'std' ? [entry.ref, entry.title] : [entry.content]).map(sourceInlines)
+          const notes: string[] = []
+          for (let i = fields.length - 1; i >= 0; i--) {
+            const field = fields[i]!
+            let end = field.length
+            while (end && field[end - 1]!.footnote) notes.push('  ' + single(field[--end]!))
+            if (end < field.length) fields[i] = field.slice(0, end)
+            if (end) break
+          }
+          return [fields.map(text).filter(Boolean).join('　'), ...notes.reverse()]
         })
     }
   }
@@ -203,12 +219,16 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
         return children(section.children)
       case 'metadata': {
         const { meta } = section
-        return [
-          ...(meta.titleParts ?? []).map(part => text(part.content)),
-          ...(meta.identifiers ?? []).map(id => id.parts.map(part => text(part.content)).join('') || id.value),
-          ...(meta.publishers ?? []).map(org => text(org.name)),
-          ...(meta.copyrights ?? []).map(c => text(c.statement)),
-        ].filter((line): line is string => !!line)
+        const items = section.items ?? [
+          ...(meta.titleParts ?? []).map(part => part.content),
+          ...(meta.identifiers ?? []),
+          ...(meta.publishers ?? []).map(org => org.name),
+          ...(meta.copyrights ?? []).map(c => c.statement),
+        ]
+        return items.map(item => Array.isArray(item)
+          ? text(item)
+          : item.parts.map(part => text(part.content)).join('') || item.value
+        ).filter((line): line is string => !!line)
       }
       case 'foreword':
       case 'introduction':
@@ -217,15 +237,22 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
           : []
       case 'chapter':
         return [`${label(section.id)} ${text(section.title)}`, ...children(section.children, '  '), '']
-      case 'appendix':
-        return [label(section.id) + (section.normative ? '（规范性）' : '（资料性）'),
+      case 'appendix': {
+        const heading = label(section.id) + (section.normative ? '（规范性）' : '（资料性）')
+        // 旧文档可能保存了自动编号或性质。仅保留标识中额外输入的内容。
+        const custom = text(source?.appendixLabels.get(section)).trim()
+          .replace(/^附录\s*[A-Z]+(?=\s|[（(]|$)\s*/, '')
+          .replace(/^[（(](?:规范性|资料性)[）)]\s*/, '')
+        return [custom ? heading + ' ' + custom : heading,
           text(section.title), ...children(section.children, '  '), '']
+      }
       case 'bibliography': {
         if (!section.entries.length && !section.title) return []
         const lines = [`[${text(section.title) || '参考文献'}]`]
         for (const entry of section.entries) {
-          const fields = entry.fields?.map(field => text(field.value)) ?? []
-          lines.push(`  ${label(entry.id)} ${[text(entry.content), ...fields].filter(Boolean).join(' ')}`)
+          const parts = source?.bibliographyParts.get(entry)
+            ?? [entry.content, ...(entry.fields ?? []).map(field => field.value)]
+          lines.push(`  ${label(entry.id)} ${parts.map(text).filter(Boolean).join(' ')}`)
         }
         return [...lines, '']
       }

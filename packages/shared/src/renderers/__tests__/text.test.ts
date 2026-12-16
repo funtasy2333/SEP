@@ -90,3 +90,26 @@ it('旧术语缺少主定义时首个普通段只显示一次', () => {
   ] }] })
   expect(renderText(resolve(doc), source).trim()).toBe('名称\n  定义')
 })
+
+it('对比公式原文和自由说明不改变导出 IR 或诊断，缺少内容节点才回退 latex', () => {
+  const image = { type: 'inlineImage', attrs: { src: '/image', alt: '符号' } }
+  const pm = { type: 'doc', content: [{ type: 'chapter', content: [
+    { type: 'chapterTitle' },
+    { type: 'formula', content: [
+      { type: 'formulaContent', content: [image] },
+      { type: 'formulaDescription', content: [image] },
+      { type: 'whereList', content: [{ type: 'whereItem', content: [
+        { type: 'whereTerm', content: [{ type: 'text', text: 'X' }] },
+        { type: 'whereDefinition', content: [{ type: 'text', text: '长度' }] },
+      ] }] },
+    ] },
+    { type: 'formula', attrs: { latex: '已清空' }, content: [{ type: 'formulaContent' }] },
+    { type: 'formula', attrs: { latex: '旧公式' } },
+  ] }] }
+  const { doc, warnings, source } = pmToIrWithSource(pm)
+  expect({ doc, warnings }).toEqual(pmToIr(pm))
+  const comparison = renderText(resolve(doc), source)
+  expect(comparison).toMatch(/\[公式\] \[行内图 符号\]\s+\[行内图 符号\]\s+式中：\s+X——长度/)
+  expect(comparison).toContain('[公式] 旧公式')
+  expect(comparison).not.toContain('已清空')
+})
