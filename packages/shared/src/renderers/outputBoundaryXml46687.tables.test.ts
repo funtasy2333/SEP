@@ -3,17 +3,17 @@ import type { IRDoc } from '../ir/types'
 import { getOutputSupportProblems } from './outputBoundary'
 import { XML46687_TABLES_BOUNDARY } from './xml46687Parts/tables'
 import { XML46687_DECLARED_DIFFERENCES, findDeclaredDifference, type Xml46687DeclaredDifference } from './xml46687Boundary'
-import { expectDeclaredDifferences, expectReleased } from './__tests__/xml46687BoundaryKit'
-import { baseDoc, expectOnlyUnknownField, pushBlock, titleOf, xml46687Paths, xmlPaths } from './__tests__/xml46687BoundaryDomainKit'
+import { expectDeclarationCoverage, expectReleased } from './__tests__/xml46687BoundaryKit'
+import { baseDoc, expectOnlyUnknownField, pushBlock, titleOf, xml46687Paths } from './__tests__/xml46687BoundaryDomainKit'
 
 /**
  * XML46687 输出边界：T2.4b 的“表”域放行项（WP8.2 设计 §1.3.2～§1.3.4）。
  *
- * - 逐项正例：每个已声明差异各有一个最小文档，旧 XML 阻断、XML46687 放行；
- * - 富文档：全部本域声明项一起触发，差集恰等于声明集合（计算值），XML46687 零问题；
+ * - 逐项正例：每个已声明差异各有一个最小文档、XML46687 放行；
+ * - 富文档：全部本域声明项一起触发，夹具覆盖声明集合（计算值），XML46687 零问题；
  * - shape 登记：`column/tableStyle/rowStyle/cellStyle/measure` 放行后“零问题”，对象里的未登记字段仍被精确报出；
- * - 仍阻断：`headerRowCount` 与前导表头行数不一致（与旧 XML 相同）、单元格 `style` 里的未登记字段。
- * 核心断言（差集等于全体声明集合、永久阻断清单）在 outputBoundaryXml46687.test.ts。
+ * - 仍阻断：`headerRowCount` 与前导表头行数不一致、单元格 `style` 里的未登记字段。
+ * 核心断言（声明项覆盖、永久阻断清单）在 outputBoundaryXml46687.test.ts。
  */
 
 const OWN = XML46687_TABLES_BOUNDARY.declared
@@ -69,7 +69,7 @@ function richDoc(): IRDoc {
   return doc
 }
 
-describe('[M-6.1-03] 表域放行项：逐项正例（旧 XML 阻断、XML46687 放行）', () => {
+describe('[M-6.1-03] 表域放行项：逐项正例（XML46687 放行）', () => {
   it('本文件为每个本域声明项准备了安装器，也没有多余的安装器；本域声明项都登记在全局声明集合里，task 为 T2.4b', () => {
     expect(OWN.map(keyOf).sort()).toEqual(Object.keys(INSTALLERS).sort())
     for (const entry of OWN) {
@@ -81,7 +81,6 @@ describe('[M-6.1-03] 表域放行项：逐项正例（旧 XML 阻断、XML46687 
   it.each(OWN.map((entry) => [titleOf(entry), entry] as const))('逐项正例 %s', (_title, entry) => {
     const doc = INSTALLERS[keyOf(entry)]!()
     expectReleased(doc, entry)
-    expectDeclaredDifferences(doc, [entry])
   })
 
   it('[M-6.1-03] [M-6.3.3.1-01] [M-6.1-02] [M-6.2.5-02] [M-6.2.4-02] 声明项引用的矩阵行：列宽、单元格样式、表宽、单位、表头单位', () => {
@@ -89,12 +88,11 @@ describe('[M-6.1-03] 表域放行项：逐项正例（旧 XML 阻断、XML46687 
     for (const id of ['M-6.1-03', 'M-6.3.3.1-01', 'M-6.3.4-01', 'M-6.1-02', 'M-6.2.5-02', 'M-6.2.4-02', 'M-6.2.2-02']) expect(ids, id).toContain(id)
   })
 
-  it('富文档：全部本域声明项一起触发，差集恰等于声明集合，XML46687 零问题', () => {
+  it('富文档：全部本域声明项一起触发，夹具覆盖声明集合，XML46687 零问题', () => {
     const doc = richDoc()
     const before = JSON.stringify(doc)
-    expectDeclaredDifferences(doc, OWN)
+    expectDeclarationCoverage(doc, OWN)
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-    expect(xmlPaths(doc).length).toBeGreaterThanOrEqual(OWN.length)
     expect(JSON.stringify(doc)).toBe(before)
   })
 
@@ -153,11 +151,10 @@ describe('shape 登记：放行后零问题，对象里的未登记字段被精�
   })
 })
 
-describe('仍阻断 / 与旧 XML 相同', () => {
-  it('headerRowCount 与前导表头行数不一致仍被报（与旧 XML 逐字相同）；放行的字段并存时不改变这一结论', () => {
+describe('仍阻断', () => {
+  it('headerRowCount 与前导表头行数不一致仍被报；放行的字段并存时不改变这一结论', () => {
     const doc = withTable({ headerRowCount: 1, unit: '单位为毫米', columns: [{ width: { value: 40, unit: '%' } }] })
     expect(xml46687Paths(doc)).toEqual(['doc.body[0].children[1].headerRowCount'])
-    expect(getOutputSupportProblems(doc, 'XML').map((problem) => problem.path)).toContain('doc.body[0].children[1].headerRowCount')
   })
 
   it('表头与单位等字段合法并存、headerRowCount 一致时零问题', () => {
@@ -166,14 +163,6 @@ describe('仍阻断 / 与旧 XML 相同', () => {
       rows: [{ id: 'r', cells: [cellOf({ id: 'c', header: true, unit: 'mm' })] }, { id: 'r2', cells: [cellOf({ id: 'c2' })] }],
     })
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-  })
-
-  it('旧 XML 对本域字段仍全部阻断（保留旧断言）：columns、style、unit、width、cellType、columnWidths 各报一条', () => {
-    const doc = richDoc()
-    const blocked = xmlPaths(doc)
-    for (const suffix of ['.columns', '.unit', '.width', '.style', 'cells.cellType', 'cells.columnWidths']) {
-      expect(blocked.some((path) => path.replace(/\[\d+\]/g, '').endsWith(suffix)), suffix).toBe(true)
-    }
   })
 
   it('HTML 与 DOCX 放行 columnWidths，仍阻断 columns', () => {

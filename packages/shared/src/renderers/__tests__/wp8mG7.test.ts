@@ -23,7 +23,7 @@ import { renderHtml } from '../html'
 import { getOutputSupportProblems, type OutputBoundaryFormat } from '../outputBoundary'
 import { printCss } from '../printCss'
 
-const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML', 'XML46687']
+const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML46687']
 const docxOptions = { formulaOmml: {}, images: {}, stage: 'approval_draft' as const, createdAt: '2026-10-22T08:00:00.000Z' }
 
 function render(doc: IRDoc, variant: 'screen' | 'print') {
@@ -48,34 +48,20 @@ function abstractNumXml(numberingXml: string, id: number): string {
 // M-5.7-04 罗马列项
 // ---------------------------------------------------------------------------------------------------------------------
 
-describe('[M-5.7-04] 输出边界：罗马列项对 HTML、DOCX、XML46687 放行；旧 XML 阻断（不静默降为阿拉伯数字）', () => {
+describe('[M-5.7-04] 输出边界：罗马列项对 HTML、DOCX、XML46687 放行', () => {
   const doc = createG7RomanIrDoc()
 
   it.each(['HTML', 'DOCX', 'XML46687'] as const)('%s：没有 unsupported-output（listType 是既有字段；roman 真排或由 XML 的 roman-lower 承载）', format => {
     expect(getOutputSupportProblems(doc, format)).toEqual([])
   })
 
-  it('旧 XML：每个罗马列表一条 unsupported-output，路径指向 listType、带 nodeId，说明旧序列化器会降为阿拉伯数字', () => {
-    const problems = getOutputSupportProblems(doc, 'XML')
-    expect(problems).toHaveLength(2)
-    expect(problems.map(problem => [problem.nodeId, problem.path])).toEqual([
-      ['g7-l-roman', 'doc.body[0].children[0].children[1].listType'],
-      ['g7-l-roman2', 'doc.body[0].children[0].children[2].listType'],
-    ])
-    for (const problem of problems) {
-      expect(problem).toMatchObject({ code: 'unsupported-output' })
-      expect(problem.message).toContain('罗马列项')
-      expect(problem.message).toContain('阿拉伯数字')
-    }
-  })
-
-  it('旧 XML 只阻断 roman：alpha/number/dash/dot/boxed 列项照常放行；romanUpper 不在此列（无原文取值，PM 不再产生，既有行为不变）', () => {
+  it('XML46687 也放行其他列表类型', () => {
     for (const type of ['dash', 'alpha', 'number', 'dot', 'boxed', 'romanUpper'] as const) {
-      expect(getOutputSupportProblems(docWithBlocks([simpleList('l', type, ['i1', '项'])]), 'XML'), type).toEqual([])
+      expect(getOutputSupportProblems(docWithBlocks([simpleList('l', type, ['i1', '项'])]), 'XML46687'), type).toEqual([])
     }
   })
 
-  it('旧 XML 的差异只有罗马列项：把 roman 换成 alpha 后，XML 与 XML46687 的问题集合都为空', () => {
+  it('改用 alpha 后各格式同样放行', () => {
     const converted = createG7RomanIrDoc()
     for (const block of converted.body[0]!.children[0]!.kind === 'clause' ? (converted.body[0]!.children[0] as { children: unknown[] }).children : []) {
       const list = block as { kind: string; listType?: string }
@@ -226,17 +212,6 @@ describe('[M-5.6-05] 输出边界：多块/含列项的注与示例对 HTML、DO
 
   it.each(['HTML', 'DOCX', 'XML46687'] as const)('%s：没有 unsupported-output（note/example 的 content 是既有字段）', format => {
     expect(getOutputSupportProblems(doc, format)).toEqual([])
-  })
-
-  it('旧 XML：note/example 的 content 字段表放行；夹具里 e2 内的罗马列表是唯一的问题（见罗马列项的旧 XML 阻断）', () => {
-    expect(getOutputSupportProblems(doc, 'XML').map(problem => [problem.nodeId, problem.path.endsWith('.listType')])).toEqual([['g7-e2-l', true]])
-    const noRoman = createG7NoteIrDoc()
-    const clause = noRoman.body[0]!.children[0]!
-    if (clause.kind !== 'clause') throw new Error('期望条')
-    const example = clause.children.find(child => child.id === 'g7-e2')
-    if (!example || example.kind !== 'example') throw new Error('期望示例')
-    ;(example.content[1] as IRList).listType = 'alpha'
-    expect(getOutputSupportProblems(noRoman, 'XML')).toEqual([])
   })
 
   it('注里放字段表不允许的块（警告）：HTML、DOCX 仍报问题，路径指向该块', () => {

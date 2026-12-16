@@ -50,7 +50,7 @@ export const XML46687_INLINE_BOUNDARY: Xml46687BoundaryContribution = {
     { pathSuffix: 'marks.rel', kind: 'field', name: 'rel', matrixIds: ['M-10.1.9-02'], task: 'T2.4a', reason: '无对应 STS 属性：放行并报 link-attr-not-expressed（D-X-04）' },
     { pathSuffix: 'marks.kind', kind: 'field', name: 'kind', matrixIds: ['M-5.5-02'], task: 'T2.4a', reason: '变量 kind 无对应属性：放行并报 variable-attr-not-expressed（D-X-04）' },
     { pathSuffix: 'marks.name', kind: 'field', name: 'name', matrixIds: ['M-5.5-02'], task: 'T2.4a', reason: '变量 name 无对应属性：放行并报 variable-attr-not-expressed（D-X-04）' },
-    { pathSuffix: '.formula', kind: 'field', name: 'formula', matrixIds: ['M-7.1-04', 'M-7.1-05'], task: 'T2.4a', reason: '行内公式不再被提前拦截（outputBoundary.ts :237）；文本型容器内的公式由渲染器报 formula-in-text-only' },
+    { pathSuffix: '.formula', kind: 'field', name: 'formula', matrixIds: ['M-7.1-04', 'M-7.1-05'], task: 'T2.4a', reason: '行内公式不再被提前拦截；文本型容器内的公式由渲染器报 formula-in-text-only' },
   ],
 }
 

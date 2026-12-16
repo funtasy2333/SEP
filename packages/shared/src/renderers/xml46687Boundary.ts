@@ -11,7 +11,7 @@
  * - `plainKindShapes`：对象带有名为 `kind` 的**数据字段**（如 `IRIdentifierPart.kind`、`IRTermDescriptor.kind`）的 shape，
  *   边界不得把它当成节点 kind（mark 恒如此，不必登记）；
  * - `marks`：额外放行的 mark 类型；
- * - `declared`：每项放行的“已声明差异”（见下），测试据此断言“XML46687 比 XML 多放行的恰为声明集合”。
+ * - `declared`：每项放行的“已声明差异”（见下），测试核对夹具中的登记路径和 XML46687 的实际放行结果。
  */
 
 import type { IRDoc } from '../ir/types'
@@ -28,7 +28,7 @@ import { XML46687_TERMS_BOUNDARY } from './xml46687Parts/terms'
 export type Xml46687DeclaredTask = 'T2.4a' | 'T2.4b' | 'T2.4c'
 
 /**
- * XML46687 比旧 `XML` 多放行的一项。路径后缀与问题路径对照时**先去掉全部 `[n]` 下标**，再按 `endsWith` 匹配：
+ * XML46687 的一项放行声明。路径后缀与问题路径对照时**先去掉全部 `[n]` 下标**，再按 `endsWith` 匹配：
  * - `kind: 'field'`：`pathSuffix` 形如 `meta.proposer`、`marks.href`（父对象名 + 字段名），`name` 是字段名；
  * - `kind: 'kind'`：整个块 kind 放行，`pathSuffix` 为 `.kind`，`name` 是 kind（如 `warning`）；
  * - `kind: 'markType'`：mark 类型放行，`pathSuffix` 为 `marks.type`，`name` 是 mark 类型（如 `stdRef`）。
@@ -97,8 +97,7 @@ export const XML46687_SHAPE_RULES: readonly Xml46687ShapeRule[] = CONTRIBUTIONS.
 export const XML46687_PLAIN_KIND_SHAPES: ReadonlySet<string> = new Set(CONTRIBUTIONS.flatMap((contribution) => contribution.plainKindShapes ?? []))
 
 /**
- * XML46687 比旧 `XML` 多放行的全部项（含罗马列项，原因同 `outputBoundary.ts` 的注释）。
- * 测试以此断言“差集恰等于声明集合”：新增放行而不登记，或登记了却没有真正放行，都会失败。
+ * XML46687 各领域的放行声明。逐项正例验证声明有对应的夹具且实际放行。
  */
 export const XML46687_DECLARED_DIFFERENCES: readonly Xml46687DeclaredDifference[] = CONTRIBUTIONS.flatMap((contribution) => contribution.declared)
 

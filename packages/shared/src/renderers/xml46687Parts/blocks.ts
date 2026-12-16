@@ -17,7 +17,7 @@ import type { XmlElement } from '../../xml46687/tree'
 import type { Xml46687BoundaryContribution } from '../xml46687Boundary'
 import { el, sub, type RenderContext, type Site } from './context'
 
-/** 放行（设计 §1.3.3）：`warning/quote/code` 三个块 kind 仅对 XML46687 放行（HTML/DOCX/XML 保持原状）。 */
+/** 放行（设计 §1.3.3）：`warning/quote/code` 三个块 kind 仅对 XML46687 放行（HTML/DOCX 仍阻断）。 */
 export const XML46687_BLOCKS_BOUNDARY: Xml46687BoundaryContribution = {
   fields: {
     warning: ['kind', 'id', 'content'],
@@ -29,10 +29,9 @@ export const XML46687_BLOCKS_BOUNDARY: Xml46687BoundaryContribution = {
     { pathSuffix: '.kind', kind: 'kind', name: 'warning', matrixIds: ['M-5.6-03'], task: 'T2.4a', reason: '警告块写成 non-normative-note[@content-type="warning"]（5.6）' },
     { pathSuffix: '.kind', kind: 'kind', name: 'quote', matrixIds: ['M-5.9-01', 'M-5.9-02'], task: 'T2.4a', reason: '摘录块写成 disp-quote/p（5.9）' },
     { pathSuffix: '.kind', kind: 'kind', name: 'code', matrixIds: ['M-5.10-01'], task: 'T2.4a', reason: '代码块写成 code（5.10）' },
-    // 唯一在字段表之外有意的分叉（outputBoundary.ts）：旧 XML 序列化器把罗马列项降为阿拉伯数字而阻断，XML46687 有 roman-lower
-    { pathSuffix: '.listType', kind: 'field', name: 'listType', matrixIds: ['M-5.7-04'], task: 'T2.4a', reason: '小写罗马列项（roman）：旧 XML 阻断，XML46687 写成 list-type="roman-lower"（5.7.2）' },
-    // issue #70：继续前一列项编号。旧 XML 每个列表从头编号而阻断；XML46687 的 list-item/label 取 computeOrderedListMarkers，写接续后的序号（5.7「呈现宜基于标签」）
-    { pathSuffix: '.continueNumbering', kind: 'field', name: 'continueNumbering', matrixIds: ['M-5.7-09'], task: 'T2.4a', reason: '继续前一列项编号（issue #70）：旧 XML 阻断，XML46687 在 list-item/label 写接续后的序号（5.7）' },
+    { pathSuffix: '.listType', kind: 'field', name: 'listType', matrixIds: ['M-5.7-04'], task: 'T2.4a', reason: '小写罗马列项（roman）：XML46687 写成 list-type="roman-lower"（5.7.2）' },
+    // issue #70：继续前一列项编号。XML46687 的 list-item/label 取 computeOrderedListMarkers，写接续后的序号（5.7「呈现宜基于标签」）
+    { pathSuffix: '.continueNumbering', kind: 'field', name: 'continueNumbering', matrixIds: ['M-5.7-09'], task: 'T2.4a', reason: '继续前一列项编号（issue #70）：XML46687 在 list-item/label 写接续后的序号（5.7）' },
   ],
 }
 

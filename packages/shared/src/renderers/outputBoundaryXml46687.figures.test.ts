@@ -3,17 +3,17 @@ import type { IRDoc } from '../ir/types'
 import { getOutputSupportProblems } from './outputBoundary'
 import { XML46687_FIGURES_BOUNDARY } from './xml46687Parts/figures'
 import { XML46687_DECLARED_DIFFERENCES, findDeclaredDifference, type Xml46687DeclaredDifference } from './xml46687Boundary'
-import { expectDeclaredDifferences, expectReleased } from './__tests__/xml46687BoundaryKit'
-import { baseDoc, expectOnlyUnknownField, para, pushBlock, pushRun, titleOf, xml46687Paths, xmlPaths } from './__tests__/xml46687BoundaryDomainKit'
+import { expectDeclarationCoverage, expectReleased } from './__tests__/xml46687BoundaryKit'
+import { baseDoc, expectOnlyUnknownField, para, pushBlock, pushRun, titleOf, xml46687Paths } from './__tests__/xml46687BoundaryDomainKit'
 
 /**
  * XML46687 输出边界：T2.4b 的“图与行内图”域放行项（WP8.2 设计 §1.3.2～§1.3.4）。
  *
- * - 逐项正例：每个已声明差异各有一个最小文档，旧 XML 阻断、XML46687 放行；
- * - 富文档：全部本域声明项一起触发，差集恰等于声明集合（计算值），XML46687 零问题；
+ * - 逐项正例：每个已声明差异各有一个最小文档、XML46687 放行；
+ * - 富文档：全部本域声明项一起触发，夹具覆盖声明集合（计算值），XML46687 零问题；
  * - shape 登记：`legend`（items 复用 where）、`figureDescription`、`inlineImage`、`resource`、`measure` 放行后零问题，未登记字段被精确报出；
  * - 仍阻断：`figure.groups`（D-T-11、D-M-12）、图例/图注里的行内样式。
- * 核心断言（差集等于全体声明集合、永久阻断清单）在 outputBoundaryXml46687.test.ts。
+ * 核心断言（声明项覆盖、永久阻断清单）在 outputBoundaryXml46687.test.ts。
  */
 
 const OWN = XML46687_FIGURES_BOUNDARY.declared
@@ -56,7 +56,7 @@ function richDoc(): IRDoc {
   return doc
 }
 
-describe('[M-8.5-01] 图域放行项：逐项正例（旧 XML 阻断、XML46687 放行）', () => {
+describe('[M-8.5-01] 图域放行项：逐项正例（XML46687 放行）', () => {
   it('本文件为每个本域声明项准备了安装器，也没有多余的安装器；本域声明项都登记在全局声明集合里，task 为 T2.4b', () => {
     expect(OWN.map(keyOf).sort()).toEqual(Object.keys(INSTALLERS).sort())
     for (const entry of OWN) {
@@ -68,7 +68,6 @@ describe('[M-8.5-01] 图域放行项：逐项正例（旧 XML 阻断、XML46687 
   it.each(OWN.map((entry) => [titleOf(entry), entry] as const))('逐项正例 %s', (_title, entry) => {
     const doc = INSTALLERS[keyOf(entry)]!()
     expectReleased(doc, entry)
-    expectDeclaredDifferences(doc, [entry])
   })
 
   it('[M-8.4-03] [M-8.3-02] [M-8.2-12] [M-8.2-08] 声明项引用的矩阵行：图中示例、行内图、说明段、图的资源', () => {
@@ -76,12 +75,11 @@ describe('[M-8.5-01] 图域放行项：逐项正例（旧 XML 阻断、XML46687 
     for (const id of ['M-8.5-01', 'M-8.5-06', 'M-8.4-03', 'M-8.3-02', 'M-8.2-12', 'M-8.2-08']) expect(ids, id).toContain(id)
   })
 
-  it('富文档：全部本域声明项一起触发，差集恰等于声明集合，XML46687 零问题', () => {
+  it('富文档：全部本域声明项一起触发，夹具覆盖声明集合，XML46687 零问题', () => {
     const doc = richDoc()
     const before = JSON.stringify(doc)
-    expectDeclaredDifferences(doc, OWN)
+    expectDeclarationCoverage(doc, OWN)
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
-    expect(xmlPaths(doc).length).toBeGreaterThanOrEqual(OWN.length)
     expect(JSON.stringify(doc)).toBe(before)
   })
 
@@ -137,24 +135,15 @@ describe('shape 登记：放行后零问题，对象里的未登记字段被精�
   })
 })
 
-describe('仍阻断 / 与旧 XML 相同', () => {
+describe('仍阻断', () => {
   it('figure.groups 仍被阻断（D-T-11、D-M-12，路径精确）；与放行的字段并存时只报 groups', () => {
     const doc = withFigure({ unit: '单位', legend: { id: 'lg', items: [item('i1')] }, groups: [{ id: 'g1', descriptions: [], resourceRefs: [] }] })
     expect(xml46687Paths(doc)).toEqual(['doc.body[0].children[1].groups'])
-    expect(xmlPaths(doc)).toContain('doc.body[0].children[1].groups')
   })
 
-  it('图注（figure.notes）本来就在四种格式里放行；注内的行内图自本任务起对 XML46687 放行', () => {
+  it('图注（figure.notes）本来就在三种格式里放行；注内的行内图自本任务起对 XML46687 放行', () => {
     const doc = withFigure({ notes: [{ kind: 'note', id: 'n1', content: [{ kind: 'paragraph', id: 'n1.p0', content: [{ text: '', image: { src: 'a.png' } }] }] }] })
     expect(xml46687Paths(doc)).toEqual([])
-    expect(xmlPaths(doc)).toEqual(['doc.body[0].children[1].notes[0].content[0].content[0].image'])
-  })
-
-  it('旧 XML 对本域字段仍全部阻断（保留旧断言）：legend、examples、image、unit、alt、title、宽高、resourceId、descriptions、doc.resources', () => {
-    const blocked = xmlPaths(richDoc()).map((path) => path.replace(/\[\d+\]/g, ''))
-    for (const suffix of ['.legend', '.examples', '.image', '.unit', '.alt', '.title', '.imageWidth', '.imageHeight', '.resourceId', '.descriptions', 'doc.resources']) {
-      expect(blocked.some((path) => path.endsWith(suffix)), suffix).toBe(true)
-    }
   })
 
   it('HTML 与 DOCX：图例、示例对它们仍阻断，行内图放行', () => {

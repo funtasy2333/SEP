@@ -20,8 +20,8 @@ import { MathMlParseError, parseMathMlDetailed } from './mathml'
 
 /**
  * 放行（设计 §1.3.2～§1.3.3）：块公式的 `mathml`、`notes`（`IRFormulaNote` 无 `kind`，须登记 shape）；行内公式的 `mathml`、`source`。
- * 行内公式自身（`inline.formula`）的放行由 T2.4a-1 登记（`XML46687_INLINE_BOUNDARY` 的 `.formula`）；旧 XML 对它整体阻断、
- * 不再下探，所以 `inlineFormula.mathml/source` 在“XML 与 XML46687 之差”里观察不到，不再单独登记差异项，只登记字段。
+ * 行内公式自身（`inline.formula`）的放行由 T2.4a-1 登记（`XML46687_INLINE_BOUNDARY` 的 `.formula`）；
+ * `inlineFormula.mathml/source` 随行内公式放行，只登记字段。
  * `formula.sourceInlines` 的“仅纯文本等价”检查保持不变（与 HTML/DOCX 同口径）。
  */
 export const XML46687_FORMULAS_BOUNDARY: Xml46687BoundaryContribution = {

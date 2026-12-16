@@ -4,7 +4,7 @@
  * （docs/wp8.m/design.md §3.6、§4.1；矩阵 M-4.4.2.3-02/-03/-04、M-4.4.2.3.2-01、M-10.2-01/-02、M-10.1.7-01、M-4.5.3-02、M-E-06）。
  *
  * 四类用例：Schema、往返（PM→IR→PM）、HTML 往返、保存重开（Editor + replaceEditorDocument + exportSemanticJson）；
- * 外加粘贴 nodeId 重映射、输出边界（HTML/DOCX/XML/XML46687）与编辑器显示。
+ * 外加粘贴 nodeId 重映射、输出边界（HTML/DOCX/XML46687）与编辑器显示。
  */
 
 import { getSchema } from '@tiptap/core'
@@ -21,7 +21,7 @@ import { createG1Fixture, createG1LegacyFixture } from './__fixtures__/wp8m-g1'
 
 const extensions = createEditorExtensions()
 const schema = getSchema(extensions)
-const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML', 'XML46687']
+const FORMATS: OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML46687']
 
 function visit(node: PMJsonNode, fn: (node: PMJsonNode) => void): void {
   fn(node)
@@ -398,26 +398,18 @@ describe('[M-4.4.2.3-03] [M-E-06] 粘贴与编辑：nodeId 唯一性', () => {
   })
 })
 
-describe('[M-4.4.2.3-02] [M-10.2-01] [M-10.1.7-01] [M-4.5.3-02] 输出边界（来自生产 PM）：HTML、DOCX 放行，XML 阻断，XML46687 放行（两个 mark 自 T2.4a-1、清单与标题自 T2.4c）', () => {
+describe('[M-4.4.2.3-02] [M-10.2-01] [M-10.1.7-01] [M-4.5.3-02] 输出边界（来自生产 PM）：HTML、DOCX、XML46687 放行（两个 mark 自 T2.4a-1、清单与标题自 T2.4c）', () => {
   const { doc } = pmToIr(normalized())
 
   it.each(['HTML', 'DOCX'] as const)('%s：没有 unsupported-output', format => {
     expect(getOutputSupportProblems(doc, format)).toEqual([])
   })
 
-  it('XML：清单（kind）、两个 mark（type）、标题各被阻断', () => {
-    const paths = getOutputSupportProblems(doc, 'XML').map(problem => problem.path)
-    expect(paths).toContain('doc.body[1].children[1].kind')
-    expect(paths).toContain('doc.bibliographyTitle')
-    expect(paths.filter(path => path.endsWith('.marks[0].type') || path.endsWith('.marks[1].type'))).toHaveLength(6)
-  })
-
-  // WP8.2：两个 mark（stdRef / mixedCitation，T2.4a-1）、清单（kind）与标题（T2.4c）对 XML46687 放行（均为已声明差异）；旧 XML 的阻断断言（上一条）保持不变。
   it('XML46687：两个 mark（type）、清单（kind）与标题都已放行，没有 unsupported-output', () => {
     expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
   })
 
-  it('旧形态文档：四种格式都没有问题', () => {
+  it('旧形态文档：三种格式都没有问题', () => {
     const { doc: legacy } = pmToIr(schema.nodeFromJSON(createG1LegacyFixture()).toJSON() as PMJsonNode)
     for (const format of FORMATS) expect(getOutputSupportProblems(legacy, format), format).toEqual([])
   })

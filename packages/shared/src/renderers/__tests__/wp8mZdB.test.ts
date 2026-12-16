@@ -20,7 +20,7 @@ import { getOutputSupportProblems, type OutputBoundaryFormat } from '../outputBo
 import { printCss } from '../printCss'
 
 const DOCX_OPTIONS = { formulaOmml: {}, images: {}, stage: 'approval_draft' as const, createdAt: '2026-10-26T00:00:00.000Z' }
-const FORMATS: readonly OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML', 'XML46687']
+const FORMATS: readonly OutputBoundaryFormat[] = ['HTML', 'DOCX', 'XML46687']
 
 function html(doc: IRDoc, variant: 'screen' | 'print'): string {
   return renderHtml(doc, resolve(doc).labels, { variant })
