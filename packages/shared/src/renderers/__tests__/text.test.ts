@@ -1,0 +1,35 @@
+import { expect, it } from 'vitest'
+import { resolve } from '../../ir/resolve'
+import type { IRChapterChild, IRDoc, IRList } from '../../ir/types'
+import { renderText } from '../text'
+
+function render(...children: IRChapterChild[]): string {
+  const doc: IRDoc = {
+    schemaVersion: 1,
+    meta: { standardType: 'gb' },
+    front: { foreword: [], introduction: [] },
+    body: [{ kind: 'chapter', id: 'ch', secType: 'general', title: [{ text: '要求' }], children }],
+    appendices: [],
+    bibliography: [],
+  }
+  return renderText(resolve(doc))
+}
+
+it('有序列项使用 Resolver 的连续编号', () => {
+  const list = (id: string, continueNumbering = false): IRList => ({
+    kind: 'list', id, listType: 'alpha', continueNumbering,
+    items: [{ id: id + '-item', content: [{ kind: 'paragraph', id: id + '-p', content: [{ text: id }] }] }],
+  })
+  expect(render(list('甲'), list('乙', true), list('丙'))).toBe('1 要求\n  a） 甲\n  b） 乙\n  a） 丙\n')
+})
+
+it('交叉引用保留作者文字，同文字改目标可见，未解析时回退原文', () => {
+  const build = (targetId: string) => render(
+    { kind: 'paragraph', id: 'p', content: [{ text: '见下文', marks: [{ type: 'crossRef', targetId }] }] },
+    { kind: 'clause', id: 'a', level: 1, titled: true, title: [{ text: '甲' }], children: [] },
+    { kind: 'clause', id: 'b', level: 1, titled: true, title: [{ text: '乙' }], children: [] },
+  )
+  expect(build('a')).toContain('见下文（1.1）')
+  expect(build('b')).toContain('见下文（1.2）')
+  expect(build('missing')).toContain('  见下文\n')
+})

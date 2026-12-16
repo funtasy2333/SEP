@@ -29,3 +29,20 @@ describe('版本对比文本', () => {
     expect(diffDocuments(build('原文'), build('修订'))).toMatchSnapshot()
   })
 })
+
+it('根级正文独立成行，插入章节之间时保留位置', () => {
+  const paragraph = { type: 'paragraph', content: [{ type: 'text', text: '模板正文' }] }
+  const chapter = (text: string) => ({
+    type: 'chapter', content: [{ type: 'chapterTitle', content: [{ type: 'text', text }] }],
+  })
+  const build = (...content: unknown[]) => {
+    const doc = schema.nodeFromJSON({ type: 'doc', content })
+    doc.check()
+    return doc.toJSON()
+  }
+  expect(docToText(build(paragraph))).toBe('模板正文')
+  const before = build(chapter('甲'), chapter('乙'))
+  const after = build(chapter('甲'), paragraph, chapter('乙'))
+  expect(diffDocuments(before, after).lines).toContainEqual({ type: 'added', text: '模板正文', newLineNo: 3 })
+  expect(diffDocuments(after, before).lines).toContainEqual({ type: 'removed', text: '模板正文', oldLineNo: 3 })
+})

@@ -101,7 +101,17 @@ export const MISSING_ID_PREFIX = '__missing-'
 
 // ---------- 内部转换上下文 ----------
 
+/** 编辑器中会被语义转换归一化的原文，仅供需要原始排版的投影使用，不写入持久化 IR。 */
+export class PmSourceDetails {
+  // 编辑器允许在节之间插入独立段落。键为前一节的 IR 对象，null 表示文首。
+  paragraphsAfter = new Map<object | null, IRInline[][]>()
+  lists = new Map<NodeId, { ordered: boolean; start: number }>()
+  descriptions = new Map<NodeId, { content: IRInline[]; hasWhereList: boolean }>()
+}
+
 class Ctx {
+  source?: PmSourceDetails
+
   warnings: string[] = []
   unsupportedContent: IRUnsupportedContent[] = []
   resources: IRResource[] = []
@@ -563,6 +573,10 @@ function convertStdList(node: PMJsonNode, ctx: Ctx): IRList {
 function convertStarterList(node: PMJsonNode, ctx: Ctx): IRList {
   const id = ctx.id(node)
   const items: IRList['items'] = []
+  if (ctx.source) {
+    const start = Number(node.attrs?.start)
+    ctx.source.lists.set(id, { ordered: node.type === 'orderedList', start: Number.isInteger(start) ? start : 1 })
+  }
   for (const li of node.content ?? []) {
     if (li.type !== 'listItem') {
       ctx.unknown(li.type, '列表', li)
@@ -1097,6 +1111,12 @@ function convertFormula(node: PMJsonNode, ctx: Ctx): IRFormula {
   const whereLists = node.content?.filter((c) => c.type === 'whereList') ?? []
   const desc = descriptions[0]
   const typedWhere = whereLists[0]
+  if (ctx.source && desc) {
+    ctx.source.descriptions.set(id, {
+      content: convertInlines(desc.content, new Ctx()),
+      hasWhereList: !!typedWhere,
+    })
+  }
   if (descriptions.length > 1 || whereLists.length > 1) ctx.unsupportedContent.push({ nodeId: id, path: ctx.path(node, '公式'), nodeType: node.type, reason: '公式存在重复的formulaDescription/whereList，无法按单一IR列表无损表达' })
   if (typedWhere && desc && (desc.content ?? []).length > 0) ctx.unsupportedContent.push({ nodeId: id, path: ctx.path(desc, '公式说明'), nodeType: desc.type, reason: 'formula同时包含自由文本formulaDescription与类型化whereList，二者不能确定性合并' })
   const allowed = new Set(['formulaContent', 'formulaDescription', 'formulaNote', 'whereList'])
@@ -2028,7 +2048,16 @@ function preserveUnmappedFootnotes(pmDoc: PMJsonNode, doc: IRDoc, ctx: Ctx): voi
  * 纯函数：同样输入产出深度相等的输出。
  */
 export function pmToIr(pmDoc: PMJsonNode): PmToIrResult {
+  return convertDocument(pmDoc, new Ctx())
+}
+
+export function pmToIrWithSource(pmDoc: PMJsonNode) {
   const ctx = new Ctx()
+  ctx.source = new PmSourceDetails()
+  return { ...convertDocument(pmDoc, ctx), source: ctx.source }
+}
+
+function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
   indexPmPaths(pmDoc, ctx)
   const doc: IRDoc = {
     schemaVersion: 1,
@@ -2068,10 +2097,18 @@ export function pmToIr(pmDoc: PMJsonNode): PmToIrResult {
   let sawForeword = false
   let sawIntroduction = false
   let sawBibliography = false
+  let section: object | null = null
+  function keepParagraph(node: PMJsonNode) {
+    if (!ctx.source || !node.content?.length) return
+    const paragraphs = ctx.source.paragraphsAfter.get(section) ?? []
+    paragraphs.push(convertInlines(node.content, new Ctx()))
+    ctx.source.paragraphsAfter.set(section, paragraphs)
+  }
   for (const node of pmDoc.content ?? []) {
     switch (node.type) {
       case 'coverPage':
-        // 封面内容由元数据生成，不入 IR
+        // 封面由元数据生成，但历史版本可能还含有可编辑的段落。
+        node.content?.forEach(keepParagraph)
         break
       case 'metadataBlock':
         break
@@ -2081,6 +2118,7 @@ export function pmToIr(pmDoc: PMJsonNode): PmToIrResult {
           doc.front.foreword.push(...convertBlocks(node.content, ctx, '前言'))
         } else doc.front.foreword = convertBlocks(node.content, ctx, '前言')
         sawForeword = true
+        section = doc.front.foreword
         break
       case 'introduction':
         if (sawIntroduction) {
@@ -2088,12 +2126,15 @@ export function pmToIr(pmDoc: PMJsonNode): PmToIrResult {
         }
         convertIntroduction(node, doc, ctx)
         sawIntroduction = true
+        section = doc.front.introduction
         break
       case 'chapter':
         doc.body.push(convertChapter(node, ctx))
+        section = doc.body[doc.body.length - 1]!
         break
       case 'appendix':
         doc.appendices.push(convertAppendix(node, ctx))
+        section = doc.appendices[doc.appendices.length - 1]!
         break
       case 'bibliography':
         if (sawBibliography) {
@@ -2105,17 +2146,22 @@ export function pmToIr(pmDoc: PMJsonNode): PmToIrResult {
           if (bibliographyTitle) doc.bibliographyTitle = bibliographyTitle
         }
         sawBibliography = true
+        section = doc.bibliography
         break
       case 'indexBlock':
         if (doc.index) ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '索引'), nodeType: node.type, reason: 'IR仅支持一个indexBlock，额外索引块未合并' })
         else doc.index = convertIndex(node, ctx)
+        section = doc.index
         break
       case 'figureResource':
         ctx.resources.push(convertFigureResource(node, ctx))
         break
       default:
         // The editable ProseMirror doc root may carry an empty insertion-cursor paragraph.
-        if ((node.type === 'paragraph' || node.type === 'stdParagraph') && (node.content ?? []).length === 0) break
+        if (node.type === 'paragraph' || node.type === 'stdParagraph') {
+          if (!node.content?.length) break
+          keepParagraph(node)
+        }
         ctx.unknown(node.type, '文档顶层', node)
     }
   }

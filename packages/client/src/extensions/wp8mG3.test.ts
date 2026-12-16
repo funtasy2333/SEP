@@ -734,7 +734,7 @@ describe('版本对比文本：图例、图注、图中示例、行内图', () =
       '注：图注二。',
     ])
     expect(lines[start + 7]!.trim()).toBe('示例：图中示例。')
-    expect(text).toContain('本文件的符号[行内图 箭头 size=M]见图。')
+    expect(text).toContain('本文件的符号[行内图 箭头 size=M]见图（图1）。')
     expect(text).toContain('资源图：[行内图 图标 size=S res=g3-res-1]，无尺寸图：[行内图]')
   })
 
