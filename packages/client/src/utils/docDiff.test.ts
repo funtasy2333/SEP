@@ -35,14 +35,71 @@ it('根级正文独立成行，插入章节之间时保留位置', () => {
   const chapter = (text: string) => ({
     type: 'chapter', content: [{ type: 'chapterTitle', content: [{ type: 'text', text }] }],
   })
-  const build = (...content: unknown[]) => {
-    const doc = schema.nodeFromJSON({ type: 'doc', content })
-    doc.check()
-    return doc.toJSON()
-  }
-  expect(docToText(build(paragraph))).toBe('模板正文')
-  const before = build(chapter('甲'), chapter('乙'))
-  const after = build(chapter('甲'), paragraph, chapter('乙'))
+  expect(docToText(checkedDoc(paragraph))).toBe('模板正文')
+  const before = checkedDoc(chapter('甲'), chapter('乙'))
+  const after = checkedDoc(chapter('甲'), paragraph, chapter('乙'))
   expect(diffDocuments(before, after).lines).toContainEqual({ type: 'added', text: '模板正文', newLineNo: 3 })
   expect(diffDocuments(after, before).lines).toContainEqual({ type: 'removed', text: '模板正文', oldLineNo: 3 })
+})
+
+function checkedDoc(...content: unknown[]) {
+  const doc = schema.nodeFromJSON({ type: 'doc', content })
+  doc.check()
+  return doc.toJSON()
+}
+
+const leaf = (type: string, text: string) => ({ type, content: [{ type: 'text', text }] })
+const list = (text: string, type = 'bulletList') => ({
+  type, content: [{ type: 'listItem', content: [leaf('paragraph', text)] }],
+})
+
+it('根级列表项修改进入版本对比', () => {
+  const before = checkedDoc(list('before'))
+  const after = checkedDoc(list('after'))
+  expect(docToText(before)).toBe('• before')
+  expect(diffDocuments(before, after).stats).toEqual({ removed: 1, added: 1, unchanged: 0 })
+})
+
+const grid = (text: string) => ({
+  type: 'table', content: [{ type: 'tableRow', content: [
+    { type: 'tableCell', content: [leaf('paragraph', text)] },
+  ] }],
+})
+
+it.each([
+  ['普通表格', grid],
+  ['标准表格', (text: string) => ({ type: 'stdTable', content: [leaf('tableCaption', '表题'), grid(text)] })],
+  ['条', (text: string) => ({ type: 'clause', content: [leaf('clauseTitle', text)] })],
+  ['术语', (text: string) => ({ type: 'termDef', content: [leaf('termName', '名称'), leaf('termDefinition', text)] })],
+  ['字段组', (text: string) => ({ type: 'whereItem', content: [leaf('whereTerm', 'X'), leaf('whereDefinition', text)] })],
+  ['图片替代文字', (text: string) => ({ type: 'image', attrs: { src: '/image', alt: text } })],
+] as const)('根级%s的改动只出现一次', (_, make) => {
+  const before = checkedDoc(make('修改前'))
+  const after = checkedDoc(make('修改后'))
+  expect(docToText(before).match(/修改前/g)).toHaveLength(1)
+  expect(docToText(after).match(/修改后/g)).toHaveLength(1)
+  expect(diffDocuments(before, after).stats).toMatchObject({ removed: 1, added: 1 })
+})
+
+it('根级块保留源顺序，缺少 ID 时也不会改变正文的编号和列表样式', () => {
+  const standard = { type: 'stdList', attrs: { listType: 'alpha' }, content: [leaf('stdListItem', '标准项')] }
+  const doc = checkedDoc(
+    list('开头'),
+    { type: 'chapter', content: [leaf('chapterTitle', '甲'), standard] },
+    { type: 'foreword', content: [leaf('paragraph', '说明')] },
+    { ...list('中间', 'orderedList'), attrs: { start: 3 } },
+    standard,
+    { type: 'chapter', content: [leaf('chapterTitle', '乙')] },
+    leaf('note', '结尾'),
+  )
+  expect(docToText(doc).split('\n')).toEqual([
+    '• 开头', '1 甲', '  a） 标准项', '', '[前言]', '  说明', '',
+    '3. 中间', 'a） 标准项', '2 乙', '', '注：结尾',
+  ])
+})
+
+it('重复前言之间的列表仍在两个容器之间', () => {
+  const foreword = (text: string) => ({ type: 'foreword', content: [leaf('paragraph', text)] })
+  const doc = checkedDoc(foreword('前一段'), list('中间项'), foreword('后一段'))
+  expect(docToText(doc)).toBe('[前言]\n  前一段\n\n• 中间项\n[前言]\n  后一段\n')
 })

@@ -101,10 +101,18 @@ export const MISSING_ID_PREFIX = '__missing-'
 
 // ---------- 内部转换上下文 ----------
 
+/** 保留每次出现的节边界，包括标准 IR 会合并的重复前言、引言和参考文献。 */
+export type TextSection =
+  | IRChapter | IRAppendix
+  | { kind: 'blocks'; children: IRClauseChild[] }
+  | { kind: 'foreword' | 'introduction'; children: IRClauseChild[] }
+  | { kind: 'bibliography'; entries: IRBibEntry[]; title?: IRInline[] }
+  | { kind: 'index'; index: IRIndex }
+  | { kind: 'metadata'; meta: IRDocMeta }
+
 /** 编辑器中会被语义转换归一化的原文，仅供需要原始排版的投影使用，不写入持久化 IR。 */
 export class PmSourceDetails {
-  // 编辑器允许在节之间插入独立段落。键为前一节的 IR 对象，null 表示文首。
-  paragraphsAfter = new Map<object | null, IRInline[][]>()
+  sections: TextSection[] = []
   lists = new Map<NodeId, { ordered: boolean; start: number }>()
   descriptions = new Map<NodeId, { content: IRInline[]; hasWhereList: boolean }>()
 }
@@ -121,6 +129,7 @@ class Ctx {
   footnoteInlines = new WeakMap<PMJsonNode, IRInline>()
   /** 暂不支持的脚注负载保留为阻断诊断，避免导出时只写出部分内容。 */
   invalidFootnotePayloads: { nodeId: NodeId; reason: string }[] = []
+  missingPrefix = MISSING_ID_PREFIX
   private missingSeq = 0
   private warnedUnknown = new Set<string>()
 
@@ -130,7 +139,7 @@ class Ctx {
     if (typeof id === 'string' && id.length > 0) return id
     this.missingSeq += 1
     this.warnings.push(`节点 ${node.type} 缺少 nodeId，已使用占位 ID`)
-    return `${MISSING_ID_PREFIX}${this.missingSeq}`
+    return `${this.missingPrefix}${this.missingSeq}`
   }
 
   unknown(type: string, where: string, node?: PMJsonNode): void {
@@ -2057,6 +2066,31 @@ export function pmToIrWithSource(pmDoc: PMJsonNode) {
   return { ...convertDocument(pmDoc, ctx), source: ctx.source }
 }
 
+/** 仅为比较保留编辑器允许、标准文档顶层不支持的块；不参与文档的诊断、ID 分配与编号。 */
+function sourceBlocks(node: PMJsonNode, ctx: Ctx): IRClauseChild[] {
+  if (node.type === 'table') {
+    return [convertStdTable({ type: 'stdTable', content: [{ type: 'tableCaption' }, node] }, ctx)]
+  }
+  if (node.type === 'image') {
+    const image = convertInlineImage(node, ctx)
+    return [wrapParagraph(ctx.id(node), 'image', [{ text: '', image }])]
+  }
+  if (node.type === 'language' || node.type === 'adoption' || node.type === 'replacedStandard') {
+    const keys = node.type === 'language' ? ['tag', 'usage']
+      : node.type === 'adoption' ? ['reference', 'degree', 'language'] : ['reference', 'relation']
+    const text = keys.map(key => strAttr(node.attrs, key)).filter(Boolean).join(' · ')
+    return text ? [wrapParagraph(ctx.id(node), 'field', [{ text }])] : []
+  }
+  const blocks = convertClauseChildren([node], ctx, '独立块', [])
+  if (blocks.length || !node.content?.length) return blocks
+
+  // 独立的元数据、TBX、索引等字段组没有块级 IR。按字段保留行内内容，避免父子重复输出。
+  const runs = convertInlines(node.content, ctx)
+  return runs.length
+    ? [wrapParagraph(ctx.id(node), 'field', runs)]
+    : node.content.flatMap(child => sourceBlocks(child, ctx))
+}
+
 function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
   indexPmPaths(pmDoc, ctx)
   const doc: IRDoc = {
@@ -2097,46 +2131,68 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
   let sawForeword = false
   let sawIntroduction = false
   let sawBibliography = false
-  let section: object | null = null
-  function keepParagraph(node: PMJsonNode) {
-    if (!ctx.source || !node.content?.length) return
-    const paragraphs = ctx.source.paragraphsAfter.get(section) ?? []
-    paragraphs.push(convertInlines(node.content, new Ctx()))
-    ctx.source.paragraphsAfter.set(section, paragraphs)
+  const extra = ctx.source && new Ctx()
+  if (extra) {
+    extra.source = ctx.source
+    extra.missingPrefix = '__source-'
+  }
+  const sections = ctx.source?.sections
+  if (!metadataBlocks.length) sections?.push({ kind: 'metadata', meta: doc.meta })
+  function keepBlock(node: PMJsonNode) {
+    if (!extra || !sections) return
+    const children = sourceBlocks(node, extra)
+    if (!children.length) return
+    const last = sections[sections.length - 1]
+    if (last?.kind === 'blocks') last.children.push(...children)
+    else sections.push({ kind: 'blocks', children })
   }
   for (const node of pmDoc.content ?? []) {
     switch (node.type) {
       case 'coverPage':
         // 封面由元数据生成，但历史版本可能还含有可编辑的段落。
-        node.content?.forEach(keepParagraph)
+        node.content?.forEach(keepBlock)
         break
       case 'metadataBlock':
+        if (node === metadataBlocks[0]) sections?.push({ kind: 'metadata', meta: doc.meta })
+        else if (extra) {
+          const meta: IRDocMeta = { standardType: 'gb' }
+          convertMetadataBlock(node, meta, extra)
+          sections?.push({ kind: 'metadata', meta })
+        }
         break
-      case 'foreword':
+      case 'foreword': {
+        const start = doc.front.foreword.length
         if (sawForeword) {
           ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '前言'), nodeType: node.type, reason: '多个foreword容器合并后无法保留原容器边界' })
           doc.front.foreword.push(...convertBlocks(node.content, ctx, '前言'))
         } else doc.front.foreword = convertBlocks(node.content, ctx, '前言')
         sawForeword = true
-        section = doc.front.foreword
+        sections?.push({ kind: 'foreword', children: doc.front.foreword.slice(start) })
         break
-      case 'introduction':
+      }
+      case 'introduction': {
+        const start = doc.front.introduction.length
+        const clauseStart = doc.front.introductionClauses?.length ?? 0
         if (sawIntroduction) {
           ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '引言'), nodeType: node.type, reason: '多个introduction容器合并后无法保留原容器边界' })
         }
         convertIntroduction(node, doc, ctx)
         sawIntroduction = true
-        section = doc.front.introduction
+        sections?.push({ kind: 'introduction', children: [
+          ...doc.front.introduction.slice(start), ...doc.front.introductionClauses?.slice(clauseStart) ?? [],
+        ] })
         break
+      }
       case 'chapter':
         doc.body.push(convertChapter(node, ctx))
-        section = doc.body[doc.body.length - 1]!
+        sections?.push(doc.body[doc.body.length - 1]!)
         break
       case 'appendix':
         doc.appendices.push(convertAppendix(node, ctx))
-        section = doc.appendices[doc.appendices.length - 1]!
+        sections?.push(doc.appendices[doc.appendices.length - 1]!)
         break
-      case 'bibliography':
+      case 'bibliography': {
+        const start = doc.bibliography.length
         if (sawBibliography) {
           ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '参考文献'), nodeType: node.type, reason: 'IR仅支持一个bibliography容器；多容器被合并后无法保留容器边界' })
           doc.bibliography.push(...convertBibliography(node, ctx))
@@ -2145,23 +2201,29 @@ function convertDocument(pmDoc: PMJsonNode, ctx: Ctx): PmToIrResult {
           const bibliographyTitle = convertBibliographyTitle(node, ctx)
           if (bibliographyTitle) doc.bibliographyTitle = bibliographyTitle
         }
+        sections?.push({
+          kind: 'bibliography', entries: doc.bibliography.slice(start),
+          title: sawBibliography && extra ? convertBibliographyTitle(node, extra) : doc.bibliographyTitle,
+        })
         sawBibliography = true
-        section = doc.bibliography
         break
+      }
       case 'indexBlock':
-        if (doc.index) ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '索引'), nodeType: node.type, reason: 'IR仅支持一个indexBlock，额外索引块未合并' })
-        else doc.index = convertIndex(node, ctx)
-        section = doc.index
+        if (doc.index) {
+          ctx.unsupportedContent.push({ nodeId: typeof node.attrs?.nodeId === 'string' ? node.attrs.nodeId : null, path: ctx.path(node, '索引'), nodeType: node.type, reason: 'IR仅支持一个indexBlock，额外索引块未合并' })
+          if (extra) sections?.push({ kind: 'index', index: convertIndex(node, extra) })
+        } else {
+          doc.index = convertIndex(node, ctx)
+          sections?.push({ kind: 'index', index: doc.index })
+        }
         break
       case 'figureResource':
         ctx.resources.push(convertFigureResource(node, ctx))
         break
       default:
         // The editable ProseMirror doc root may carry an empty insertion-cursor paragraph.
-        if (node.type === 'paragraph' || node.type === 'stdParagraph') {
-          if (!node.content?.length) break
-          keepParagraph(node)
-        }
+        if ((node.type === 'paragraph' || node.type === 'stdParagraph') && !node.content?.length) break
+        keepBlock(node)
         ctx.unknown(node.type, '文档顶层', node)
     }
   }

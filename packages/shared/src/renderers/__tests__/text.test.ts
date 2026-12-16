@@ -1,3 +1,4 @@
+import { pmToIr, pmToIrWithSource } from '../../ir/pmToIr'
 import { expect, it } from 'vitest'
 import { resolve } from '../../ir/resolve'
 import type { IRChapterChild, IRDoc, IRList } from '../../ir/types'
@@ -32,4 +33,16 @@ it('交叉引用保留作者文字，同文字改目标可见，未解析时回�
   expect(build('a')).toContain('见下文（1.1）')
   expect(build('b')).toContain('见下文（1.2）')
   expect(build('missing')).toContain('  见下文\n')
+})
+
+it('保留独立块不改变持久化 IR、缺失 ID、诊断或编号', () => {
+  const pm = { type: 'doc', content: [
+    { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] },
+    { type: 'chapter', content: [{ type: 'chapterTitle', content: [{ type: 'text', text: '范围' }] }] },
+  ] }
+  const original = pmToIr(pm)
+  const { doc, warnings, source } = pmToIrWithSource(pm)
+  expect(renderText(resolve(doc), source)).toContain('• ')
+  expect({ doc, warnings }).toEqual(original)
+  expect(resolve(doc)).toEqual(resolve(original.doc))
 })

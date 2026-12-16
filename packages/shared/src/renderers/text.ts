@@ -1,11 +1,23 @@
 import { computeOrderedListMarkers, resolve } from '../ir/resolve'
-import { pmToIrWithSource, type PMJsonNode, type PmSourceDetails } from '../ir/pmToIr'
+import { pmToIrWithSource, type PMJsonNode, type PmSourceDetails, type TextSection } from '../ir/pmToIr'
 import { orderedTermTail } from '../ir/termTailOrder'
-import type { IRChapterChild, IRInline, IRLegend, ResolveResult } from '../ir/types'
+import type { IRChapterChild, IRDoc, IRInline, IRLegend, ResolveResult } from '../ir/types'
 
 export function renderPmText(pmDoc: PMJsonNode): string {
   const { doc, source } = pmToIrWithSource(pmDoc)
   return renderText(resolve(doc), source)
+}
+
+function standardSections({ meta, front, body, appendices, bibliography, bibliographyTitle, index }: IRDoc): TextSection[] {
+  const sections: TextSection[] = [
+    { kind: 'metadata', meta },
+    { kind: 'foreword', children: front.foreword },
+    { kind: 'introduction', children: [...front.introduction, ...front.introductionClauses ?? []] },
+    ...body, ...appendices,
+    { kind: 'bibliography', title: bibliographyTitle, entries: bibliography },
+  ]
+  if (index) sections.push({ kind: 'index', index })
+  return sections
 }
 
 /** 用于逐行版本比较。编号取自 Resolver，不输出内部 ID 或资源数据。 */
@@ -13,6 +25,16 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
   const label = (id: string) => labels[id]?.label ?? '?'
 
   const markers = computeOrderedListMarkers(doc)
+  const sections = source?.sections ?? standardSections(doc)
+  const standalone = sections.filter(section => section.kind === 'blocks')
+  if (standalone.length) {
+    // 独立块只需列项标记，不让它们改变正文的章节、图表、交叉引用等编号。
+    const body = standalone.map(({ children }) => ({
+      kind: 'chapter' as const, id: '', secType: 'general' as const, title: [], children,
+    }))
+    Object.assign(markers, computeOrderedListMarkers({ ...doc, body, front: { foreword: [], introduction: [] }, appendices: [] }))
+  }
+  const prefix = (id: string) => labels[id] ? labels[id].label + ' ' : ''
 
   function text(runs: IRInline[] = []): string {
     return runs.map(run => {
@@ -59,11 +81,11 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
         return [text(node.content)].filter(Boolean)
       case 'clause':
         return [
-          `${label(node.id)} ${node.titled ? '' : '[无题条] '}${text(node.title)}`,
+          `${prefix(node.id)}${node.titled ? '' : '[无题条] '}${text(node.title)}`,
           ...children(node.children, '  '),
         ]
       case 'termEntry': {
-        const lines = [`${label(node.id)} ${text(node.term)}`]
+        const lines = [`${prefix(node.id)}${text(node.term)}`]
         if (text(node.termEn)) lines.push('  ' + text(node.termEn))
         if (text(node.subjectField)) lines.push(`  〈${text(node.subjectField)}〉`)
         if (node.definition[0]) lines.push(...children([node.definition[0]], '  '))
@@ -102,7 +124,8 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
         })
         if (node.kind === 'array') return ['[数组]', ...rows]
         return [
-          `[表] ${text(node.caption)}`,
+          `[表] ${text(node.caption)}`.trimEnd(),
+          ...(node.captionEn ? ['  ' + text(node.captionEn)] : []),
           ...rows,
           ...children(node.notes, '  '),
           ...(node.footnotes ?? []).map(note => '  脚注：' + text(note.content)),
@@ -113,6 +136,7 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
       case 'figure':
         return [
           `[图] ${text(node.caption)}`,
+          ...(node.captionEn ? ['  ' + text(node.captionEn)] : []),
           ...legend(node.legend).map(line => '  ' + line),
           ...children(node.notes, '  '),
           ...children(node.examples ?? [], '  '),
@@ -144,55 +168,50 @@ export function renderText({ doc, labels }: ResolveResult, source?: PmSourceDeta
     }
   }
 
-  const { meta, front, index } = doc
-  const lines = [
-    ...(meta.titleParts ?? []).map(part => text(part.content)),
-    ...(meta.identifiers ?? []).map(id => id.parts.map(part => text(part.content)).join('') || id.value),
-    ...(meta.publishers ?? []).map(org => text(org.name)),
-    ...(meta.copyrights ?? []).map(c => text(c.statement)),
-  ].filter((line): line is string => !!line)
-
-  function appendParagraphs(section: object | null) {
-    for (const runs of source?.paragraphsAfter.get(section) ?? []) {
-      const line = text(runs)
-      if (line) lines.push(line)
-    }
-  }
-
-  appendParagraphs(null)
-  const intro = [...front.introduction, ...front.introductionClauses ?? []]
-  if (front.foreword.length) lines.push('[前言]', ...children(front.foreword, '  '), '')
-  appendParagraphs(front.foreword)
-  if (intro.length) lines.push('[引言]', ...children(intro, '  '), '')
-  appendParagraphs(front.introduction)
-  for (const chapter of doc.body) {
-    lines.push(`${label(chapter.id)} ${text(chapter.title)}`, ...children(chapter.children, '  '), '')
-    appendParagraphs(chapter)
-  }
-  for (const appendix of doc.appendices) {
-    lines.push(label(appendix.id) + (appendix.normative ? '（规范性）' : '（资料性）'),
-      text(appendix.title), ...children(appendix.children, '  '), '')
-    appendParagraphs(appendix)
-  }
-  if (doc.bibliography.length || doc.bibliographyTitle) {
-    lines.push(`[${text(doc.bibliographyTitle) || '参考文献'}]`)
-    for (const entry of doc.bibliography) {
-      const fields = entry.fields?.map(field => text(field.value)) ?? []
-      lines.push(`  ${label(entry.id)} ${[text(entry.content), ...fields].filter(Boolean).join(' ')}`)
-    }
-    lines.push('')
-  }
-  appendParagraphs(doc.bibliography)
-  if (index) {
-    lines.push(`[${text(index.title) || '索引'}]`)
-    for (const group of index.groups) {
-      if (group.label) lines.push(text(group.label))
-      for (const entry of group.entries) {
-        lines.push('  ' + text(entry.term))
-        for (const ref of entry.sourceReferences ?? []) lines.push('    ' + text(ref.content))
+  function sectionLines(section: TextSection): string[] {
+    switch (section.kind) {
+      case 'blocks':
+        return children(section.children)
+      case 'metadata': {
+        const { meta } = section
+        return [
+          ...(meta.titleParts ?? []).map(part => text(part.content)),
+          ...(meta.identifiers ?? []).map(id => id.parts.map(part => text(part.content)).join('') || id.value),
+          ...(meta.publishers ?? []).map(org => text(org.name)),
+          ...(meta.copyrights ?? []).map(c => text(c.statement)),
+        ].filter((line): line is string => !!line)
+      }
+      case 'foreword':
+      case 'introduction':
+        return section.children.length
+          ? [section.kind === 'foreword' ? '[前言]' : '[引言]', ...children(section.children, '  '), '']
+          : []
+      case 'chapter':
+        return [`${label(section.id)} ${text(section.title)}`, ...children(section.children, '  '), '']
+      case 'appendix':
+        return [label(section.id) + (section.normative ? '（规范性）' : '（资料性）'),
+          text(section.title), ...children(section.children, '  '), '']
+      case 'bibliography': {
+        if (!section.entries.length && !section.title) return []
+        const lines = [`[${text(section.title) || '参考文献'}]`]
+        for (const entry of section.entries) {
+          const fields = entry.fields?.map(field => text(field.value)) ?? []
+          lines.push(`  ${label(entry.id)} ${[text(entry.content), ...fields].filter(Boolean).join(' ')}`)
+        }
+        return [...lines, '']
+      }
+      case 'index': {
+        const lines = [`[${text(section.index.title) || '索引'}]`]
+        for (const group of section.index.groups) {
+          if (group.label) lines.push(text(group.label))
+          for (const entry of group.entries) {
+            lines.push('  ' + text(entry.term))
+            for (const ref of entry.sourceReferences ?? []) lines.push('    ' + text(ref.content))
+          }
+        }
+        return lines
       }
     }
-    appendParagraphs(index)
   }
-  return lines.join('\n')
+  return sections.flatMap(sectionLines).join('\n')
 }
