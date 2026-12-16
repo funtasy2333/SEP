@@ -106,7 +106,7 @@ function validateOrder(entry: IRTermEntry, order: unknown): { order: IRTermTailO
   return { order: validatedOrder.map(part => ({ ...part })) }
 }
 
-function resolveItem(entry: IRTermEntry, part: IRTermTailOrderItem): OrderedTermTailItem {
+export function resolveTermTailItem(entry: IRTermEntry, part: IRTermTailOrderItem): OrderedTermTailItem {
   switch (part.kind) {
     case 'definition': return { ...part, value: entry.definition[part.index + 1]! }
     case 'source': return { ...part, value: entry.source! }
@@ -123,8 +123,8 @@ export function orderedTermTail(
   fallback: TermTailOrderDefault,
 ): TermTailOrderResult {
   const defaultOrder = canonicalTermTailOrder(entry, fallback)
-  if (entry.tailOrder === undefined) return { items: defaultOrder.map(part => resolveItem(entry, part)) }
+  if (entry.tailOrder === undefined) return { items: defaultOrder.map(part => resolveTermTailItem(entry, part)) }
   const validation = validateOrder(entry, entry.tailOrder)
-  if ('issue' in validation) return { items: defaultOrder.map(part => resolveItem(entry, part)), issue: validation.issue }
-  return { items: validation.order.map(part => resolveItem(entry, part)) }
+  if ('issue' in validation) return { items: defaultOrder.map(part => resolveTermTailItem(entry, part)), issue: validation.issue }
+  return { items: validation.order.map(part => resolveTermTailItem(entry, part)) }
 }

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { pmToIr, type PMJsonNode } from './pmToIr'
+import { pmToIr, pmToIrWithSource, type PMJsonNode } from './pmToIr'
 
 it('直接导出旧 JSON 时剥离跨格式片段的显示编号，保留标题格式且不改输入', () => {
   const source: PMJsonNode = { type: 'doc', content: [{ type: 'bibliography', content: [
@@ -41,4 +41,29 @@ it.each([{}, [null]])('旧编号带畸形 marks 时保留现有转换诊断（%j
   const result = pmToIr(source)
   expect(result.doc.bibliography[0]!.content[0]!.text).toBe('[1] 文献甲')
   expect(result.warnings.length).toBeGreaterThan(0)
+})
+
+it('对比文本复用行内 IR，保留标题脚注的导出诊断', () => {
+  const input: PMJsonNode = { type: 'doc', content: [{ type: 'bibliography', content: [
+    { type: 'bibliographyTitle', content: [
+      { type: 'text', text: '书目' },
+      { type: 'footnoteRef', attrs: { nodeId: 'n', content: [{ type: 'text', text: '说明' }] } },
+    ] },
+    { type: 'bibEntry', content: [
+      { type: 'text', text: '[7] 前' },
+      { type: 'bibStructured', content: [
+        { type: 'bibField', attrs: { name: 'title' }, content: [{ type: 'text', text: '中' }] },
+      ] },
+      { type: 'text', text: '后' },
+    ] },
+  ] }] }
+  const { source, ...result } = pmToIrWithSource(input)
+  expect(result).toEqual(pmToIr(input))
+  expect(result.doc.bibliographyTitle).toBeUndefined()
+  expect(result.doc.unmappedFootnotes).toHaveLength(1)
+  const entry = result.doc.bibliography[0]!
+  const parts = source.bibliographyParts.get(entry)!
+  expect(parts[0]![0]).toBe(entry.content[0])
+  expect(parts[1]).toBe(entry.fields![0]!.value)
+  expect(parts[2]![0]).toBe(entry.content[1])
 })
