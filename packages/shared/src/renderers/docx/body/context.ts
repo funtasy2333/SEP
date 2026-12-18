@@ -102,6 +102,8 @@ export interface EmitParagraphOptions {
   spacingXml?: string
   /** 这段是否为「有效编号段落」（§4.7）：写了 numPr，或样式是属主样式时必须提供 */
   numbered?: { nodeId: NodeId; kind: NumberedParagraphTrace['kind'] }
+  /** 覆盖页面宽度预算（mm），仅在固定列宽内排版（如编号公式中列）时用于页流折行判定。 */
+  maxWidthMm?: number
   /** 无编号但仍需作为目次目标的段落（前言、引言、参考文献标题） */
   bookmark?: DocxBookmark
 }
@@ -131,6 +133,7 @@ export function emitParagraph(ctx: RenderContext, styleId: string, opts: EmitPar
   ctx.pageFlow.recordParagraph(styleId, opts.runsXml ?? '', numbering !== undefined, {
     numberingIndent: numbering ? ctx.numbering.getIndent(numbering.numId, numbering.ilvl) : undefined,
     indent: opts.indent,
+    maxWidthMm: opts.maxWidthMm,
   })
 
   const pprChildren: XmlChild[] = [['pStyle', `<w:pStyle w:val="${styleId}"/>`]]

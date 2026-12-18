@@ -88,6 +88,40 @@ describe('正文页余量估算', () => {
     expect(flow.availableMm).toBe(178)
   })
 
+  it('单行块级公式、块级简单单层分式与含单行行内公式段落可精确记账并保持页位置已知', () => {
+    const grid = 15.6 * 25.4 / 72
+    const halfLine = 156 / 20 * 25.4 / 72
+    const flow = createPageFlow(); flow.startSection()
+    flow.recordParagraph('SesFormula', '<m:oMathPara><m:oMath><m:r><m:t>H=207−0.7A</m:t></m:r></m:oMath></m:oMathPara>', false)
+    expect(238 - flow.availableMm!).toBeCloseTo(halfLine + grid + halfLine, 5)
+    expect(flow.estimateUnavailable).toBe(false)
+
+    const beforeFrac = flow.availableMm!
+    flow.recordParagraph('SesFormula', '<m:oMathPara><m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath></m:oMathPara>', false)
+    // 相邻 SesFormula 段后距与段前距按 max(0, before - previousAfter) 折叠，只计净段前 0 + 2 格 + 段后 halfLine
+    expect(beforeFrac - flow.availableMm!).toBeCloseTo(2 * grid + halfLine, 5)
+
+    const beforeInline = flow.availableMm!
+    flow.recordParagraph('SesPara', run('其中，强度系数 ') + '<m:oMath><m:r><m:t>k</m:t></m:r></m:oMath>' + run(' 宜取40%～60%。'), false)
+    expect(beforeInline - flow.availableMm!).toBeCloseTo(grid, 5)
+    expect(flow.beforeTable().positionUnknown).toBe(false)
+  })
+
+  it('超宽块级公式与复杂结构（矩阵、求和、行内堆叠分式）仍保守回退为位置未知', () => {
+    const wide = createPageFlow(); wide.startSection()
+    wide.recordParagraph('SesFormula', `<m:oMath><m:r><m:t>${'x+'.repeat(40)}y</m:t></m:r></m:oMath>`, false, { maxWidthMm: 60 })
+    expect(wide.availableMm).toBeUndefined()
+    expect(wide.beforeTable().positionUnknown).toBe(true)
+
+    const matrix = createPageFlow(); matrix.startSection()
+    matrix.recordParagraph('SesFormula', '<m:oMath><m:m><m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:mr></m:m></m:oMath>', false)
+    expect(matrix.availableMm).toBeUndefined()
+
+    const inlineFrac = createPageFlow(); inlineFrac.startSection()
+    inlineFrac.recordParagraph('SesPara', run('比值 ') + '<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>', false)
+    expect(inlineFrac.availableMm).toBeUndefined()
+  })
+
   it.each(['early', 'late'])('普通长正文的%s脚注引用跨页后，页位置未知而非整段移页', position => {
     const flow = createPageFlow(); flow.startSection(); flow.setFootnoteHeights(new Map([[1, 12]]))
     flow.placeTable([200], false)
