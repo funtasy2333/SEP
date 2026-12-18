@@ -1,5 +1,6 @@
 /** 首段接排的高度估算。使用同一份段落样式、版心与网格参数；不替代 Word 实排。 */
 import { styleSpecs } from '../styles'
+import { estimateOmmlMetrics } from './ommlMetrics'
 import type { TablePaginationOptions } from './tablePagination'
 
 const MM_PER_POINT = 25.4 / 72
@@ -32,6 +33,7 @@ function lines(text: string, capacity: number, firstCapacity: number): number {
 export interface ParagraphFlowOptions {
   numberingIndent?: string
   indent?: { left: number; hanging: number }
+  maxWidthMm?: number
 }
 
 interface TextMeasure {
@@ -59,7 +61,7 @@ function measureText(
   const firstIndent = (options.indent ? 0 : effective('firstLine')) / 20 * MM_PER_POINT
   // Hanging indentation locates the marker; Word's body text and every wrapped line
   // begin at the left indent. Keep the conservative marker deduction on the first line.
-  const width = (landscape ? 252 : 165) - (left + right) / 20 * MM_PER_POINT
+  const width = (options.maxWidthMm ?? (landscape ? 252 : 165)) - (left + right) / 20 * MM_PER_POINT
   const capacityUnits = Math.max(4, width / fontMm)
   const firstUnits = Math.max(4, (width - firstIndent) / fontMm - (numbered ? 5 : 0))
   const lineCount = lines(text, capacityUnits, firstUnits)
@@ -86,9 +88,10 @@ export function paragraphHeightMm(
   return measured.before + measured.contentHeight + measured.after
 }
 
-function measureInlineImages(
+function measureRichRuns(
   spec: ReturnType<typeof styleSpecs>[number], runsXml: string, numbered: boolean, landscape: boolean,
   options: ParagraphFlowOptions = {},
+  mathWidths: ReadonlyMap<string, number> = new Map(),
 ): TextMeasure {
   const fontMm = ((spec.sz ?? 21) / 2) * MM_PER_POINT
   const effective = (name: string) => {
@@ -98,7 +101,7 @@ function measureInlineImages(
   const left = options.indent?.left ?? effective('left')
   const right = effective('right')
   const firstIndent = (options.indent ? 0 : effective('firstLine')) / 20 * MM_PER_POINT
-  const width = (landscape ? 252 : 165) - (left + right) / 20 * MM_PER_POINT
+  const width = (options.maxWidthMm ?? (landscape ? 252 : 165)) - (left + right) / 20 * MM_PER_POINT
   const capacityUnits = Math.max(4, width / fontMm)
   const firstUnits = Math.max(4, (width - firstIndent) / fontMm - (numbered ? 5 : 0))
   const firstMaxWidthMm = firstUnits * fontMm
@@ -130,10 +133,17 @@ function measureInlineImages(
       }
     }
   }
-  const tokenRe = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:br\b[^>]*\/>|<w:tab\/>|<wp:extent\b[^>]*\bcx="([0-9]+)"[^>]*\bcy="([0-9]+)"[^>]*\/>/g
+  const tokenRe = /<m:oMath\b[\s\S]*?<\/m:oMath>|<m:oMath\b[^>]*\/>|<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:br\b[^>]*\/>|<w:tab\/>|<wp:extent\b[^>]*\bcx="([0-9]+)"[^>]*\bcy="([0-9]+)"[^>]*\/>/g
   for (const match of runsXml.matchAll(tokenRe)) {
     const token = match[0]
-    if (token.startsWith('<w:br')) {
+    if (token.startsWith('<m:oMath')) {
+      const mathW = (mathWidths.get(token) ?? 0) * fontMm
+      const maxW = lineCount === 0 ? firstMaxWidthMm : lineMaxWidthMm
+      if (usedWidthMm > 0 && usedWidthMm + mathW > maxW + 1e-6) {
+        flushLine()
+      }
+      usedWidthMm += mathW
+    } else if (token.startsWith('<w:br')) {
       flushLine()
     } else if (token === '<w:tab/>') {
       appendText('　')
@@ -337,20 +347,51 @@ export function createPageFlow(): PageFlow {
     recordParagraph(styleId, runsXml, numbered, options = {}) {
       if (!active || paused > 0) return false
       if (elementDepth === 0) setOrientation(sectionLandscape)
-      // OMML's physical height depends on its layout. Do not turn an unknown formula into
-      // a made-up page position; the next table falls back to Word's natural pagination.
-      if (styleId === 'SesFormula' || runsXml.includes('<m:oMath')) { flushPending(); known = false; return false }
       const spec = specs.get(styleId)
       if (!spec) { flushPending(); known = false; return false }
       const ids = [...runsXml.matchAll(/<w:footnoteReference\b[^>]*w:id="([0-9]+)"/g)].map(match => Number(match[1]))
-      if (styleId !== 'SesFigure' && runsXml.includes('<wp:extent')) {
-        const { lineCount, contentHeight, before, after } = measureInlineImages(spec, runsXml, numbered, landscape, options)
+      if (styleId === 'SesFormula') {
+        if (!runsXml.includes('<m:oMath')) { flushPending(); known = false; return false }
+        const omml = /<m:oMathPara\b[\s\S]*?<\/m:oMathPara>|<m:oMath\b[\s\S]*?<\/m:oMath>|<m:oMath\b[^>]*\/>/.exec(runsXml)?.[0]
+        const metrics = omml ? estimateOmmlMetrics(omml, true) : undefined
+        const fontMm = ((spec.sz ?? 21) / 2) * MM_PER_POINT
+        const availMm = options.maxWidthMm ?? (landscape ? 252 : 165)
+        const maxChars = availMm / fontMm
+        if (!metrics || metrics.widthChars > maxChars) { flushPending(); known = false; return false }
+        const exactLine = attr(spec.spacing, 'line') / 20 * MM_PER_POINT
+        const lineHeight = exactLine || (spec.snapToGridOff ? fontMm * 1.25 : GRID_LINE_MM)
+        pending.push({
+          contentHeight: metrics.lines * lineHeight,
+          lineCount: metrics.lines,
+          before: attr(spec.spacing, 'before') / 20 * MM_PER_POINT,
+          after: attr(spec.spacing, 'after') / 20 * MM_PER_POINT,
+          ids,
+          atomic: true,
+        })
+        if (!spec.keepNext) { flushPending(); return false }
+        return true
+      }
+      const hasInlineMath = styleId !== 'SesFormula' && runsXml.includes('<m:oMath')
+      const mathWidths = new Map<string, number>()
+      if (hasInlineMath) {
+        const mathTokens = runsXml.match(/<m:oMath\b[\s\S]*?<\/m:oMath>|<m:oMath\b[^>]*\/>/g)
+        if (!mathTokens || mathTokens.length === 0) { flushPending(); known = false; return false }
+        for (const token of mathTokens) {
+          if (mathWidths.has(token)) continue
+          const metrics = estimateOmmlMetrics(token, false)
+          if (!metrics || metrics.lines !== 1) { flushPending(); known = false; return false }
+          mathWidths.set(token, metrics.widthChars)
+        }
+      }
+      const hasInlineImage = styleId !== 'SesFigure' && runsXml.includes('<wp:extent')
+      if (hasInlineImage || hasInlineMath) {
+        const { lineCount, contentHeight, before, after } = measureRichRuns(spec, runsXml, numbered, landscape, options, mathWidths)
         pending.push({
           contentHeight,
           lineCount,
           before, after, ids,
-          atomic: spec.keepLines === true || (lineCount === 1 && ids.length === 0),
-          hasInlineImage: true,
+          atomic: hasInlineImage ? (spec.keepLines === true || (lineCount === 1 && ids.length === 0)) : spec.keepLines === true,
+          ...(hasInlineImage ? { hasInlineImage: true } : {}),
         })
         if (!spec.keepNext) { flushPending(); return false }
         return true
