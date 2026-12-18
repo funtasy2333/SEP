@@ -305,4 +305,29 @@ describe('DOCX 公式段', () => {
     expect(() => assertChildOrder(pkg)).not.toThrow()
     expect(() => assertNumberingIntegrity(pkg)).not.toThrow()
   })
+
+  it('编号公式不因三列表格重复记账三次，且每条式中均向 pageFlow 记账', () => {
+    const omml = '<m:oMathPara><m:oMath><m:r><m:t>x&lt;0</m:t></m:r></m:oMath></m:oMathPara>'
+    const oneWhere: IRFormula = { ...FORMULA, whereList: [FORMULA.whereList[0]!] }
+    const twoWhere: IRFormula = FORMULA
+    const numberedCtx = createRenderContext(LABELS)
+    numberedCtx.pageFlow.startSection()
+    renderFormula(numberedCtx, { ...FORMULA, whereList: [] }, omml)
+
+    const unnumberedCtx = createRenderContext(LABELS)
+    unnumberedCtx.pageFlow.startSection()
+    renderFormula(unnumberedCtx, { ...FORMULA, numbered: false, whereList: [] }, omml)
+    expect(numberedCtx.pageFlow.availableMm).toBeCloseTo(unnumberedCtx.pageFlow.availableMm!, 6)
+
+    const ctxOne = createRenderContext(LABELS)
+    ctxOne.pageFlow.startSection()
+    renderFormula(ctxOne, oneWhere, omml)
+
+    const ctxTwo = createRenderContext(LABELS)
+    ctxTwo.pageFlow.startSection()
+    renderFormula(ctxTwo, twoWhere, omml)
+
+    expect(ctxOne.pageFlow.availableMm!).toBeLessThan(numberedCtx.pageFlow.availableMm!)
+    expect(ctxTwo.pageFlow.availableMm!).toBeLessThan(ctxOne.pageFlow.availableMm!)
+  })
 })

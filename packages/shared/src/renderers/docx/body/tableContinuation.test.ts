@@ -594,4 +594,87 @@ describe('整份文档：自动续表与位置未知回退', () => {
     expect(xml.match(/SesTblCapCont/g)).toBeTruthy()
     expect(xml).toContain('SesAppTblCapCont')
   })
+
+  it('附录 B 含单行块级公式、式中与行内公式时，后续跨页表 B.1 自动切分并输出“（续）”', () => {
+    const rows = Array.from({ length: 15 }, (_, index) => row(index + 1, `感觉 ${index + 6}`))
+    const appBTable = unique('tbl-b1', 'Borg自觉疲劳程度量表', rows)
+    const doc: IRDoc = {
+      schemaVersion: 1,
+      meta: { standardType: 'gb', stdCode: 'T/ZSM 0000—2026', title: '运动干预指南' },
+      front: { foreword: [], introduction: [] },
+      body: [{ kind: 'chapter', id: 'ch-1', secType: 'general', title: [{ text: '范围' }], children: [{ kind: 'paragraph', id: 'ch-p1', content: [{ text: '正文。' }] }] }],
+      appendices: [{
+        kind: 'appendix',
+        id: 'app-a',
+        normative: false,
+        title: [{ text: '实施流程' }],
+        children: [{ kind: 'paragraph', id: 'a-p1', content: [{ text: '流程图略。' }] }],
+      }, {
+        kind: 'appendix',
+        id: 'app-b',
+        normative: false,
+        title: [{ text: '运动强度确定方式' }],
+        children: [
+          { kind: 'clause', id: 'b-1', level: 1, titled: true, title: [{ text: '概述' }], children: [{ kind: 'paragraph', id: 'b-1-p', content: [{ text: '常用方式包括心率法、CPET法和RPE法等。' }] }] },
+          {
+            kind: 'clause',
+            id: 'b-2',
+            level: 1,
+            titled: true,
+            title: [{ text: '心率法' }],
+            children: [
+              { kind: 'paragraph', id: 'b-2-p1', content: [{ text: '目标心率按公式(B.1)计算：' }] },
+              {
+                kind: 'formula',
+                id: 'f-b1',
+                latex: 'H_{\\mathrm{t}} = H_{\\mathrm{r}} + (H_{\\mathrm{m}} - H_{\\mathrm{r}}) \\times k',
+                numbered: true,
+                whereList: [
+                  { id: 'w1', term: [{ text: '', formula: { id: 'iw1', latex: 'H_{\\mathrm{t}}' } }], definition: [{ text: '目标心率（次/min）；' }] },
+                  { id: 'w2', term: [{ text: '', formula: { id: 'iw2', latex: 'H_{\\mathrm{r}}' } }], definition: [{ text: '静息心率（次/min）；' }] },
+                  { id: 'w3', term: [{ text: '', formula: { id: 'iw3', latex: 'H_{\\mathrm{m}}' } }], definition: [{ text: '最大心率（次/min）；' }] },
+                  { id: 'w4', term: [{ text: '', formula: { id: 'iw4', latex: 'k' } }], definition: [{ text: '强度系数。' }] },
+                ],
+              },
+              { kind: 'paragraph', id: 'b-2-p2', content: [{ text: '其中，强度系数 ' }, { text: '', formula: { id: 'ik', latex: 'k' } }, { text: ' 宜取40%～60%。' }] },
+              { kind: 'paragraph', id: 'b-2-p3', content: [{ text: '最大心率可按公式(B.2)估算：' }] },
+              {
+                kind: 'formula',
+                id: 'f-b2',
+                latex: 'H_{\\mathrm{m}} = 207 - 0.7 A',
+                numbered: true,
+                whereList: [
+                  { id: 'w5', term: [{ text: '', formula: { id: 'iw5', latex: 'A' } }], definition: [{ text: '年龄（岁）。' }] },
+                ],
+              },
+              { kind: 'note', id: 'n-b2', content: [{ kind: 'paragraph', id: 'n-b2-p', content: [{ text: '服用β受体阻滞剂的老年人不适用。' }] }] },
+            ],
+          },
+          { kind: 'clause', id: 'b-3', level: 1, titled: true, title: [{ text: 'CPET法' }], children: [{ kind: 'paragraph', id: 'b-3-p', content: [{ text: '也可通过CPET测定。' }] }] },
+          { kind: 'clause', id: 'b-4', level: 1, titled: true, title: [{ text: 'RPE法' }], children: [{ kind: 'paragraph', id: 'b-4-p', content: [{ text: '采用表B.1进行评估。' }] }, appBTable] },
+        ],
+      }],
+      bibliography: [],
+    }
+    const { labels } = resolve(doc)
+    const formulaOmml = {
+      'f-b1': '<m:oMathPara><m:oMath><m:sSub><m:e><m:r><m:t>H</m:t></m:r></m:e><m:sub><m:r><m:t>t</m:t></m:r></m:sub></m:sSub><m:r><m:t>=</m:t></m:r><m:sSub><m:e><m:r><m:t>H</m:t></m:r></m:e><m:sub><m:r><m:t>r</m:t></m:r></m:sub></m:sSub><m:r><m:t>+(</m:t></m:r><m:sSub><m:e><m:r><m:t>H</m:t></m:r></m:e><m:sub><m:r><m:t>m</m:t></m:r></m:sub></m:sSub><m:r><m:t>−</m:t></m:r><m:sSub><m:e><m:r><m:t>H</m:t></m:r></m:e><m:sub><m:r><m:t>r</m:t></m:r></m:sub></m:sSub><m:r><m:t>)×k</m:t></m:r></m:oMath></m:oMathPara>',
+      'f-b2': '<m:oMathPara><m:oMath><m:sSub><m:e><m:r><m:t>H</m:t></m:r></m:e><m:sub><m:r><m:t>m</m:t></m:r></m:sub></m:sSub><m:r><m:t>=207−0.7A</m:t></m:r></m:oMath></m:oMathPara>',
+      iw1: '<m:oMath><m:sSub><m:e><m:r><m:t>H</m:t></m:r></m:e><m:sub><m:r><m:t>t</m:t></m:r></m:sub></m:sSub></m:oMath>',
+      iw2: '<m:oMath><m:sSub><m:e><m:r><m:t>H</m:t></m:r></m:e><m:sub><m:r><m:t>r</m:t></m:r></m:sub></m:sSub></m:oMath>',
+      iw3: '<m:oMath><m:sSub><m:e><m:r><m:t>H</m:t></m:r></m:e><m:sub><m:r><m:t>m</m:t></m:r></m:sub></m:sSub></m:oMath>',
+      iw4: '<m:oMath><m:r><m:t>k</m:t></m:r></m:oMath>',
+      ik: '<m:oMath><m:r><m:t>k</m:t></m:r></m:oMath>',
+      iw5: '<m:oMath><m:r><m:t>A</m:t></m:r></m:oMath>',
+    }
+    const { pkg } = renderDocxTraced(doc, labels, { ...OPTIONS, formulaOmml })
+    const xml = pkg.parts['word/document.xml']!
+    expect(pkg.warnings.map((w) => w.code)).not.toContain('table-flow-natural-fallback')
+    expect(xml).toContain('SesAppTblCapCont')
+    expect(xml).toContain('表B.1　')
+    expect(xml).toContain('（续）')
+    expect(pageBreakStats(xml)).toEqual({ all: 1, onContinuationCaption: 1, continuationCaptions: 1 })
+    expect(() => assertWellFormed(pkg)).not.toThrow()
+    expect(() => assertChildOrder(pkg)).not.toThrow()
+  })
 })

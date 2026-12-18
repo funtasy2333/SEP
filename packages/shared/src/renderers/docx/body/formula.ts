@@ -7,19 +7,16 @@
 import type { IRFormula, NodeId } from '../../../ir/types'
 import { RPR_SONG } from '../numbering'
 import { mmToTwips } from '../units'
-import { pPr, tbl, tblBorders, tblPr, tcPr, tr, trPr } from '../xml'
+import { tbl, tblBorders, tblPr, tcPr, tr, trPr } from '../xml'
 import { fullWidthFormulaLabel } from '../../formulaLabel'
 import { emitParagraph, formulaSink, warn, type RenderContext } from './context'
 import { plainRun, renderInlines, tabRun } from './inline'
+import { estimateOmmlDisplayChars } from './ommlMetrics'
 
 const TWIPS_PER_CHAR = 210
 const HANGING_INDENT_TWIPS = 420
 /** 正文竖排版心宽度（165 mm，与 styles.ts / tableColumnWidths.ts 字面值一致）。 */
 const PORTRAIT_BODY_WIDTH_TWIPS = 9355
-const LARGE_OPERATORS = new Set(Array.from('∑∏∐∫∬∭∮∯∰⋀⋁⋂⋃⨀⨁⨂'))
-const INTEGRAL_OPERATORS = new Set(Array.from('∫∬∭∮∯∰'))
-const BINARY_OPERATORS = new Set(Array.from('=+−-±∓×·÷<>≤≥≈≠≡∼→←↔⇒⇐⇔∩∪∈∉⊂⊃⊆⊇'))
-const BRACKET_PUNCTUATION = new Set(Array.from('()[]{}|,.;:!'))
 
 const NO_BORDERS = tblBorders(
   (['top', 'left', 'bottom', 'right', 'insideH', 'insideV'] as const).map((side) => [
@@ -55,240 +52,6 @@ export function latexWidthFallback(latex: string): number {
     .replace(/\\./g, '')
     .replace(/[{}_^\s]/g, '')
   return textWidth(text)
-}
-
-interface OmmlNode {
-  tag: string
-  attrs: string
-  children: Array<OmmlNode | string>
-}
-
-function decodeXmlEntities(text: string): string {
-  return text.replace(/&(lt|gt|quot|apos|amp|#(\d+)|#x([0-9a-fA-F]+));/g, (_match, name: string, dec?: string, hex?: string) => {
-    if (dec !== undefined) {
-      const code = Number(dec)
-      return Number.isSafeInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
-    }
-    if (hex !== undefined) {
-      const code = Number.parseInt(hex, 16)
-      return Number.isSafeInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
-    }
-    if (name === 'lt') return '<'
-    if (name === 'gt') return '>'
-    if (name === 'quot') return '"'
-    if (name === 'apos') return '\''
-    return '&'
-  })
-}
-
-function parseOmmlTree(omml: string): OmmlNode | undefined {
-  const tokenPattern = /<(\/?)([A-Za-z_][\w:.-]*)([^<>]*?)(\/?)>|[^<]+/g
-  const roots: OmmlNode[] = []
-  const stack: OmmlNode[] = []
-  let cursor = 0
-  let match: RegExpExecArray | null
-
-  while ((match = tokenPattern.exec(omml))) {
-    if (match.index !== cursor) return undefined
-    cursor = tokenPattern.lastIndex
-    const token = match[0]
-    if (!token.startsWith('<')) {
-      const top = stack[stack.length - 1]
-      if (top) top.children.push(token)
-      continue
-    }
-    const closing = match[1] === '/'
-    const tag = match[2]!
-    const attrs = match[3] ?? ''
-    const selfClosing = match[4] === '/'
-
-    if (closing) {
-      const popped = stack.pop()
-      if (!popped || popped.tag !== tag) return undefined
-      continue
-    }
-
-    const node: OmmlNode = { tag, attrs, children: [] }
-    const parent = stack[stack.length - 1]
-    if (parent) parent.children.push(node)
-    else roots.push(node)
-
-    if (!selfClosing) stack.push(node)
-  }
-
-  if (cursor !== omml.length || stack.length !== 0 || roots.length !== 1) return undefined
-  return roots[0]
-}
-
-function elementChildren(node: OmmlNode): OmmlNode[] {
-  return node.children.filter((child): child is OmmlNode => typeof child !== 'string')
-}
-
-function findOmmlChild(node: OmmlNode, tag: string): OmmlNode | undefined {
-  return elementChildren(node).find((child) => child.tag === tag)
-}
-
-function findOmmlChildren(node: OmmlNode, tag: string): OmmlNode[] {
-  return elementChildren(node).filter((child) => child.tag === tag)
-}
-
-function ommlAttrVal(node: OmmlNode | undefined, childTag: string): string | undefined {
-  const child = node ? findOmmlChild(node, childTag) : undefined
-  if (!child) return undefined
-  const m = /\bm:val="([^"]*)"/.exec(child.attrs)
-  return m ? decodeXmlEntities(m[1]!) : undefined
-}
-
-function ommlTextContent(node: OmmlNode): string {
-  let out = ''
-  for (const child of node.children) {
-    out += typeof child === 'string' ? decodeXmlEntities(child) : ommlTextContent(child)
-  }
-  return out
-}
-
-function displayCharWidth(char: string): number {
-  const code = char.codePointAt(0)!
-  if (code === 0x2001 || code === 0x2003 || code === 0x3000) return 1.0
-  if (code === 0x2000 || code === 0x2002) return 0.5
-  if (code === 0x0020 || code === 0x00a0) return 0.35
-  if ((code >= 0x2004 && code <= 0x200a) || code === 0x202f || code === 0x205f) return 0.25
-  if (/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/u.test(char)) return 1.0
-  if (LARGE_OPERATORS.has(char)) return 1.3
-  if (BINARY_OPERATORS.has(char)) return 1.15
-  if (/[A-ZΑ-Ω]/.test(char)) return 0.62
-  if (BRACKET_PUNCTUATION.has(char)) return 0.4
-  return 0.52
-}
-
-function measureOmmlNode(node: OmmlNode, scale: number, inFraction: boolean): number {
-  if (node.tag.endsWith('Pr')) return 0
-
-  switch (node.tag) {
-    case 'm:t': {
-      let sum = 0
-      for (const ch of ommlTextContent(node)) sum += displayCharWidth(ch)
-      return sum * scale
-    }
-    case 'm:oMathPara': {
-      const equations = findOmmlChildren(node, 'm:oMath')
-      if (equations.length === 0) {
-        return elementChildren(node).reduce((sum, child) => sum + measureOmmlNode(child, scale, inFraction), 0)
-      }
-      return Math.max(0, ...equations.map((eq) => measureOmmlNode(eq, scale, inFraction)))
-    }
-    case 'm:f': {
-      const fPr = findOmmlChild(node, 'm:fPr')
-      const fracType = ommlAttrVal(fPr, 'm:type')
-      const childScale = inFraction ? scale * 0.75 : scale
-      const num = findOmmlChild(node, 'm:num')
-      const den = findOmmlChild(node, 'm:den')
-      const numWidth = num ? measureOmmlNode(num, childScale, true) : 0
-      const denWidth = den ? measureOmmlNode(den, childScale, true) : 0
-      if (fracType === 'lin') return numWidth + 0.5 * scale + denWidth
-      return Math.max(numWidth, denWidth) + 0.3 * scale
-    }
-    case 'm:sSub': {
-      const e = findOmmlChild(node, 'm:e')
-      const sub = findOmmlChild(node, 'm:sub')
-      return (e ? measureOmmlNode(e, scale, inFraction) : 0) + (sub ? measureOmmlNode(sub, scale * 0.72, inFraction) : 0)
-    }
-    case 'm:sSup': {
-      const e = findOmmlChild(node, 'm:e')
-      const sup = findOmmlChild(node, 'm:sup')
-      return (e ? measureOmmlNode(e, scale, inFraction) : 0) + (sup ? measureOmmlNode(sup, scale * 0.72, inFraction) : 0)
-    }
-    case 'm:sSubSup': {
-      const e = findOmmlChild(node, 'm:e')
-      const sub = findOmmlChild(node, 'm:sub')
-      const sup = findOmmlChild(node, 'm:sup')
-      const subWidth = sub ? measureOmmlNode(sub, scale * 0.72, inFraction) : 0
-      const supWidth = sup ? measureOmmlNode(sup, scale * 0.72, inFraction) : 0
-      return (e ? measureOmmlNode(e, scale, inFraction) : 0) + Math.max(subWidth, supWidth)
-    }
-    case 'm:sPre': {
-      const sub = findOmmlChild(node, 'm:sub')
-      const sup = findOmmlChild(node, 'm:sup')
-      const e = findOmmlChild(node, 'm:e')
-      const subWidth = sub ? measureOmmlNode(sub, scale * 0.72, inFraction) : 0
-      const supWidth = sup ? measureOmmlNode(sup, scale * 0.72, inFraction) : 0
-      return Math.max(subWidth, supWidth) + (e ? measureOmmlNode(e, scale, inFraction) : 0)
-    }
-    case 'm:nary': {
-      const naryPr = findOmmlChild(node, 'm:naryPr')
-      const chr = ommlAttrVal(naryPr, 'm:chr') ?? '∫'
-      const limLoc = ommlAttrVal(naryPr, 'm:limLoc')
-      const sub = findOmmlChild(node, 'm:sub')
-      const sup = findOmmlChild(node, 'm:sup')
-      const e = findOmmlChild(node, 'm:e')
-      const subWidth = sub ? measureOmmlNode(sub, scale * 0.72, inFraction) : 0
-      const supWidth = sup ? measureOmmlNode(sup, scale * 0.72, inFraction) : 0
-      const eWidth = e ? measureOmmlNode(e, scale, inFraction) : 0
-      const isSubSup = limLoc === 'subSup' || (limLoc === undefined && INTEGRAL_OPERATORS.has(chr))
-      const opWidth = isSubSup
-        ? 1.3 * scale + Math.max(subWidth, supWidth)
-        : Math.max(1.3 * scale, subWidth, supWidth)
-      return opWidth + 0.2 * scale + eWidth
-    }
-    case 'm:limLow':
-    case 'm:limUpp': {
-      const e = findOmmlChild(node, 'm:e')
-      const lim = findOmmlChild(node, 'm:lim')
-      const eWidth = e ? measureOmmlNode(e, scale, inFraction) : 0
-      const limWidth = lim ? measureOmmlNode(lim, scale * 0.72, inFraction) : 0
-      return Math.max(eWidth, limWidth)
-    }
-    case 'm:rad': {
-      const deg = findOmmlChild(node, 'm:deg')
-      const e = findOmmlChild(node, 'm:e')
-      const degWidth = deg ? measureOmmlNode(deg, scale * 0.6, inFraction) : 0
-      const eWidth = e ? measureOmmlNode(e, scale, inFraction) : 0
-      return 0.6 * scale + degWidth + eWidth
-    }
-    case 'm:d': {
-      const dPr = findOmmlChild(node, 'm:dPr')
-      const begChr = ommlAttrVal(dPr, 'm:begChr') ?? '('
-      const endChr = ommlAttrVal(dPr, 'm:endChr') ?? ')'
-      const items = findOmmlChildren(node, 'm:e')
-      const begWidth = begChr ? 0.45 * scale : 0
-      const endWidth = endChr ? 0.45 * scale : 0
-      const sepWidth = Math.max(0, items.length - 1) * 0.4 * scale
-      const bodyWidth = items.reduce((sum, item) => sum + measureOmmlNode(item, scale, inFraction), 0)
-      return begWidth + bodyWidth + sepWidth + endWidth
-    }
-    case 'm:m': {
-      const rows = findOmmlChildren(node, 'm:mr')
-      const colWidths: number[] = []
-      for (const row of rows) {
-        const cells = findOmmlChildren(row, 'm:e')
-        cells.forEach((cell, colIndex) => {
-          const w = measureOmmlNode(cell, scale, inFraction)
-          colWidths[colIndex] = Math.max(colWidths[colIndex] ?? 0, w)
-        })
-      }
-      const colsTotal = colWidths.reduce((sum, w) => sum + w, 0)
-      const colGap = Math.max(0, colWidths.length - 1) * 0.8 * scale
-      return colsTotal + colGap
-    }
-    case 'm:eqArr': {
-      const lines = findOmmlChildren(node, 'm:e')
-      return Math.max(0, ...lines.map((line) => measureOmmlNode(line, scale, inFraction)))
-    }
-    case 'm:func': {
-      const fName = findOmmlChild(node, 'm:fName')
-      const e = findOmmlChild(node, 'm:e')
-      return (fName ? measureOmmlNode(fName, scale, inFraction) : 0) + 0.2 * scale + (e ? measureOmmlNode(e, scale, inFraction) : 0)
-    }
-    default:
-      return elementChildren(node).reduce((sum, child) => sum + measureOmmlNode(child, scale, inFraction), 0)
-  }
-}
-
-/** 从 OMML 树估算显示模式下块级公式的排版宽度（五号汉字数）。解析失败时返回 undefined。 */
-function estimateOmmlDisplayChars(omml: string): number | undefined {
-  const root = parseOmmlTree(omml.trim())
-  if (!root) return undefined
-  return measureOmmlNode(root, 1, false)
 }
 
 export function computeFormulaColumnWidths(
@@ -338,11 +101,10 @@ function numberedFormulaTable(
   ctx: RenderContext,
   formulaContentXml: string,
   labelText: string,
-  formulaInkTwips: number,
-  maxWidthMm: number | undefined,
+  totalWidth: number,
+  widths: readonly [number, number, number],
 ): string {
-  const totalWidth = containerWidthTwips(maxWidthMm)
-  const [leftWidth, centerWidth, rightWidth] = computeFormulaColumnWidths(totalWidth, formulaInkTwips, labelText)
+  const [leftWidth, centerWidth, rightWidth] = widths
 
   const tblPrXml = tblPr([
     ['tblW', `<w:tblW w:w="${totalWidth}" w:type="dxa"/>`],
@@ -393,12 +155,16 @@ function whereItemParagraph(
   tabPosition: number,
 ): string {
   const leftIndent = tabPosition + HANGING_INDENT_TWIPS
-  const ppr = pPr([
-    ['pStyle', '<w:pStyle w:val="SesWhereItem"/>'],
-    ['tabs', `<w:tabs><w:tab w:val="left" w:pos="${tabPosition}"/></w:tabs>`],
-    ['ind', `<w:ind w:left="${leftIndent}" w:hanging="${tabPosition}"/>`],
-  ])
-  return `<w:p>${ppr}${renderInlines(item.term, ctx.labels, formulaSink(ctx))}${tabRun()}${plainRun('——')}${renderInlines(item.definition, ctx.labels, formulaSink(ctx))}</w:p>`
+  const runsXml =
+    renderInlines(item.term, ctx.labels, formulaSink(ctx)) +
+    tabRun() +
+    plainRun('——') +
+    renderInlines(item.definition, ctx.labels, formulaSink(ctx))
+  return emitParagraph(ctx, 'SesWhereItem', {
+    tabsXml: `<w:tabs><w:tab w:val="left" w:pos="${tabPosition}"/></w:tabs>`,
+    indent: { left: leftIndent, hanging: tabPosition },
+    runsXml,
+  })
 }
 
 /**
@@ -437,9 +203,12 @@ export function renderFormula(
       ? (estimateOmmlDisplayChars(formulaOmml) ?? latexWidthFallback(formula.latex))
       : textWidth(formula.latex)
     const formulaInkTwips = Math.ceil(inkChars * TWIPS_PER_CHAR)
-    out = numberedFormulaTable(ctx, formulaContentXml, labelText, formulaInkTwips, maxWidthMm)
+    const totalWidth = containerWidthTwips(maxWidthMm)
+    const widths = computeFormulaColumnWidths(totalWidth, formulaInkTwips, labelText)
+    out = ctx.pageFlow.suspend(() => numberedFormulaTable(ctx, formulaContentXml, labelText, totalWidth, widths))
+    ctx.pageFlow.recordParagraph('SesFormula', formulaContentXml, false, { maxWidthMm: (widths[1] * 25.4) / 1440 })
   } else {
-    out = emitParagraph(ctx, 'SesFormula', { jc: 'center', runsXml: formulaContentXml })
+    out = emitParagraph(ctx, 'SesFormula', { jc: 'center', runsXml: formulaContentXml, maxWidthMm })
   }
 
   if (formula.whereList.length > 0) {

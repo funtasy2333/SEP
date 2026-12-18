@@ -8,10 +8,11 @@
 import type { IRDoc, IRInline, NodeId, ResolvedLabel } from '../../ir/types'
 import { collectTocSubheadings } from '../tocHeadings'
 import type { DocxBookmark } from './types'
-import { escapeXmlAttr, escapeXmlText, pPr } from './xml'
+import { escapeXmlAttr, escapeXmlText, pPr, rPr } from './xml'
 import { plainRun, renderInlines } from './body/inline'
 
 const IDEOGRAPHIC_SPACE = '　'
+const WEB_HIDDEN_RPR = rPr([['webHidden', '<w:webHidden/>']])
 
 export type TocTarget =
   | { kind: 'node'; nodeId: NodeId }
@@ -63,25 +64,26 @@ export function renderTocEntryField(bookmark: DocxBookmark): string {
 
 function pagerefField(bookmark: DocxBookmark): string {
   return (
-    `<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>` +
-    `<w:r><w:instrText xml:space="preserve"> PAGEREF ${escapeXmlText(bookmark.name)} \\h </w:instrText></w:r>` +
-    '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
-    '<w:r><w:t>待更新</w:t></w:r>' +
-    '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    `<w:r>${WEB_HIDDEN_RPR}<w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>` +
+    `<w:r>${WEB_HIDDEN_RPR}<w:instrText xml:space="preserve"> PAGEREF ${escapeXmlText(bookmark.name)} \\h </w:instrText></w:r>` +
+    `<w:r>${WEB_HIDDEN_RPR}<w:fldChar w:fldCharType="separate"/></w:r>` +
+    `<w:r>${WEB_HIDDEN_RPR}<w:t>待更新</w:t></w:r>` +
+    `<w:r>${WEB_HIDDEN_RPR}<w:fldChar w:fldCharType="end"/></w:r>`
   )
 }
 
 function renderEntry(entry: TocEntry, index: number, entries: TocEntry[]): string {
   const ppr = pPr([['pStyle', `<w:pStyle w:val="${entry.styleId}"/>`]])
+  const tab = `<w:r>${WEB_HIDDEN_RPR}<w:tab/></w:r>`
   const link =
     `<w:hyperlink w:anchor="${escapeXmlAttr(entry.bookmark.name)}" w:history="1">` +
-    `${entry.runsXml}</w:hyperlink>`
+    `${entry.runsXml}${tab}${pagerefField(entry.bookmark)}</w:hyperlink>`
   const begin = index === 0
     ? '<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>' +
       '<w:r><w:instrText xml:space="preserve"> TOC \\f C \\h \\z </w:instrText></w:r>' +
       '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' : ''
   const end = index === entries.length - 1 ? '<w:r><w:fldChar w:fldCharType="end"/></w:r>' : ''
-  return `<w:p>${ppr}${begin}${link}<w:r><w:tab/></w:r>${pagerefField(entry.bookmark)}${end}</w:p>`
+  return `<w:p>${ppr}${begin}${link}${end}</w:p>`
 }
 
 /**
@@ -99,7 +101,7 @@ export function buildStaticToc(doc: IRDoc, labels: Record<NodeId, ResolvedLabel>
   const add = (target: TocTarget, styleId: TocEntry['styleId'], runsXml: string, text: string): DocxBookmark => {
     nextId += 1
     const bookmark: DocxBookmark = {
-      id: nextId, name: `SesToc${String(nextId).padStart(6, '0')}`,
+      id: nextId, name: `_Toc${String(nextId).padStart(9, '0')}`,
       tocEntry: { text, level: styleId === 'TOC1' ? 1 : 2 },
     }
     entries.push({ styleId, target, bookmark, runsXml })

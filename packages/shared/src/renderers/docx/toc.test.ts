@@ -209,7 +209,7 @@ describe('static DOCX TOC', () => {
     const { doc, labels } = tocFixture()
     const { pkg } = renderDocxTraced(doc, labels, OPTS)
     const xml = pkg.parts['word/document.xml']
-    const cachedPages = [...xml.matchAll(/<w:fldChar w:fldCharType="separate"\/><\/w:r><w:r><w:t>(.*?)<\/w:t>/g)]
+    const cachedPages = [...xml.matchAll(/<w:fldChar w:fldCharType="separate"\/><\/w:r><w:r>(?:<w:rPr>.*?<\/w:rPr>)?<w:t>(.*?)<\/w:t>/g)]
     expect(cachedPages.map(match => match[1])).toEqual(Array(11).fill('待更新'))
     expect(pkg.warnings.filter(w => w.code === 'toc-pages-pending')).toHaveLength(1)
   })
@@ -302,11 +302,20 @@ describe('static DOCX TOC', () => {
 
     for (const entry of toc.entries) {
       const { id, name } = entry.bookmark
+      expect(name).toMatch(/^_Toc\d{9}$/)
       expect(xml.match(new RegExp(`<w:bookmarkStart w:id="${id}" w:name="${name}"/>`, 'g'))).toHaveLength(1)
       expect(xml.match(new RegExp(`<w:bookmarkEnd w:id="${id}"/>`, 'g'))).toHaveLength(1)
       expect(xml.match(new RegExp(`PAGEREF ${name} \\\\h`, 'g'))).toHaveLength(1)
       expect(xml).toContain(`w:anchor="${name}"`)
+      const hyperlinkMatch = xml.match(new RegExp(`<w:hyperlink w:anchor="${name}" w:history="1">([\\s\\S]*?)</w:hyperlink>`))
+      expect(hyperlinkMatch).not.toBeNull()
+      expect(hyperlinkMatch![1]).toContain('<w:r><w:rPr><w:webHidden/></w:rPr><w:tab/></w:r>')
+      expect(hyperlinkMatch![1]).toContain(`<w:r><w:rPr><w:webHidden/></w:rPr><w:instrText xml:space="preserve"> PAGEREF ${name} \\h </w:instrText></w:r>`)
+      expect(hyperlinkMatch![1]).toContain('<w:r><w:rPr><w:webHidden/></w:rPr><w:t>待更新</w:t></w:r>')
     }
+    const lastTocParagraph = [...xml.matchAll(/<w:p><w:pPr><w:pStyle w:val="TOC[12]"\/>[\s\S]*?<\/w:p>/g)].at(-1)?.[0]
+    expect(lastTocParagraph).toBeDefined()
+    expect(lastTocParagraph).toMatch(/<\/w:hyperlink><w:r><w:fldChar w:fldCharType="end"\/><\/w:r><\/w:p>$/)
     expect(xml).not.toContain('> TOC \\o')
     expect(pkg.parts['word/settings.xml']).toContain('<w:updateFields w:val="true"/>')
   })
