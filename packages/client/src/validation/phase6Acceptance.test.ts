@@ -48,6 +48,28 @@ describe('Phase 6: production PM → IR → manual quality acceptance', () => {
     expect(issuesFor(pm, 'list.introduction').map(issue => issue.nodeId)).toEqual(['external-details'])
   })
 
+  it('shares the outer introduction across split dash lists while checking the dot list separately', () => {
+    const pm = phase6Fixture()
+    const fragment = (nodeId: string, listType: 'dash' | 'dot', ...values: string[]): PMJsonNode => ({
+      type: 'stdList', attrs: { nodeId, listType, level: listType === 'dot' ? 2 : 1 },
+      content: values.map(value => ({ type: 'stdListItem', content: [text(value)] })),
+    })
+    const measures = fragment('measures', 'dash', '制定安全措施包括：')
+    const safety = clause('safety',
+      paragraph('lead', text('宜采取以下措施保障运动干预方案实施过程的安全：')),
+      fragment('contraindications', 'dash', '确定禁忌证与暂停指征。'),
+      measures,
+      fragment('details', 'dot', '运动过程宜穿着适宜的衣服与鞋子。', '运动前后宜测量血压、脉搏等生命体征。'),
+    )
+    requirement(pm).content = [requirement(pm).content![0]!, safety]
+    expect(issuesFor(pm, 'list.introduction')).toEqual([])
+
+    measures.content![0]!.content = [text('安全措施')]
+    expect(issuesFor(pm, 'list.introduction').map(issue => issue.nodeId)).toEqual(['details'])
+    safety.content!.splice(1, 1)
+    expect(issuesFor(pm, 'list.introduction').map(issue => issue.nodeId)).toEqual(['contraindications', 'details'])
+  })
+
   it('reports absent introductions and appendix mention against the actual PM owner IDs', () => {
     const pm = phase6Fixture()
     requirement(pm).content = requirement(pm).content!.filter(n => !['objects-lead', 'list-lead'].includes(String(n.attrs?.nodeId)))
