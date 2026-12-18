@@ -89,6 +89,23 @@ describe('analyzeDocument', () => {
       .toEqual(['no-intro-parent', 'missing-intro', 'same-level-missing'])
   })
 
+  it('keeps split dash and dot fragments in their multilevel group until a new block or outer type', () => {
+    const dot = (id: string): IRList => ({ ...list(id) as IRList, listType: 'dot' })
+    const ir = doc([chapter('c1', '要求', [
+      para('lead', '检查项目如下：'),
+      list('first', '外观包括：'), dot('color'), dot('shape'),
+      list('second', '尺寸包括：'), dot('height'),
+      list('last', '质量。'),
+      para('break', '其他要求'),
+      list('new-group', '材料包括：'), dot('materials'),
+      { ...list('new-type') as IRList, listType: 'alpha' },
+      list('after-alpha', '包装包括：'), dot('packaging'),
+    ])])
+
+    expect(issuesFor(ir, 'list.introduction').map(issue => issue.nodeId))
+      .toEqual(['new-group', 'new-type', 'after-alpha'])
+  })
+
   it('does not borrow introductions from another container or from deeper item text', () => {
     const ir = doc([chapter('c1', '要求', [
       para('lead', '应考虑以下因素：'),
@@ -100,6 +117,16 @@ describe('analyzeDocument', () => {
     ])])
     expect(issuesFor(ir, 'list.introduction').map(issue => issue.nodeId))
       .toEqual(['nested-missing', 'flat-missing'])
+  })
+
+  it('also recognizes split dash fragments when the sublist is nested inside the last item', () => {
+    const ir = doc([chapter('c1', '要求', [
+      para('lead', '检查项目如下：'), list('first'),
+      { kind: 'list', id: 'second', listType: 'dash', items: [
+        { id: 'details', content: [para('details-p', '外观包括：'), { ...list('colors') as IRList, listType: 'dot' }] },
+      ] },
+    ])])
+    expect(issuesFor(ir, 'list.introduction')).toEqual([])
   })
 
   it('checks figure and table introductions separately from body mentions in one combined issue', () => {
