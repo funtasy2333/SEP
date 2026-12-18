@@ -7,7 +7,7 @@
 import type { IRFormula, NodeId } from '../../../ir/types'
 import { RPR_SONG } from '../numbering'
 import { mmToTwips } from '../units'
-import { pPr, tbl, tblBorders, tblPr, tcPr, tr, trPr } from '../xml'
+import { tbl, tblBorders, tblPr, tcPr, tr, trPr } from '../xml'
 import { fullWidthFormulaLabel } from '../../formulaLabel'
 import { emitParagraph, formulaSink, warn, type RenderContext } from './context'
 import { plainRun, renderInlines, tabRun } from './inline'
