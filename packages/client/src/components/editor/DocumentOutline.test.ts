@@ -109,11 +109,11 @@ it('点击大纲中的章时将正确的标题居中，并将光标移到该标�
   try {
     const bounds = HTMLElement.prototype.getBoundingClientRect
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === view.canvas) return new DOMRect(0, 100, 600, 400)
       return this.matches('[data-node-id="b"] > .std-chapter-title')
         ? new DOMRect(0, 700, 600, 40)
         : bounds.call(this)
     })
-    vi.spyOn(view.canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 600, 400))
     vi.spyOn(view.canvas, 'clientHeight', 'get').mockReturnValue(400)
     view.canvas.scrollTop = 300
     const scroll = vi.spyOn(view.canvas, 'scrollTo')
