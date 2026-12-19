@@ -256,7 +256,6 @@ pnpm build
 | [NestJS](https://github.com/nestjs/nest) | 渐进式 Node.js 服务端框架 |
 | [TypeORM](https://github.com/typeorm/typeorm) | TypeScript ORM 框架 |
 | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | 高性能 SQLite3 驱动 |
-| [Multer](https://github.com/expressjs/multer) | Node.js 文件上传中间件 |
 
 ### 工具链
 
