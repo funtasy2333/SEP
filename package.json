@@ -30,7 +30,9 @@
       "@vivliostyle/vfm-internal-utils@1.0.1>valibot": "1.4.2",
       "@vivliostyle/remark-footnote-dpub@1.0.1>valibot": "1.4.2",
       "@vivliostyle/remark-footnote-gcpm@1.0.1>valibot": "1.4.2",
-      "@vivliostyle/remark-footnote-pandoc@1.0.1>valibot": "1.4.2"
+      "@vivliostyle/remark-footnote-pandoc@1.0.1>valibot": "1.4.2",
+      "remark-parse@8.0.3>trim": "0.0.3",
+      "refractor@3.6.0>prismjs": "1.30.0"
     }
   }
 }
