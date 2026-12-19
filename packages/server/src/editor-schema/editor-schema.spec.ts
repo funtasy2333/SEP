@@ -72,6 +72,22 @@ function nodeIdAttrs(node: PMJsonNode, ids: unknown[] = []): unknown[] {
 }
 
 describe('getEditorSchema', () => {
+  it.each(['tableCell', 'tableHeader'])(
+    '%s 保留单元格对齐与合并属性，不额外写入 align',
+    (name) => {
+      const attrs = {
+        textAlign: 'right',
+        verticalAlign: 'middle',
+        colspan: 2,
+        rowspan: 3,
+        colwidth: [80, 120],
+      };
+      const cell = getEditorSchema().nodes[name].create(attrs);
+      expect(cell.attrs).toMatchObject(attrs);
+      expect(cell.attrs).not.toHaveProperty('align');
+    },
+  );
+
   it('构建一次并复用；根节点为 doc，含生产节点类型', () => {
     const schema = getEditorSchema();
     expect(getEditorSchema()).toBe(schema);
