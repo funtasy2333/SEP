@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   assertPortAvailable,
   formatExpectedReadyLine,
@@ -299,7 +299,7 @@ describe('wp85ListenerGuard', () => {
     expect(child.listenerCount('error')).toBe(0)
   })
 
-  it('stopChildProcess 场景 C：运行中的普通子进程收到 SIGTERM 后干净退出', async () => {
+  it('stopChildProcess 场景 C：运行中的普通子进程由 SIGTERM 终止', async () => {
     const child = spawn(
       process.execPath,
       [
@@ -318,9 +318,15 @@ describe('wp85ListenerGuard', () => {
 
     await stopChildProcess(child, { sigkillAfterMs: 3000, hardTimeoutMs: 6000 })
 
-    expect(stdout).toContain('GOT_SIGTERM')
-    expect(child.exitCode).toBe(0)
-    expect(child.signalCode).toBeNull()
+    if (process.platform === 'win32') {
+      // Windows 直接终止进程，不会执行子进程的 SIGTERM 处理函数。
+      expect(child.exitCode).toBeNull()
+      expect(child.signalCode).toBe('SIGTERM')
+    } else {
+      expect(stdout).toContain('GOT_SIGTERM')
+      expect(child.exitCode).toBe(0)
+      expect(child.signalCode).toBeNull()
+    }
     expect(child.listenerCount('exit')).toBe(0)
     expect(child.listenerCount('error')).toBe(0)
   })
@@ -337,12 +343,17 @@ describe('wp85ListenerGuard', () => {
     trackedChildren.push(child)
     await waitForStdoutMarker(child, 'READY')
 
+    const kill = vi.spyOn(child, 'kill')
+    // Windows 仅模拟首次信号被忽略，升级时仍由真实的 kill 终止子进程。
+    if (process.platform === 'win32') kill.mockReturnValueOnce(true)
+
     const startedAt = Date.now()
     await stopChildProcess(child, { sigkillAfterMs: 150, hardTimeoutMs: 5000 })
     const elapsedMs = Date.now() - startedAt
 
     expect(child.exitCode).toBeNull()
     expect(child.signalCode).toBe('SIGKILL')
+    expect(kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']])
     expect(elapsedMs).toBeGreaterThanOrEqual(100)
     expect(elapsedMs).toBeLessThan(3000)
     expect(child.listenerCount('exit')).toBe(0)

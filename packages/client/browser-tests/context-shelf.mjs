@@ -28,8 +28,14 @@ try {
     const heightBefore = (await toolbar.boundingBox()).height
     await page.getByText('方法参数', { exact: true }).click()
     await page.getByTitle('在当前段落后插入公式：单独成行，可编号；运算式请用公式输入').click()
+    const dialog = page.locator('.ses-math-dlg')
+    await dialog.getByText('LaTeX 源码', { exact: true }).click()
+    await dialog.locator('textarea').fill('x^2')
+    await dialog.locator('.math-dlg-confirm').click()
+    await page.locator('.ProseMirror .std-formula-preview .katex').waitFor()
     const shelf = page.locator('.tbar-context-shelf')
     await shelf.waitFor()
+    await shelf.locator('.tbar-context').nth(1).waitFor()
     assert.equal(await shelf.locator('.tbar-context').count(), 2, `${width}: formula and appendix tools must coexist`)
     const canvasBox = await canvas.boundingBox()
     for (const group of await shelf.locator('.tbar-context').all()) {

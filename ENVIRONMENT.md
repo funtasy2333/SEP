@@ -130,7 +130,7 @@ Git 仅用于克隆、更新源码和版本管理。压缩包用户无需安装 
 
 ## 4. 开发者：从源码安装与启动
 
-先准备 Git、Node.js 24.24.0 和 pnpm 10.33.0，再运行：
+先准备 Git、Node.js 24.24.0 和 pnpm 10.33.0。Windows 首次克隆时可将下方第一条命令替换为 `git clone -c core.autocrlf=false https://github.com/funtasy2333/SEP.git`。该设置仅对本仓库生效，可避免检出时把测试夹具的 LF 转为 CRLF，导致 XML 比对和正则替换测试误报。
 
 ```bash
 git clone https://github.com/funtasy2333/SEP.git
@@ -143,9 +143,9 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-依赖安装涵盖 `packages/client`、`packages/server`、`packages/shared`、`packages/io` 四个子包。
+依赖安装涵盖 `packages/client`、`packages/server`、`packages/shared`、`packages/io` 四个子包。Windows 安装 `better-sqlite3` 时需从 GitHub Releases 下载匹配的预编译包。若下载失败或没有匹配版本，安装程序可能回退到 `node-gyp` 源码编译，此时需准备 Python 3 和 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载。
 
-访问 [http://localhost:5173/](http://localhost:5173/)。开发服务在前台运行，按 Ctrl+C 停止。也可以分别启动：
+访问 [http://localhost:5173/](http://localhost:5173/)。Windows 上若 Vite 仅监听 IPv6 回环地址 `[::1]:5173`，请保留 `localhost`，此时 `127.0.0.1:5173` 无法连接。开发服务在前台运行，按 Ctrl+C 停止。也可以分别启动：
 
 ```bash
 pnpm dev:client   # 前端

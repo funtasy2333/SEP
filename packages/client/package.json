@@ -32,7 +32,7 @@
     "diff": "^8.0.4",
     "element-plus": "^2.13.6",
     "jszip": "^3.10.1",
-    "katex": "0.16.44",
+    "katex": "0.19.1",
     "mathlive": "0.110.0",
     "pinia": "^3.0.4",
     "vue": "^3.5.30",
@@ -42,10 +42,10 @@
     "@types/node": "^24.12.0",
     "@vitejs/plugin-vue": "^6.0.5",
     "@vue/tsconfig": "^0.9.0",
-    "happy-dom": "^20.14.5",
+    "happy-dom": "^21.0.4",
     "typescript": "~5.9.3",
     "vite": "^8.0.1",
-    "vitest": "^3.2.4",
+    "vitest": "^4.1.12",
     "vue-tsc": "^3.2.5"
   }
 }

@@ -124,7 +124,19 @@ it('opens the formula editor from the toolbar and inserts only on confirmation',
   expect(editor.state.doc).toBe(before)
 
   toolbar.click()
-  await confirmLatex(await dialogInput(), 'v=2')
+  // happy-dom 同步派发 selectionchange，会让 ProseMirror 读到设置节点选区时的中间光标。
+  // 浏览器按任务派发，等本轮 DOM 选区写入完成后再通知监听器。
+  const dispatch = document.dispatchEvent.bind(document)
+  const events = vi.spyOn(document, 'dispatchEvent').mockImplementation(event => {
+    if (event.type !== 'selectionchange') return dispatch(event)
+    setTimeout(() => dispatch(event), 0)
+    return true
+  })
+  try {
+    await confirmLatex(await dialogInput(), 'v=2')
+  } finally {
+    events.mockRestore()
+  }
   expect(chapterNode(editor).child(2).firstChild!.textContent).toBe('v=2')
   expect(editor.state.selection).toBeInstanceOf(NodeSelection)
   expect(root.textContent).toContain('添加式中')
