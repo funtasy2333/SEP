@@ -21,7 +21,7 @@ interface CompactText {
   source: string
 }
 
-const termBasis = { kind: 'standard' as const, reference: 'GB/T 1.1—2020 8.7.3.2；项目约定（2026-10-22）', text: '术语在正文中应至少使用两次；本规则采用规范化后的字面识别。' }
+const termBasis = { kind: 'standard' as const, reference: 'GB/T 1.1—2020 8.7.3.2；项目约定', text: '术语应至少使用两次。按项目约定，正文和附录中的标题、段落、列项、表题及单元格均计入。' }
 
 function compact(value: string): CompactText {
   let normalized = ''
@@ -140,18 +140,22 @@ export function validateTermUsage(index: ContentIndex): ValidationIssue[] {
   const trie = createTrie(resolvable)
   const counts = new Map<string, number>(resolvable.map(term => [term.nodeId, 0]))
   const evidenceByTerm = new Map<string, ReturnType<typeof evidence>[]>(resolvable.map(term => [term.nodeId, []]))
-  const eligible = index.texts.filter(text => text.area === 'body' && ['paragraph', 'listItem', 'tableCell'].includes(text.role))
-  const structuredByNode = new Map<string, typeof index.mentions>()
+  const eligible = index.texts.filter(text =>
+    (text.area === 'body' || text.area === 'appendix')
+      && ['title', 'paragraph', 'listItem', 'tableCaption', 'tableCell'].includes(text.role),
+  )
+  // 中英文表题共用表格 ID，引用与文字的偏移量只在同一字段内可比。
+  const structuredByPath = new Map<string, typeof index.mentions>()
   for (const mention of index.mentions) {
     if (mention.kind !== 'term' || mention.source !== 'structured' || !mention.nodeId) continue
-    const values = structuredByNode.get(mention.nodeId) ?? []
+    const values = structuredByPath.get(mention.path) ?? []
     values.push(mention)
-    structuredByNode.set(mention.nodeId, values)
+    structuredByPath.set(mention.path, values)
   }
 
   for (const text of eligible) {
     const { hits, compactText } = findHits(text, trie)
-    const structuredTerms = text.nodeId ? structuredByNode.get(text.nodeId) ?? [] : []
+    const structuredTerms = structuredByPath.get(text.path) ?? []
     for (const hit of hits) {
       const from = compactText.from[hit.start]
       const to = compactText.to[hit.end - 1]
@@ -198,7 +202,7 @@ export function validateTermUsage(index: ContentIndex): ValidationIssue[] {
     if (ambiguousHits?.length) {
       issues.push(makeIssue({
         ruleId: 'coverage.term-name-ambiguous', severity: 'warning', category: 'coverage', nodeId: term.nodeId, path: term.path,
-        message: `术语「${name}」存在同名定义；正文的字面命中无法唯一对应，仅确认 ${count} 次结构化引用。`,
+        message: `术语「${name}」存在同名定义；正文和附录中的字面命中无法唯一对应，仅确认 ${count} 次结构化引用。`,
         suggestion: '核对同名术语的含义，并用明确指向相应术语条目的引用区分；本次不将歧义命中计为通过。',
         basis: { kind: 'system', text: '同名字面命中不能同时证明各个定义分别被使用。' },
         evidence: ambiguousHits, count, threshold: 2,
@@ -208,8 +212,8 @@ export function validateTermUsage(index: ContentIndex): ValidationIssue[] {
     const nameMatches = evidenceByTerm.get(term.nodeId) ?? []
     issues.push(makeIssue({
       ruleId: 'term.minimum-usage', severity: 'warning', category: 'terms', nodeId: term.nodeId, path: term.path,
-      message: `术语「${name}」：正文识别到 ${count} 次，要求至少 2 次。`,
-      suggestion: '核对该术语是否确需保留，并在正文中按需使用；本结果不判断术语定义是否准确。',
+      message: `术语「${name}」：正文和附录共识别到 ${count} 次，要求至少 2 次。`,
+      suggestion: '核对该术语是否确需保留，并在正文或附录中按需使用；本结果不判断术语定义是否准确。',
       basis: termBasis,
       evidence: count ? nameMatches : [evidence(term.nodeId, name, { path: `${term.path}.term`, role: 'term-name' })],
       count,

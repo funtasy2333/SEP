@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { ValidationIssue } from '@ses/shared'
-import { createEditorSchema } from '../extensions/editorSchema'
+import { createEditorSchema, normalizeNodeIds } from '../extensions/editorSchema'
 import { processAnalysisRequest } from './analysis.worker'
 import { clause, phase6Fixture, paragraph, text } from './__fixtures__/phase6'
 import { resolveValidationIssueAnchors } from './anchors'
@@ -21,6 +21,52 @@ function issue(docReport: ReturnType<typeof reportFor>, ruleId: string, nodeId: 
 }
 
 describe('ProseMirror validation anchors', () => {
+  it.each([
+    ['正文', '章标题', 'requirements'],
+    ['正文', '条标题', 'sub'],
+    ['正文', '表题', 'table-one'],
+    ['正文', '表头', 'cell-text'],
+    ['正文', '单元格', 'cell-text'],
+    ['正文', '列项', 'list-item-one'],
+    ['正文', '单元格内列项', 'list-item-one'],
+    ['附录', '附录标题', 'appendix-a'],
+    ['附录', '条标题', 'sub'],
+    ['附录', '段落', 'appendix-text'],
+    ['附录', '表题', 'table-one'],
+    ['附录', '表头', 'cell-text'],
+    ['附录', '单元格', 'cell-text'],
+    ['附录', '列项', 'list-item-one'],
+    ['附录', '单元格内列项', 'list-item-one'],
+  ] as const)('counts and locates a single styled term in %s / %s', (area, location, owner) => {
+    const fixture = phase6Fixture()
+    const body = fixture.content!.find(node => node.attrs?.nodeId === 'requirements')!
+    const appendix = fixture.content!.find(node => node.type === 'appendix')!
+    const table = body.content!.find(node => node.type === 'stdTable')!
+    const list = body.content!.find(node => node.type === 'stdList')!
+    const sub = clause('sub', paragraph('sub-p', text('检查要求。')))
+    body.content = [body.content![0]!]
+    const section = area === '正文' ? body : appendix
+    section.content!.push(sub, table)
+
+    const cell = table.content![1]!.content![0]!.content![0]!
+    if (location === '表头') cell.type = 'tableHeader'
+    if (location === '单元格内列项') cell.content!.push(list)
+    else section.content!.push(list)
+    const cellText = cell.content![0]!
+    cellText.attrs = { nodeId: 'cell-text' }
+    const targets = {
+      章标题: body.content[0]!, 条标题: sub.content![0]!, 附录标题: appendix.content![1]!,
+      段落: appendix.content![2]!, 表题: table.content![0]!, 表头: cellText, 单元格: cellText,
+      列项: list.content![0]!, 单元格内列项: list.content![0]!,
+    }
+    targets[location].content = [text('阀'), text('门', [{ type: 'bold' }]), text('检验')]
+    const editorDoc = normalizeNodeIds(createEditorSchema().nodeFromJSON(fixture))
+    editorDoc.check()
+    const usage = issue(reportFor(editorDoc), 'term.minimum-usage', 'term-valve')
+    expect(usage).toMatchObject({ count: 1, threshold: 2, evidence: [{ text: '阀门', from: 0, to: 2 }] })
+    expect(resolveValidationIssueAnchors(editorDoc, [usage])[0]).toMatchObject({ status: 'located', nodeId: owner })
+  })
+
   it('maps object, appendix, and term-hit evidence to actual live PM node spans', () => {
     const fixture = phase6Fixture()
     const requirements = fixture.content!.find(node => node.attrs?.nodeId === 'requirements')!

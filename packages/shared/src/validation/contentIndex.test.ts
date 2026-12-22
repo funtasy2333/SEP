@@ -33,7 +33,7 @@ describe('buildContentIndex', () => {
     expect(byId('term-1', 'termName')).toMatchObject({ area: 'terms', text: '标准' })
     expect(byId('term-def')).toMatchObject({ area: 'terms', role: 'termDefinition' })
     expect(byId('body-p')).toMatchObject({ area: 'body', text: '参见表1。' })
-    expect(byId('table-1', 'caption')).toMatchObject({ text: '表1 自身题注' })
+    expect(byId('table-1', 'tableCaption')).toMatchObject({ text: '表1 自身题注' })
     expect(byId('fig-note-p')).toMatchObject({ area: 'note', role: 'note' })
     expect(byId('table-fn')).toMatchObject({ area: 'tableFootnote', role: 'tableFootnote' })
     expect(byId('fn-1')).toMatchObject({ area: 'footnote', role: 'footnote', text: '脚注内容' })

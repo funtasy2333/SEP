@@ -120,8 +120,8 @@ describe('ValidationPanel', () => {
     }
     const termIssue = {
       id: 'term-issue', ruleId: 'term.minimum-usage', severity: 'warning' as const, category: 'terms' as const,
-      nodeId: 'term-x', path: 'body.terms[0]', message: '术语「阀门」：正文识别到 1 次，要求至少 2 次。',
-      suggestion: '核对该术语是否确需保留。', basis: { kind: 'project-convention' as const, text: '正文至少使用两次。' },
+      nodeId: 'term-x', path: 'body.terms[0]', message: '术语「阀门」：正文和附录共识别到 1 次，要求至少 2 次。',
+      suggestion: '核对该术语是否确需保留。', basis: { kind: 'project-convention' as const, text: '正文和附录合计至少使用两次。' },
       count: 1, threshold: 2, evidence: [{ nodeId: 'uses-x', text: '阀门', from: 0, to: 2, role: 'paragraph' }],
     }
     const view = mount('current', report([objectIssue, termIssue]), [
@@ -130,7 +130,7 @@ describe('ValidationPanel', () => {
     ], { conversion: { warnings: ['前言容器无法合并'], unsupported: [] } })
     await nextTick()
 
-    expect(view.root.textContent).toContain('正文识别到 1 次；要求至少 2 次')
+    expect(view.root.textContent).toContain('正文和附录共识别到 1 次；要求至少 2 次')
     expect(view.root.textContent).toContain('图表引出语')
     expect(view.root.textContent).toContain('正文提及')
     expect(view.root.textContent).toContain('阀门')

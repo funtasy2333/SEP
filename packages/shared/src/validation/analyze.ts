@@ -18,7 +18,7 @@ const coverageReasons: Record<Exclude<ValidationCoverageGroup, 'normativeReferen
   objectIntroductions: { status: 'partial', reason: '依据相邻段落和已解析图表标签识别明确引出语；本地规则不理解所有自然语言指代。' },
   objectMentions: { status: 'partial', reason: '检查结构化引用及已解析标签的常见字面编号、枚举和范围；外部文献语境、未知编号及歧义表达不作内部目标结论。' },
   appendixMentions: { status: 'partial', reason: '检查结构化附录引用和可解析的“附录字母”字面提及；不推断语义性指代。' },
-  termUsage: { status: 'partial', reason: '仅对可读取的术语名进行规范化字面匹配；不推断同义词、缩略语、词形变体或语义使用。' },
+  termUsage: { status: 'partial', reason: '统计正文和附录中的标题、段落、列项、表题及单元格，按术语名称和结构化引用识别；不推断同义词、缩略语、词形变体或语义使用。' },
   internalReferences: { status: 'checked', reason: '检查 Resolver 已识别的结构化引用目标存在性和声明类型；不进行自然语言引用语义审核。' },
   standardDatabase: { status: 'deferred', reason: '未接入标准数据库；不查验编号、名称、现行状态和内容准确性。' },
   termAuthority: { status: 'deferred', reason: '未接入术语权威来源；不判断术语是否推荐、规范或定义准确。' },
@@ -62,7 +62,7 @@ export function analyzeDocument(doc: IRDoc): DocumentAnalysis {
   }
   const validation: ValidationReport = {
     profile: 'ses-phase6-manual-v2',
-    rulesVersion: '2026-10-22',
+    rulesVersion: '2026-12-22',
     issues,
     summary: summarize(issues),
     coverage,
