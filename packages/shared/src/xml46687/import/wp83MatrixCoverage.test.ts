@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 interface MatrixRow { id: string; obligation: string; import: string; path: string }
@@ -13,8 +14,9 @@ const allIds = new Set(rows.map(r => r.id))
 // 使用 Vitest 真实收集的测试标题；只看具体测试名，不把父 describe 的标签扩散到无关测试。
 // 标题引用是候选覆盖，仍须审查断言是否真正验证对应行；WP8.2 输出测试不计入。
 function collectedTitles(): CollectedTest[] {
-  const vitest = resolve(process.cwd(), 'node_modules/.bin/vitest')
-  const output = execFileSync(vitest, ['list', 'src/xml46687/import', '--json', '--hideSkippedTests'], {
+  const manifest = createRequire(import.meta.url).resolve('vitest/package.json')
+  const vitest = resolve(dirname(manifest), 'vitest.mjs')
+  const output = execFileSync(process.execPath, [vitest, 'list', 'src/xml46687/import', '--json', '--hideSkippedTests'], {
     cwd: process.cwd(), encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024,
   })
   return (JSON.parse(output) as CollectedTest[]).filter(t => /[\\/]xml46687[\\/]import[\\/]/.test(t.file))

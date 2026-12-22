@@ -97,11 +97,13 @@ describe('wp85WorkDirGuard', () => {
   it('拒绝通过符号链接（含悬空符号链接）绕过指向仓库内部的路径', () => {
     const guardOpts = { repoRoot: fakeRepoRoot, homeDir: fakeHomeDir }
 
+    // Windows 普通用户可创建目录联接，无需开发者模式。
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
     const symlinkToServer = join(sandboxRoot, 'safe-looking-link')
-    symlinkSync(fakeServerDir, symlinkToServer)
+    symlinkSync(fakeServerDir, symlinkToServer, linkType)
 
     const danglingLinkToRepoSubdir = join(sandboxRoot, 'dangling-link-into-repo')
-    symlinkSync(join(fakeServerDataDir, 'future-subdir'), danglingLinkToRepoSubdir)
+    symlinkSync(join(fakeServerDataDir, 'future-subdir'), danglingLinkToRepoSubdir, linkType)
 
     expect(() => prepareIsolatedWorkDir(symlinkToServer, guardOpts)).toThrow(/仓库/)
     expect(() => prepareIsolatedWorkDir(join(symlinkToServer, 'data'), guardOpts)).toThrow(/仓库/)
