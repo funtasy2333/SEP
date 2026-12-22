@@ -1,7 +1,8 @@
 import {
-  buildCoverDesignation, cloneCoverLayout, downgradeCoverLayoutForStandardType,
+  applyTemplateToDocumentMeta, buildCoverDesignation, cloneCoverLayout, downgradeCoverLayoutForStandardType,
   getCoverDesignationName, getCoverDesignationParts, metadataLines, pmToIr,
-  type CoverLayoutConfig, type Document, type DocumentMeta, type PMJsonNode,
+  type ApplyTemplateMetaMode, type CoverLayoutConfig, type Document, type DocumentMeta, type PMJsonNode,
+  type StandardTemplate,
 } from '@ses/shared'
 
 /** Editable settings live in a form draft; optional fields stay strings so blank means clear. */
@@ -25,6 +26,8 @@ export interface DocumentSettingsDraft {
   industryName: string
   regionName: string
   coverDesignation: string
+  sourceTemplateUid?: string
+  sourceTemplateName?: string
   coverLayout?: CoverLayoutConfig
 }
 
@@ -32,6 +35,7 @@ export const DOCUMENT_SETTINGS_FIELDS = [
   'standardType', 'stage', 'titleCn', 'titleEn', 'standardNo', 'icsCode', 'ccsCode',
   'issuer', 'applicant', 'proposer', 'technicalCommittee', 'replaces', 'consistency',
   'publishDate', 'implementDate', 'filingNo', 'industryName', 'regionName', 'coverDesignation',
+  'sourceTemplateUid', 'sourceTemplateName',
 ] as const satisfies ReadonlyArray<keyof DocumentSettingsDraft>
 
 /** 封面元数据同步已迁至 `@ses/io`（client 与服务端共用）；此处重新导出，现有调用方不变。 */
@@ -113,6 +117,8 @@ export function documentSettingsDraftFromDocument(
     industryName: value('industryName'),
     regionName: value('regionName'),
     coverDesignation: value('coverDesignation'),
+    sourceTemplateUid: asText(meta.sourceTemplateUid),
+    sourceTemplateName: asText(meta.sourceTemplateName),
     ...(meta.coverLayout ? { coverLayout: cloneCoverLayout(meta.coverLayout) } : {}),
   }
 }
@@ -123,7 +129,7 @@ export function sameCoverLayout(a?: CoverLayoutConfig | null, b?: CoverLayoutCon
 
 export function sameDocumentSettingsDraft(a: DocumentSettingsDraft, b: DocumentSettingsDraft): boolean {
   for (const field of DOCUMENT_SETTINGS_FIELDS) {
-    if (a[field] !== b[field]) return false
+    if ((a[field] ?? '') !== (b[field] ?? '')) return false
   }
   return sameCoverLayout(a.coverLayout, b.coverLayout)
 }
@@ -182,6 +188,16 @@ export function documentMetaFromSettingsDraft(
       ? designationName : draft.regionName.trim(),
     coverDesignation: normalizedDesignation,
   }
+  const sourceUid = draft.sourceTemplateUid?.trim() ?? ''
+  const sourceName = draft.sourceTemplateName?.trim() ?? ''
+  if (sourceUid) {
+    nextMeta.sourceTemplateUid = sourceUid
+    if (sourceName) nextMeta.sourceTemplateName = sourceName
+    else delete nextMeta.sourceTemplateName
+  } else {
+    delete nextMeta.sourceTemplateUid
+    delete nextMeta.sourceTemplateName
+  }
   if (downgradedCoverLayout) {
     nextMeta.coverLayout = downgradedCoverLayout
   } else if (currentMeta.coverLayout !== undefined) {
@@ -190,4 +206,70 @@ export function documentMetaFromSettingsDraft(
     delete nextMeta.coverLayout
   }
   return nextMeta
+}
+
+/** 将模板应用到文件设置草稿（复用 @ses/shared 的纯合并逻辑，不修改 stage 与 titleCn）。 */
+export function applyTemplateToSettingsDraft(
+  draft: DocumentSettingsDraft,
+  template: StandardTemplate,
+  metaMode: ApplyTemplateMetaMode = 'fill_empty',
+): {
+  draft: DocumentSettingsDraft
+  coverLayoutDowngraded: boolean
+  updatedFields: string[]
+} {
+  const currentMeta: DocumentMeta = {
+    standardType: draft.standardType as DocumentMeta['standardType'],
+    titleCn: draft.titleCn,
+    titleEn: draft.titleEn,
+    standardNo: draft.standardNo,
+    icsCode: draft.icsCode,
+    ccsCode: draft.ccsCode,
+    issuer: draft.issuer,
+    applicant: draft.applicant,
+    proposer: draft.proposer,
+    technicalCommittee: draft.technicalCommittee,
+    replaces: draft.replaces,
+    consistency: draft.consistency,
+    publishDate: draft.publishDate,
+    implementDate: draft.implementDate,
+    filingNo: draft.filingNo,
+    industryName: draft.industryName,
+    regionName: draft.regionName,
+    coverDesignation: draft.coverDesignation,
+    ...(draft.sourceTemplateUid ? { sourceTemplateUid: draft.sourceTemplateUid } : {}),
+    ...(draft.sourceTemplateName ? { sourceTemplateName: draft.sourceTemplateName } : {}),
+    ...(draft.coverLayout ? { coverLayout: cloneCoverLayout(draft.coverLayout) } : {}),
+  }
+  const applied = applyTemplateToDocumentMeta(currentMeta, template, { metaMode })
+  const m = applied.meta
+  const nextDraft: DocumentSettingsDraft = {
+    standardType: m.standardType,
+    stage: draft.stage,
+    titleCn: draft.titleCn,
+    titleEn: asText(m.titleEn),
+    standardNo: asText(m.standardNo),
+    icsCode: asText(m.icsCode),
+    ccsCode: asText(m.ccsCode),
+    issuer: asText(m.issuer),
+    applicant: asText(m.applicant),
+    proposer: asText(m.proposer),
+    technicalCommittee: asText(m.technicalCommittee),
+    replaces: asText(m.replaces),
+    consistency: asText(m.consistency),
+    publishDate: asText(m.publishDate),
+    implementDate: asText(m.implementDate),
+    filingNo: asText(m.filingNo),
+    industryName: asText(m.industryName),
+    regionName: asText(m.regionName),
+    coverDesignation: asText(m.coverDesignation),
+    sourceTemplateUid: asText(m.sourceTemplateUid),
+    sourceTemplateName: asText(m.sourceTemplateName),
+    ...(m.coverLayout ? { coverLayout: cloneCoverLayout(m.coverLayout) } : {}),
+  }
+  return {
+    draft: nextDraft,
+    coverLayoutDowngraded: applied.coverLayoutDowngraded,
+    updatedFields: applied.updatedFields,
+  }
 }

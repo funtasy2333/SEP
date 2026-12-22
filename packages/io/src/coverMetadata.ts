@@ -5,13 +5,31 @@
  * client 的 documentSettings.ts 重新导出这里的名字，现有调用方不变。
  */
 
-import { metadataLines, type DocumentMeta, type PMJsonNode } from '@ses/shared'
+import { metadataLines, pmToIr, type DocumentMeta, type PMJsonNode } from '@ses/shared'
 
 /** Cover values are the editor/XML source of truth; legacy root attributes remain synchronized when present. */
 export const COVER_SETTINGS_KEYS = [
   'standardType', 'standardNo', 'titleCn', 'titleEn', 'icsCode', 'ccsCode', 'issuer', 'applicant', 'proposer', 'technicalCommittee',
   'publishDate', 'implementDate', 'replaces', 'consistency', 'filingNo', 'industryName', 'regionName', 'coverDesignation',
 ] as const satisfies ReadonlyArray<keyof DocumentMeta>
+
+const COVER_FIRST_KEYS = new Set<string>([
+  'replaces', 'consistency', 'filingNo', 'industryName', 'regionName', 'coverDesignation',
+])
+
+const IR_TO_DOCUMENT_TYPE = new Map<string, string>([
+  ['gb', 'national'],
+  ['industry', 'industry'],
+  ['local', 'local'],
+  ['group', 'group'],
+  ['enterprise', 'enterprise'],
+  ['guide', 'guidance'],
+])
+
+const IR_KEY_ALIASES: Partial<Record<(typeof COVER_SETTINGS_KEYS)[number], string>> = {
+  titleCn: 'title',
+  standardNo: 'stdCode',
+}
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : value == null ? '' : String(value)
@@ -20,6 +38,70 @@ function asText(value: unknown): string {
 function nonEmptyAttribute(attrs: Record<string, unknown> | undefined, key: string): string | undefined {
   const value = attrs?.[key]
   return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+/**
+ * Resolve effective library metadata by falling back to content/cover attributes
+ * only when a database field is missing (absent, undefined, or null).
+ * Explicit empty strings in database metadata are intentional and preserved.
+ */
+export function resolveEffectiveDocumentMeta(
+  meta: DocumentMeta | Record<string, unknown> | null | undefined,
+  content: Record<string, unknown> | null | undefined,
+  fallbackTitle?: string,
+): DocumentMeta {
+  const rawMeta = (meta ?? {}) as Record<string, unknown>
+  const rawContent = (content ?? {}) as Record<string, unknown>
+  const nodes = Array.isArray(rawContent.content) ? rawContent.content as PMJsonNode[] : []
+  const rootAttrs = rawContent.attrs && typeof rawContent.attrs === 'object' && !Array.isArray(rawContent.attrs)
+    ? rawContent.attrs as Record<string, unknown> : undefined
+  const coverAttrs = nodes.find((node) => node.type === 'coverPage')?.attrs
+
+  let fallback: Record<string, unknown> = {}
+  try {
+    fallback = pmToIr(rawContent as unknown as PMJsonNode).doc.meta as unknown as Record<string, unknown>
+  } catch {
+    // A malformed or very old content tree should not block reading database metadata.
+  }
+
+  const irString = (irKey: string): string | undefined => {
+    const val = fallback[irKey]
+    return typeof val === 'string' && val.length > 0 ? val : undefined
+  }
+
+  const effective: Record<string, unknown> = { ...rawMeta }
+  for (const key of COVER_SETTINGS_KEYS) {
+    if (
+      Object.prototype.hasOwnProperty.call(rawMeta, key)
+      && rawMeta[key] !== undefined
+      && rawMeta[key] !== null
+    ) {
+      continue
+    }
+
+    if (key === 'standardType') {
+      const rawType = nonEmptyAttribute(rootAttrs, 'standardType') ?? nonEmptyAttribute(coverAttrs, 'standardType')
+      if (rawType !== undefined) {
+        effective.standardType = IR_TO_DOCUMENT_TYPE.get(rawType) ?? rawType
+      } else {
+        const irType = irString('standardType')
+        effective.standardType = IR_TO_DOCUMENT_TYPE.get(irType ?? '') ?? 'national'
+      }
+      continue
+    }
+
+    const irKey = IR_KEY_ALIASES[key] ?? key
+    const attrValue = COVER_FIRST_KEYS.has(key)
+      ? nonEmptyAttribute(coverAttrs, key) ?? nonEmptyAttribute(rootAttrs, key)
+      : nonEmptyAttribute(rootAttrs, key) ?? nonEmptyAttribute(coverAttrs, key)
+    const fallbackValue = irString(irKey)
+      ?? attrValue
+      ?? (key === 'titleCn' && typeof fallbackTitle === 'string' && fallbackTitle.length > 0 ? fallbackTitle : undefined)
+    if (fallbackValue !== undefined) {
+      effective[key] = fallbackValue
+    }
+  }
+  return effective as unknown as DocumentMeta
 }
 
 /** Make the cover and any legacy root attributes agree with the authoritative library metadata. */

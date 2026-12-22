@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILTIN_TEMPLATES,
+  applyTemplateToDocumentMeta,
   createNewDocument,
   getBuiltinTemplate,
+  hasConfigurableTemplateDefaultMeta,
   instantiateTemplateDocument,
+  isPlaceholderStandardNo,
   replaceTemplatePlaceholders,
 } from './templateInstantiation';
 import { DocumentStage, StandardType } from './types/document';
 import type { StandardTemplate } from './types/template';
 import { pmToIr, type PMJsonNode } from './ir/pmToIr';
 import { collectFootnotes } from './ir/footnotes';
+import { getCoverDesignation } from './coverDesignation';
 
 const SAMPLE_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -478,3 +482,321 @@ describe('templateInstantiation', () => {
     expect(literalForeword.content?.[0]?.content?.[0]?.text).toBe('本文件于{{publishDate}}发布，{{implementDate}}实施。');
   });
 });
+
+describe('applyTemplateToDocumentMeta', () => {
+  const customGroupTemplate: StandardTemplate = {
+    id: 101,
+    uid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    name: '行业协会自定义模板',
+    description: '团体标准模板',
+    baseType: StandardType.GROUP,
+    defaultStage: DocumentStage.WORKING_DRAFT,
+    defaultMeta: {
+      stdPrefix: 'T/CISA',
+      issuer: '中国某协会',
+      icsCode: '35.240.99',
+      ccsCode: 'L 70',
+      technicalCommittee: '某协会标委会',
+      coverDesignation: '中国某协会团体标准',
+    },
+    coverLayout: {
+      logo: {
+        dataUrl: SAMPLE_PNG,
+        position: 'replace_mark',
+        widthMm: 30,
+        heightMm: 15,
+      },
+      topRightMark: { mode: 'hidden' },
+      notice: { text: '仅供会员单位使用', position: 'above_dates' },
+      backCover: { enabled: true, title: '版权页', copyrightNotice: '© 2026 CISA' },
+      watermark: { enabled: true, kind: 'text', frequency: 'every', text: '内部草案' },
+    },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 2,
+  };
+
+  it('recognizes placeholder and official standard numbers', () => {
+    expect(isPlaceholderStandardNo(undefined)).toBe(true);
+    expect(isPlaceholderStandardNo('')).toBe(true);
+    expect(isPlaceholderStandardNo('   ')).toBe(true);
+    expect(isPlaceholderStandardNo('GB/T XXXXX—XXXX')).toBe(true);
+    expect(isPlaceholderStandardNo('T/XXX XXXXX-XXXX')).toBe(true);
+    expect(isPlaceholderStandardNo('T/A XXXXX—XXXX\nT/B XXXXX–XXXX')).toBe(true);
+    expect(isPlaceholderStandardNo('GB/T 12345—2026')).toBe(false);
+    expect(isPlaceholderStandardNo('T/CISA 001—2026')).toBe(false);
+    expect(isPlaceholderStandardNo('T/A XXXXX—XXXX\nT/B 002—2026')).toBe(false);
+  });
+
+  it('detects whether a template has configurable defaultMeta', () => {
+    expect(hasConfigurableTemplateDefaultMeta(getBuiltinTemplate('builtin:group')!)).toBe(false);
+    expect(hasConfigurableTemplateDefaultMeta({ readonly: false, defaultMeta: {} })).toBe(false);
+    expect(hasConfigurableTemplateDefaultMeta({ readonly: false, defaultMeta: { issuer: '   ' } })).toBe(false);
+    expect(hasConfigurableTemplateDefaultMeta({ readonly: false, defaultMeta: { stdPrefix: 'T/CISA' } })).toBe(true);
+    expect(hasConfigurableTemplateDefaultMeta({ readonly: false, defaultMeta: { issuer: '某协会' } })).toBe(true);
+  });
+
+  it('fill_empty never overwrites titleCn, fills empty fields, updates placeholder standardNo, preserves official values, and deep-clones coverLayout', () => {
+    const templateCopy = JSON.parse(JSON.stringify(customGroupTemplate)) as StandardTemplate;
+    const currentMeta = {
+      titleCn: '既有标准标题',
+      standardType: StandardType.NATIONAL,
+      standardNo: 'GB/T XXXXX—XXXX',
+      issuer: '既有发布单位',
+      icsCode: '',
+      ccsCode: '',
+      technicalCommittee: '',
+      customExt: { kept: true },
+    } as DocumentMeta & { customExt: { kept: boolean } };
+
+    const result = applyTemplateToDocumentMeta(currentMeta, templateCopy, { metaMode: 'fill_empty' });
+    expect(result.meta.titleCn).toBe('既有标准标题');
+    expect((result.meta as typeof currentMeta).customExt).toEqual({ kept: true });
+    expect(result.meta.standardType).toBe(StandardType.GROUP);
+    expect(result.meta.standardNo).toBe('T/CISA XXXXX—XXXX');
+    expect(result.meta.issuer).toBe('既有发布单位');
+    expect(result.meta.icsCode).toBe('35.240.99');
+    expect(result.meta.ccsCode).toBe('L 70');
+    expect(result.meta.technicalCommittee).toBe('某协会标委会');
+    expect(result.meta.coverDesignation).toBe('中国某协会团体标准');
+    expect(result.meta.sourceTemplateUid).toBe(templateCopy.uid);
+    expect(result.meta.sourceTemplateName).toBe(templateCopy.name);
+    expect(result.meta.coverLayout?.notice?.text).toBe('仅供会员单位使用');
+    expect(result.clearCoverLayout).toBe(false);
+    expect(result.coverLayoutDowngraded).toBe(false);
+    expect(result.standardNoChanged).toBe(true);
+    expect(result.issuerChanged).toBe(false);
+    expect(result.updatedFields).toEqual(
+      expect.arrayContaining(['standardType', 'standardNo', 'icsCode', 'ccsCode', 'technicalCommittee', 'coverDesignation', 'sourceTemplateUid', 'sourceTemplateName', 'coverLayout']),
+    );
+    expect(result.updatedFields).not.toContain('issuer');
+
+    // Deep clone guard
+    templateCopy.coverLayout!.notice!.text = '被改动';
+    expect(result.meta.coverLayout?.notice?.text).toBe('仅供会员单位使用');
+
+    // Official standardNo must be preserved in fill_empty
+    const officialRes = applyTemplateToDocumentMeta(
+      { ...currentMeta, standardNo: 'GB/T 12345—2026' },
+      customGroupTemplate,
+      { metaMode: 'fill_empty' },
+    );
+    expect(officialRes.meta.standardNo).toBe('GB/T 12345—2026');
+    expect(officialRes.standardNoChanged).toBe(false);
+  });
+
+  it('layout_only updates binding, standardType, and coverLayout while clearing stale cross-type coverDesignation', () => {
+    const currentMeta: DocumentMeta = {
+      titleCn: '行业标准草案',
+      standardType: StandardType.INDUSTRY,
+      standardNo: 'HG/T XXXXX—XXXX',
+      issuer: '原发布单位',
+      icsCode: '11.020',
+      coverDesignation: '中华人民共和国机械行业标准',
+      industryName: '机械',
+    };
+    const result = applyTemplateToDocumentMeta(currentMeta, customGroupTemplate, { metaMode: 'layout_only' });
+    expect(result.meta.standardType).toBe(StandardType.GROUP);
+    expect(result.meta.standardNo).toBe('HG/T XXXXX—XXXX');
+    expect(result.meta.issuer).toBe('原发布单位');
+    expect(result.meta.icsCode).toBe('11.020');
+    expect(result.meta.ccsCode).toBeUndefined();
+    expect(result.meta.coverDesignation).toBe('');
+    expect(result.meta.sourceTemplateUid).toBe(customGroupTemplate.uid);
+    expect(result.meta.coverLayout?.backCover?.enabled).toBe(true);
+    expect(result.standardNoChanged).toBe(false);
+    expect(result.issuerChanged).toBe(false);
+  });
+
+  it('overwrite replaces non-empty defaults without overwriting titleCn or official standardNo when template only has stdPrefix', () => {
+    const currentMeta: DocumentMeta = {
+      titleCn: '不可覆盖标题',
+      standardType: StandardType.GROUP,
+      standardNo: 'T/OLD 008—2025',
+      issuer: '旧协会',
+      icsCode: '11.020',
+      applicant: '保留的起草单位',
+      coverDesignation: '旧协会团体标准',
+    };
+    const result = applyTemplateToDocumentMeta(currentMeta, customGroupTemplate, { metaMode: 'overwrite' });
+    expect(result.meta.titleCn).toBe('不可覆盖标题');
+    expect(result.meta.standardNo).toBe('T/OLD 008—2025');
+    expect(result.meta.issuer).toBe('中国某协会');
+    expect(result.meta.icsCode).toBe('35.240.99');
+    expect(result.meta.ccsCode).toBe('L 70');
+    expect(result.meta.applicant).toBe('保留的起草单位');
+    expect(result.meta.coverDesignation).toBe('中国某协会团体标准');
+    expect(result.issuerChanged).toBe(true);
+    expect(result.standardNoChanged).toBe(false);
+  });
+
+  it('switching to builtin default clears coverLayout and keeps empty standardNo empty', () => {
+    const currentMeta: DocumentMeta = {
+      titleCn: '切回默认',
+      standardType: StandardType.GROUP,
+      standardNo: '',
+      coverDesignation: '中国某协会团体标准',
+      coverLayout: customGroupTemplate.coverLayout,
+      sourceTemplateUid: customGroupTemplate.uid,
+      sourceTemplateName: customGroupTemplate.name,
+    };
+    const builtinNational = getBuiltinTemplate('builtin:national')!;
+    const result = applyTemplateToDocumentMeta(currentMeta, builtinNational);
+    expect(result.clearCoverLayout).toBe(true);
+    expect(result.meta.coverLayout).toBeUndefined();
+    expect(result.meta.standardType).toBe(StandardType.NATIONAL);
+    expect(result.meta.standardNo).toBe('');
+    expect(result.meta.coverDesignation).toBe('');
+    expect(result.meta.sourceTemplateUid).toBe(builtinNational.uid);
+    expect(result.meta.sourceTemplateName).toBe(builtinNational.name);
+    expect(result.updatedFields).toContain('coverLayout');
+  });
+
+  it('downgrades replace_mark and removes custom topRightMark for national/guidance templates', () => {
+    const nationalCustomTemplate: StandardTemplate = {
+      ...customGroupTemplate,
+      id: 202,
+      uid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      name: '国标自定义版式模板',
+      baseType: StandardType.NATIONAL,
+      defaultMeta: { stdPrefix: 'GB/T' },
+    };
+    const currentMeta: DocumentMeta = {
+      titleCn: '国标降级测试',
+      standardType: StandardType.NATIONAL,
+      standardNo: 'GB/T XXXXX—XXXX',
+    };
+    const result = applyTemplateToDocumentMeta(currentMeta, nationalCustomTemplate);
+    expect(result.coverLayoutDowngraded).toBe(true);
+    expect(result.meta.coverLayout?.logo?.position).toBe('top_left');
+    expect(result.meta.coverLayout?.topRightMark).toBeUndefined();
+  });
+
+  it('preserves effective cover designations derived from regionName or industryName in fill_empty mode', () => {
+    const localTplWithRegion: StandardTemplate = {
+      id: 301,
+      uid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      name: '浙江地方模板',
+      description: '',
+      baseType: StandardType.LOCAL,
+      defaultStage: DocumentStage.WORKING_DRAFT,
+      defaultMeta: { regionName: '浙江省' },
+      content: { type: 'doc', content: [] },
+      source: 'human',
+      readonly: false,
+      revision: 1,
+    };
+    const localTplWithDesignation: StandardTemplate = {
+      ...localTplWithRegion,
+      id: 302,
+      uid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccd',
+      defaultMeta: { coverDesignation: '浙江省地方标准' },
+    };
+    const industryTpl: StandardTemplate = {
+      id: 303,
+      uid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      name: '电子行业模板',
+      description: '',
+      baseType: StandardType.INDUSTRY,
+      defaultStage: DocumentStage.WORKING_DRAFT,
+      defaultMeta: { industryName: '电子' },
+      content: { type: 'doc', content: [] },
+      source: 'human',
+      readonly: false,
+      revision: 1,
+    };
+
+    // 1. Same-type local doc with regionName only + template regionName or coverDesignation
+    for (const tpl of [localTplWithRegion, localTplWithDesignation]) {
+      const localRes = applyTemplateToDocumentMeta(
+        {
+          titleCn: '江苏地方标准',
+          standardType: StandardType.LOCAL,
+          regionName: '江苏省',
+        },
+        tpl,
+        { metaMode: 'fill_empty' },
+      );
+      expect(localRes.meta.regionName).toBe('江苏省');
+      expect(localRes.meta.coverDesignation).toBeUndefined();
+      expect(getCoverDesignation(localRes.meta)).toBe('江苏省地方标准');
+      expect(localRes.updatedFields).not.toContain('regionName');
+      expect(localRes.updatedFields).not.toContain('coverDesignation');
+    }
+
+    // 2. Same-type industry doc with industryName only + template industryName
+    const industryRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '机械行业标准',
+        standardType: StandardType.INDUSTRY,
+        industryName: '机械',
+      },
+      industryTpl,
+      { metaMode: 'fill_empty' },
+    );
+    expect(industryRes.meta.industryName).toBe('机械');
+    expect(industryRes.meta.coverDesignation).toBeUndefined();
+    expect(getCoverDesignation(industryRes.meta)).toBe('中华人民共和国机械行业标准');
+    expect(industryRes.updatedFields).not.toContain('industryName');
+    expect(industryRes.updatedFields).not.toContain('coverDesignation');
+
+    // 3. Same-type local doc with explicit coverDesignation and empty regionName -> do not inject conflicting regionName
+    const explicitLocalRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '江苏地方标准',
+        standardType: StandardType.LOCAL,
+        coverDesignation: '江苏省地方标准',
+      },
+      localTplWithRegion,
+      { metaMode: 'fill_empty' },
+    );
+    expect(explicitLocalRes.meta.regionName).toBeUndefined();
+    expect(explicitLocalRes.meta.coverDesignation).toBe('江苏省地方标准');
+    expect(getCoverDesignation(explicitLocalRes.meta)).toBe('江苏省地方标准');
+
+    // 4. Same-type local doc with neither regionName nor coverDesignation -> fill both
+    const emptyLocalRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '待定地方标准',
+        standardType: StandardType.LOCAL,
+      },
+      localTplWithRegion,
+      { metaMode: 'fill_empty' },
+    );
+    expect(emptyLocalRes.meta.regionName).toBe('浙江省');
+    expect(emptyLocalRes.meta.coverDesignation).toBe('浙江省地方标准');
+    expect(getCoverDesignation(emptyLocalRes.meta)).toBe('浙江省地方标准');
+
+    // 5. Cross-type doc carrying target regionName -> preserve regionName and clear stale coverDesignation
+    const crossTypeRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '切换类别地方标准',
+        standardType: StandardType.GROUP,
+        coverDesignation: '旧协会团体标准',
+        regionName: '江苏省',
+      },
+      localTplWithRegion,
+      { metaMode: 'fill_empty' },
+    );
+    expect(crossTypeRes.meta.standardType).toBe(StandardType.LOCAL);
+    expect(crossTypeRes.meta.regionName).toBe('江苏省');
+    expect(crossTypeRes.meta.coverDesignation).toBe('');
+    expect(getCoverDesignation(crossTypeRes.meta)).toBe('江苏省地方标准');
+
+    // 6. overwrite mode still replaces regionName and coverDesignation
+    const overwriteLocalRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '覆盖地方标准',
+        standardType: StandardType.LOCAL,
+        regionName: '江苏省',
+      },
+      localTplWithRegion,
+      { metaMode: 'overwrite' },
+    );
+    expect(overwriteLocalRes.meta.regionName).toBe('浙江省');
+    expect(overwriteLocalRes.meta.coverDesignation).toBe('浙江省地方标准');
+    expect(getCoverDesignation(overwriteLocalRes.meta)).toBe('浙江省地方标准');
+  });
+});
+
