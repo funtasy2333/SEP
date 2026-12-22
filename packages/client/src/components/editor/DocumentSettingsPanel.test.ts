@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { createApp, h, nextTick, ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus, { ElMessage } from 'element-plus'
 import { expect, it, vi } from 'vitest'
+import { DocumentStage, StandardType, type StandardTemplate } from '@ses/shared'
+import { templateApi } from '@/api/template'
 import DocumentSettingsPanel from './DocumentSettingsPanel.vue'
 import type { DocumentSettingsDraft } from '@/utils/documentSettings'
 
@@ -89,15 +92,20 @@ it('文件设置通过真实类别选项切换并保留各类型名称，指导�
     await nextTick()
   }
   const selectType = async (name: string) => {
-    const selector = root.querySelector<HTMLElement>('#settings-basic .el-select__wrapper')!
-    expect(selector).not.toBeNull()
-    selector.click()
+    const trigger = root.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-trigger"]')!
+    expect(trigger).not.toBeNull()
+    trigger.click()
     await settle()
-    const option = [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')]
-      .find((item) => item.textContent?.includes(name))!
+    const option = [...document.querySelectorAll<HTMLButtonElement>('.stp-type-item')]
+      .find((item) => item.querySelector('.stp-type-name')?.textContent?.trim() === name)!
     expect(option).not.toBeNull()
     option.click()
     await settle()
+    const defaultOpt = document.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-default-option"]')
+    if (defaultOpt) {
+      defaultOpt.click()
+      await settle()
+    }
   }
   const setDesignation = async (value: string) => {
     const input = root.querySelector<HTMLInputElement>('input[aria-label="标准类型名称"]')!
@@ -476,6 +484,253 @@ it('支持 ICS/CCS 列表选择与 [年]-[月]-[日] 日期分段录入、非法
     warnSpy.mockRestore()
     await nextTick()
     app.unmount()
+    root.remove()
+  }
+})
+
+it('支持绑定模板与封面版式角标展示、已删除模板告警、实时切换 metaMode、降级警告与切回默认清除版式', async () => {
+  const logoUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  const groupCustomTpl: StandardTemplate = {
+    id: 51,
+    uid: '51111111-1111-4111-8111-111111111151',
+    name: '定制协会团体模板',
+    description: '',
+    baseType: StandardType.GROUP,
+    defaultStage: DocumentStage.WORKING_DRAFT,
+    defaultMeta: {
+      stdPrefix: 'T/ASSOC',
+      issuer: '模板协会',
+      icsCode: '35.240.99',
+      proposer: '模板提出机构',
+    },
+    coverLayout: {
+      logo: { dataUrl: logoUrl, position: 'top_left', widthMm: 22, heightMm: 10 },
+      notice: { text: '协会专属声明', position: 'above_dates' },
+      backCover: { enabled: true, title: '封底' },
+      watermark: { enabled: true, kind: 'text', frequency: 'every' },
+    },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+  const nationalDowngradeTpl: StandardTemplate = {
+    id: 52,
+    uid: '52222222-2222-4222-8222-222222222252',
+    name: '国标徽标降级模板',
+    description: '',
+    baseType: StandardType.NATIONAL,
+    defaultStage: DocumentStage.WORKING_DRAFT,
+    defaultMeta: { stdPrefix: 'GB/T' },
+    coverLayout: {
+      logo: { dataUrl: logoUrl, position: 'replace_mark', widthMm: 24, heightMm: 12 },
+    },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+
+  const warnSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: vi.fn() }) as never)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const draft = ref<DocumentSettingsDraft>({
+    standardType: 'group',
+    stage: 'review_draft',
+    titleCn: '不可修改的中文名称',
+    titleEn: '',
+    standardNo: 'GB/T XXXXX—XXXX',
+    icsCode: '',
+    ccsCode: '',
+    issuer: '已有发布单位',
+    applicant: '',
+    proposer: '',
+    technicalCommittee: '',
+    replaces: '',
+    consistency: '',
+    publishDate: '',
+    implementDate: '',
+    filingNo: '',
+    industryName: '',
+    regionName: '',
+    coverDesignation: '',
+    sourceTemplateUid: 'missing-deleted-tpl-uid',
+    sourceTemplateName: '已删历史模板',
+    coverLayout: {
+      notice: { text: '历史声明保留', position: 'above_dates' },
+    },
+  })
+  const dirty = ref(false)
+  const app = createApp({
+    setup: () => () => h(DocumentSettingsPanel, {
+      draft: draft.value,
+      dirty: dirty.value,
+      saving: false,
+      saveError: false,
+      templates: [groupCustomTpl, nationalDowngradeTpl],
+    }),
+  })
+  app.use(ElementPlus).mount(root)
+  const settle = async () => {
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    await nextTick()
+  }
+
+  try {
+    await settle()
+    // 1. Deleted bound template warning & cover preview layout badges
+    const trigger = root.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-trigger"]')!
+    expect(trigger.textContent).toContain('原模板已删除')
+    expect(root.querySelector('[data-testid="settings-missing-template-hint"]')?.textContent).toContain('已删历史模板')
+    expect(root.querySelector('[data-testid="settings-cover-layout-badges"]')?.textContent).toContain('含声明')
+
+    // 2. Apply custom group template -> default fill_empty + metaMode radio visible
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-type-group"]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-tpl-51"]')!.click()
+    dirty.value = true
+    await settle()
+
+    expect(trigger.textContent).toContain('定制协会团体模板')
+    expect(root.querySelector('[data-testid="settings-missing-template-hint"]')).toBeNull()
+    expect(root.querySelector('[data-testid="settings-template-meta-mode"]')).not.toBeNull()
+    expect(root.querySelector('[data-testid="settings-cover-layout-badges"]')?.textContent).toContain('含封底')
+    expect(root.querySelector('[data-testid="settings-cover-layout-badges"]')?.textContent).toContain('含水印')
+    expect(draft.value).toMatchObject({
+      titleCn: '不可修改的中文名称',
+      stage: 'review_draft',
+      standardNo: 'T/ASSOC XXXXX—XXXX',
+      issuer: '已有发布单位',
+      icsCode: '35.240.99',
+      proposer: '模板提出机构',
+    })
+
+    // 3. Toggle metaMode: layout_only -> overwrite -> fill_empty without leaking stale fields
+    const clickMode = async (mode: 'fill_empty' | 'layout_only' | 'overwrite') => {
+      const radio = root.querySelector<HTMLElement>(`[data-testid="settings-meta-mode-${mode}"]`)!
+      const input = radio.querySelector<HTMLInputElement>('input') ?? radio
+      input.click()
+      await settle()
+    }
+    await clickMode('layout_only')
+    expect(draft.value).toMatchObject({
+      standardNo: 'GB/T XXXXX—XXXX',
+      issuer: '已有发布单位',
+      icsCode: '',
+      proposer: '',
+    })
+    await clickMode('overwrite')
+    expect(draft.value).toMatchObject({
+      titleCn: '不可修改的中文名称',
+      standardNo: 'T/ASSOC XXXXX—XXXX',
+      issuer: '模板协会',
+      icsCode: '35.240.99',
+      proposer: '模板提出机构',
+    })
+    await clickMode('fill_empty')
+    expect(draft.value).toMatchObject({
+      titleCn: '不可修改的中文名称',
+      standardNo: 'T/ASSOC XXXXX—XXXX',
+      issuer: '已有发布单位',
+      icsCode: '35.240.99',
+      proposer: '模板提出机构',
+    })
+
+    // 4. Applying national template with replace_mark triggers downgrade warning
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-type-national"]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-tpl-52"]')!.click()
+    await settle()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(draft.value.coverLayout?.logo?.position).toBe('top_left')
+
+    // 5. Reverting to builtin default clears coverLayout and binds builtin uid/name
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-type-national"]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-default-option"]')!.click()
+    await settle()
+    expect(draft.value.coverLayout).toBeUndefined()
+    expect(draft.value.sourceTemplateUid).toBe('00000000-0000-4000-8000-000000000001')
+    expect(draft.value.sourceTemplateName).toBe('国家标准模板')
+    expect(root.querySelector('[data-testid="settings-cover-layout-badges"]')).toBeNull()
+  } finally {
+    warnSpy.mockRestore()
+    await nextTick()
+    app.unmount()
+    root.remove()
+  }
+})
+
+it('在存在 Pinia 且未传 templates prop 时自动调用 templateApi.list 并管理 SSE 订阅生命周期', async () => {
+  const closed = vi.fn()
+  const instances: Array<{ url: string; close: () => void }> = []
+  class FakeEventSource {
+    url: string
+    onopen: (() => void) | null = null
+    onerror: (() => void) | null = null
+    addEventListener = vi.fn()
+    close = () => { closed() }
+    constructor(url: string) {
+      this.url = url
+      instances.push(this)
+    }
+  }
+  vi.stubGlobal('EventSource', FakeEventSource)
+  const listSpy = vi.spyOn(templateApi, 'list').mockResolvedValue({ data: [] } as never)
+
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({
+    setup: () => () => h(DocumentSettingsPanel, {
+      draft: {
+        standardType: 'national',
+        stage: 'working_draft',
+        titleCn: '生命周期测试',
+        titleEn: '',
+        standardNo: '',
+        icsCode: '',
+        ccsCode: '',
+        issuer: '',
+        applicant: '',
+        proposer: '',
+        technicalCommittee: '',
+        replaces: '',
+        consistency: '',
+        publishDate: '',
+        implementDate: '',
+        filingNo: '',
+        industryName: '',
+        regionName: '',
+        coverDesignation: '',
+      },
+      dirty: false,
+      saving: false,
+      saveError: false,
+    }),
+  })
+  app.use(pinia).use(ElementPlus).mount(root)
+  await nextTick()
+  await nextTick()
+
+  try {
+    expect(listSpy).toHaveBeenCalledTimes(1)
+    expect(instances).toHaveLength(1)
+    expect(closed).not.toHaveBeenCalled()
+    app.unmount()
+    expect(closed).toHaveBeenCalledTimes(1)
+  } finally {
+    listSpy.mockRestore()
+    vi.unstubAllGlobals()
     root.remove()
   }
 })

@@ -60,6 +60,17 @@
                 <span><small>ICS</small>{{ draft.icsCode.trim() || '—' }}</span>
                 <span><small>CCS</small>{{ draft.ccsCode.trim() || '—' }}</span>
               </div>
+              <div v-if="hasDraftCoverLayout" class="preview-layout-badges" data-testid="settings-cover-layout-badges">
+                <img
+                  v-if="draft.coverLayout?.logo?.dataUrl"
+                  :src="draft.coverLayout.logo.dataUrl"
+                  alt="封面徽标"
+                  class="preview-layout-logo"
+                />
+                <span v-if="draft.coverLayout?.notice?.text?.trim()" class="preview-layout-badge">含声明</span>
+                <span v-if="draft.coverLayout?.backCover?.enabled" class="preview-layout-badge">含封底</span>
+                <span v-if="draft.coverLayout?.watermark?.enabled" class="preview-layout-badge">含水印</span>
+              </div>
             </div>
           </div>
         </section>
@@ -72,19 +83,49 @@
               <span class="card-icon"><el-icon><CollectionTag /></el-icon></span>
             </header>
             <div class="field-grid">
-              <el-form-item label="标准类别" class="field-span-2">
-                <el-select :model-value="draft.standardType" :disabled="saving" class="full-width" aria-label="标准类别" @update:model-value="onStandardTypeUpdate">
-                  <el-option
-                    v-if="!knownTypes.has(draft.standardType)"
-                    :label="`未知旧类型（${draft.standardType || '空值'}）`"
-                    :value="draft.standardType"
-                    disabled
-                  />
-                  <el-option v-for="type in TYPE_DEFS" :key="type.id" :label="type.name" :value="type.id">
-                    <span class="type-option"><i>{{ type.glyph }}</i><span>{{ type.name }}</span><small>{{ type.code }}</small></span>
-                  </el-option>
-                </el-select>
+              <el-form-item label="标准类别与模板" class="field-span-2">
+                <StandardTemplatePicker
+                  :standard-type="draft.standardType"
+                  :template-id="draft.sourceTemplateUid"
+                  :template-name="draft.sourceTemplateName"
+                  :templates="availableTemplates"
+                  :loading="!templatesLoaded"
+                  mode="settings"
+                  :has-active-custom-layout="hasDraftCoverLayout"
+                  :disabled="saving"
+                  aria-label="标准类别与模板"
+                  test-id="settings-template-picker"
+                  @select="onTemplateSelect"
+                />
                 <div v-if="!knownTypes.has(draft.standardType)" class="field-hint">当前值「{{ draft.standardType || '空值' }}」来自旧文档，已原样保留；选择受支持类型后才会更新。</div>
+                <div
+                  v-if="isMissingBoundTemplate"
+                  class="field-hint is-warning"
+                  data-testid="settings-missing-template-hint"
+                >
+                  原绑定模板「{{ draft.sourceTemplateName || draft.sourceTemplateUid }}」已从模板库删除，当前封面版式仍保留；可重新选择模板或切回默认模板。
+                </div>
+                <div
+                  v-if="showMetaModeSelector"
+                  class="template-meta-mode"
+                  data-testid="settings-template-meta-mode"
+                >
+                  <div class="template-meta-mode-head">
+                    <span class="template-meta-mode-label">预设元信息</span>
+                    <el-radio-group
+                      :model-value="templateMetaMode"
+                      size="small"
+                      :disabled="saving"
+                      aria-label="预设元信息合并方式"
+                      @update:model-value="onMetaModeChange"
+                    >
+                      <el-radio value="fill_empty" data-testid="settings-meta-mode-fill_empty">仅补全空字段（推荐）</el-radio>
+                      <el-radio value="layout_only" data-testid="settings-meta-mode-layout_only">仅套用版式</el-radio>
+                      <el-radio value="overwrite" data-testid="settings-meta-mode-overwrite">用模板覆盖非空预设</el-radio>
+                    </el-radio-group>
+                  </div>
+                  <div class="template-meta-mode-note">不修改标准中文名称、前言和正文；点击「保存设置」后生效。</div>
+                </div>
               </el-form-item>
 
               <StandardTypeNameInput
@@ -254,33 +295,56 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { getActivePinia } from 'pinia'
 import { ElMessage } from 'element-plus'
 import {
   ArrowRight, Calendar, CircleCheckFilled, CircleCloseFilled, CollectionTag,
   Grid, InfoFilled, OfficeBuilding, Select, Setting,
 } from '@element-plus/icons-vue'
 import {
-  buildCoverDesignation, downgradeCoverLayoutForStandardType, getCoverDesignation, getCoverDesignationName, getCoverDesignationParts, isPublishAfterImplement, metadataLines,
+  BUILTIN_TEMPLATES, STANDARD_NO_PLACEHOLDER, STANDARD_TYPE_PREFIXES,
+  buildCoverDesignation, getBuiltinTemplate, getCoverDesignation, getCoverDesignationName,
+  getCoverDesignationParts, hasActiveCoverLayout, hasConfigurableTemplateDefaultMeta,
+  isPlaceholderStandardNo, isPublishAfterImplement, metadataLines,
+  type ApplyTemplateMetaMode, type StandardTemplate, type StandardType,
 } from '@ses/shared'
 import { STAGES, STAGE_LABELS, STAGE_SHORT, TYPE_DEFS, TYPE_LABELS } from '@/constants/standards'
 import StandardClassificationSelect from '@/components/StandardClassificationSelect.vue'
 import StandardDateInput, { type DateInputValidationState } from '@/components/StandardDateInput.vue'
+import StandardTemplatePicker from '@/components/StandardTemplatePicker.vue'
 import StandardTypeNameInput from '@/components/StandardTypeNameInput.vue'
 import { useCoverDesignationDraft } from '@/composables/useCoverDesignationDraft'
-import type { DocumentSettingsDraft } from '@/utils/documentSettings'
+import { useTemplateStore } from '@/stores/template'
+import {
+  applyTemplateToSettingsDraft,
+  cloneDocumentSettingsDraft,
+  DOCUMENT_SETTINGS_FIELDS,
+  type DocumentSettingsDraft,
+} from '@/utils/documentSettings'
 
 const props = defineProps<{
   draft: DocumentSettingsDraft
   dirty: boolean
   saving: boolean
   saveError: boolean
+  templates?: readonly StandardTemplate[]
 }>()
 
 const emit = defineEmits<{
   (event: 'save'): void
   (event: 'reset'): void
 }>()
+
+const templateStore = getActivePinia() ? useTemplateStore() : null
+const templatesLoaded = ref(Boolean(props.templates) || !templateStore || templateStore.templates.length > 0)
+let stopTemplateSync: (() => void) | null = null
+
+const availableTemplates = computed<readonly StandardTemplate[]>(() => {
+  if (props.templates !== undefined) return props.templates.length > 0 ? props.templates : BUILTIN_TEMPLATES
+  if (templateStore && templateStore.templates.length > 0) return templateStore.templates
+  return BUILTIN_TEMPLATES
+})
 
 const sections = [
   { id: 'settings-basic', number: '01', label: '基础信息' },
@@ -295,6 +359,42 @@ const knownTypes = new Set<string>(TYPE_DEFS.map((type) => type.id))
 const knownStages = new Set<string>(STAGES)
 const previewStandardNumbers = computed(() => metadataLines(props.draft.standardNo))
 const previewIssuers = computed(() => metadataLines(props.draft.issuer))
+const hasDraftCoverLayout = computed(() => hasActiveCoverLayout(props.draft.coverLayout))
+const boundSourceUid = computed(() => props.draft.sourceTemplateUid?.trim() ?? '')
+const matchedBoundTemplate = computed(() => {
+  if (!boundSourceUid.value || getBuiltinTemplate(boundSourceUid.value)) return undefined
+  const key = boundSourceUid.value
+  const keyLower = key.toLowerCase()
+  return availableTemplates.value.find(
+    (tpl) => !tpl.readonly && (tpl.uid.toLowerCase() === keyLower || String(tpl.id) === key),
+  )
+})
+const isMissingBoundTemplate = computed(() => (
+  templatesLoaded.value
+  && knownTypes.has(props.draft.standardType)
+  && Boolean(boundSourceUid.value)
+  && !getBuiltinTemplate(boundSourceUid.value)
+  && !matchedBoundTemplate.value
+))
+
+const pendingTemplate = ref<StandardTemplate | null>(null)
+const preTemplateSnapshot = ref<DocumentSettingsDraft | null>(null)
+const templateMetaMode = ref<ApplyTemplateMetaMode>('fill_empty')
+const showMetaModeSelector = computed(() => (
+  Boolean(pendingTemplate.value && hasConfigurableTemplateDefaultMeta(pendingTemplate.value))
+))
+
+function resetPendingTemplateState() {
+  pendingTemplate.value = null
+  preTemplateSnapshot.value = null
+  templateMetaMode.value = 'fill_empty'
+}
+
+watch(() => props.draft, resetPendingTemplateState)
+watch(() => props.dirty, (dirty) => {
+  if (!dirty) resetPendingTemplateState()
+})
+
 const supportsCustomCoverDesignation = computed(() => getCoverDesignationParts(props.draft.standardType) !== undefined)
 const designationDraft = useCoverDesignationDraft({
   getDraft: () => props.draft,
@@ -353,12 +453,65 @@ function scrollToSection(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-function onStandardTypeUpdate(type: string) {
-  designationDraft.changeType(type)
-  const { coverLayout, downgraded } = downgradeCoverLayoutForStandardType(props.draft.coverLayout, type)
-  if (downgraded) {
-    props.draft.coverLayout = coverLayout
+function applyPendingTemplate(template: StandardTemplate, mode: ApplyTemplateMetaMode) {
+  const base: DocumentSettingsDraft = {
+    ...(preTemplateSnapshot.value ?? cloneDocumentSettingsDraft(props.draft)),
+    titleCn: props.draft.titleCn,
+    stage: props.draft.stage,
+  }
+  const result = applyTemplateToSettingsDraft(base, template, mode)
+  designationDraft.changeType(result.draft.standardType)
+  const mutableDraft = props.draft as unknown as Record<string, unknown>
+  for (const key of DOCUMENT_SETTINGS_FIELDS) {
+    mutableDraft[key] = result.draft[key]
+  }
+  if (result.draft.coverLayout) {
+    props.draft.coverLayout = result.draft.coverLayout
+  } else {
+    delete props.draft.coverLayout
+  }
+  if (result.coverLayoutDowngraded) {
     ElMessage.warning('国家标准和指导性技术文件禁止修改或替换右上角标志，已自动恢复默认标志并将徽标位置调整为左上角。')
+  }
+}
+
+function onTemplateSelect(payload: {
+  standardType: StandardType
+  template: StandardTemplate
+  isCustom: boolean
+}) {
+  if (payload.isCustom) {
+    if (!preTemplateSnapshot.value) {
+      preTemplateSnapshot.value = cloneDocumentSettingsDraft(props.draft)
+    }
+    pendingTemplate.value = payload.template
+    templateMetaMode.value = 'fill_empty'
+    applyPendingTemplate(payload.template, 'fill_empty')
+    return
+  }
+  const prevType = props.draft.standardType
+  const hadBindingOrLayout = Boolean(props.draft.sourceTemplateUid?.trim() || props.draft.coverLayout)
+  resetPendingTemplateState()
+  designationDraft.changeType(payload.standardType)
+  if (hadBindingOrLayout) {
+    props.draft.sourceTemplateUid = payload.template.uid
+    props.draft.sourceTemplateName = payload.template.name
+    delete props.draft.coverLayout
+  }
+  if (
+    prevType !== payload.standardType
+    && props.draft.standardNo.trim() !== ''
+    && isPlaceholderStandardNo(props.draft.standardNo)
+  ) {
+    props.draft.standardNo = `${STANDARD_TYPE_PREFIXES[payload.standardType]} ${STANDARD_NO_PLACEHOLDER}`
+  }
+}
+
+function onMetaModeChange(val: string | number | boolean | undefined) {
+  if (val !== 'fill_empty' && val !== 'layout_only' && val !== 'overwrite') return
+  templateMetaMode.value = val
+  if (pendingTemplate.value) {
+    applyPendingTemplate(pendingTemplate.value, val)
   }
 }
 
@@ -400,6 +553,12 @@ function refreshSectionObserver(): void {
 }
 
 onMounted(() => {
+  if (templateStore && !props.templates) {
+    stopTemplateSync = templateStore.startEventSync()
+    void templateStore.fetchTemplates()
+      .catch(() => undefined)
+      .finally(() => { templatesLoaded.value = true })
+  }
   const scrollContainer = scrollContainerRef.value
   const page = pageRef.value
   if (!scrollContainer || !page || typeof IntersectionObserver === 'undefined') return
@@ -414,6 +573,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopTemplateSync?.()
+  stopTemplateSync = null
   mobileQuery?.removeEventListener('change', refreshSectionObserver)
   mobileQuery = null
   resizeObserver?.disconnect()
@@ -475,6 +636,9 @@ onBeforeUnmount(() => {
 .preview-classification { display: flex; gap: 14px; color: var(--ses-ink-2); font: 10px var(--ses-font-mono); }
 .preview-classification span { display: grid; gap: 2px; max-width: 100px; overflow-wrap: anywhere; }
 .preview-classification small { color: var(--ses-ink-4); font: 600 8px var(--ses-font-mono); letter-spacing: .08em; }
+.preview-layout-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 5px; }
+.preview-layout-logo { width: 26px; height: 18px; object-fit: contain; border: 1px solid var(--ses-line); border-radius: 4px; background: var(--ses-surface); padding: 1px; }
+.preview-layout-badge { padding: 2px 6px; border-radius: 4px; background: var(--ses-accent-soft); color: var(--ses-accent); font-size: 9.5px; font-weight: 600; }
 .settings-form { padding-bottom: 18px; }
 .settings-card { padding: 0 19px 17px; scroll-margin-top: 16px; }
 .card-heading { display: flex; align-items: center; gap: 12px; padding: 16px 0 14px; border-bottom: 1px solid var(--ses-line); }
@@ -486,10 +650,13 @@ onBeforeUnmount(() => {
 .field-span-2 { grid-column: 1 / -1; }
 .full-width { width: 100%; }
 .field-hint { margin-top: 3px; color: var(--ses-ink-4); font-size: 10px; line-height: 1.5; }
+.field-hint.is-warning { color: var(--ses-warn); }
+.template-meta-mode { margin-top: 8px; padding: 9px 12px; border: 1px solid var(--ses-line); border-radius: 8px; background: var(--ses-surface-2); }
+.template-meta-mode-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.template-meta-mode-label { color: var(--ses-ink-2); font-size: 11px; font-weight: 600; }
+.template-meta-mode-note { margin-top: 4px; color: var(--ses-ink-4); font-size: 10px; line-height: 1.45; }
 .date-order-warning { margin: -2px 0 12px; padding: 8px 11px; border: 1px solid color-mix(in oklch, var(--ses-warn) 45%, var(--ses-line)); border-radius: 7px; background: color-mix(in oklch, var(--ses-warn) 8%, var(--ses-surface)); color: var(--ses-warn); font-size: 11px; line-height: 1.5; }
-.type-option { display: flex; align-items: center; gap: 8px; }
-.type-option i { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: var(--ses-accent-soft); color: var(--ses-accent); font-style: normal; font-size: 10px; }
-.type-option small, .stage-option small { margin-left: auto; color: var(--ses-ink-4); font: 10px var(--ses-font-mono); }
+.stage-option small { margin-left: auto; color: var(--ses-ink-4); font: 10px var(--ses-font-mono); }
 .stage-option { display: flex; align-items: center; gap: 7px; }
 .stage-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ses-accent); }
 .stage-dot.published { background: var(--ses-ok); }

@@ -432,7 +432,7 @@ describe('MCP 工具', () => {
       expect(outputPath.description).not.toContain('这个绝对路径');
     });
 
-    it('listTools：恰好 15 个工具，名称不带前缀', async () => {
+    it('listTools：恰好 16 个工具，名称不带前缀', async () => {
       const { tools } = await mcp.client.listTools();
       expect(tools.map((tool) => tool.name)).toEqual([
         'list_documents',
@@ -450,6 +450,7 @@ describe('MCP 工具', () => {
         'create_template',
         'update_template',
         'apply_template_operations',
+        'apply_template',
       ]);
     });
 
@@ -501,6 +502,11 @@ describe('MCP 工具', () => {
         openWorldHint: false,
       });
       expect(byName.update_template.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      });
+      expect(byName.apply_template.annotations).toEqual({
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
@@ -1864,6 +1870,157 @@ describe('MCP 工具', () => {
       expect(storedDoc.meta.standardType).toBe('group');
       expect(storedDoc.meta.standardNo).toBe('T/AGENT 008—2026');
       expect(storedDoc.meta.coverLayout?.logo?.position).toBe('replace_mark');
+    });
+
+    it('支持 list_templates → get_document_metadata → apply_template → export_document 闭环（默认开放、含冲突/归档/404 与 SSE ai 事件）', async () => {
+      const png =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const customTpl = await mcp.call('create_template', {
+        name: 'MCP 团体模板',
+        baseType: 'group',
+        defaultMeta: {
+          stdPrefix: 'T/MCP',
+          issuer: 'MCP 测试协会',
+          icsCode: '35.240.99',
+        },
+        coverLayout: {
+          logo: { dataUrl: png, position: 'replace_mark', widthMm: 30, heightMm: 15 },
+          notice: { text: 'MCP 专属声明', position: 'above_dates' },
+          backCover: { enabled: true, copyrightNotice: '© 2026 MCP 协会' },
+        },
+      });
+      expect(customTpl.isError).toBe(false);
+
+      const createdDoc = await mcp.call('create_document', {
+        titleCn: 'MCP 已有标准文档',
+        standardType: 'national',
+      });
+      expect(createdDoc.isError).toBe(false);
+      const docId = createdDoc.body.documentId as number;
+
+      const events: Array<{ documentId: number; revision: number; source: string; client?: string }> = [];
+      const sub = t.events.events(docId).subscribe((ev) => {
+        events.push(ev);
+      });
+
+      try {
+        const listed = await mcp.call('list_templates', {});
+        const matched = (listed.body.templates as Array<{ id: number | string; uid: string }>)
+          .find((item) => item.id === customTpl.body.templateId)!;
+        expect(matched).toBeDefined();
+
+        const beforeMeta = await mcp.call('get_document_metadata', { documentId: docId });
+        expect(beforeMeta.isError).toBe(false);
+        expect(beforeMeta.body.revision).toBe(0);
+
+        // Apply custom template by UUID (default open, does NOT require SES_MCP_ALLOW_METADATA_WRITE)
+        const applied = await mcp.call('apply_template', {
+          documentId: docId,
+          baseRevision: beforeMeta.body.revision,
+          templateId: matched.uid,
+          metaMode: 'fill_empty',
+        });
+        expect(applied.isError).toBe(false);
+        expect(applied.body).toMatchObject({
+          documentId: docId,
+          revision: 1,
+          title: 'MCP 已有标准文档',
+          appliedTemplate: {
+            id: matched.id,
+            uid: matched.uid,
+            name: 'MCP 团体模板',
+            baseType: 'group',
+            readonly: false,
+          },
+        });
+        expect(applied.body.meta.standardNo).toBe('T/MCP XXXXX—XXXX');
+        expect(applied.body.meta.issuer).toBe('MCP 测试协会');
+        expect(applied.body.meta.coverLayout.notice.text).toBe('MCP 专属声明');
+        expect(events.some((ev) => ev.revision === 1 && ev.source === 'ai')).toBe(true);
+
+        // Export DOCX & verify custom layout is applied
+        const docxExport = await mcp.call('export_document', {
+          documentId: docId,
+          format: 'docx',
+        });
+        expect(docxExport.isError).toBe(false);
+        const docxRes = await t.http
+          .get(`/api/documents/${docId}/export/docx`)
+          .buffer(true)
+          .parse((res, cb) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () => cb(null, Buffer.concat(chunks)));
+          })
+          .expect(200);
+        const { readZipEntries } = await import('../export/__fixtures__/read-zip');
+        const entriesWithLayout = readZipEntries(docxRes.body as Buffer);
+        const xmlWithLayout = entriesWithLayout.get('word/document.xml')!.toString('utf8');
+        expect(xmlWithLayout).toContain('MCP 专属声明');
+        expect(xmlWithLayout).toContain('© 2026 MCP 协会');
+
+        // Stale baseRevision -> 409
+        const conflict = await mcp.call('apply_template', {
+          documentId: docId,
+          baseRevision: 0,
+          templateId: matched.id,
+        });
+        expect(conflict.isError).toBe(true);
+        expect(conflict.body.status).toBe(409);
+        expect(conflict.body.revision).toBe(1);
+
+        // Missing template -> 404
+        const missingTpl = await mcp.call('apply_template', {
+          documentId: docId,
+          baseRevision: 1,
+          templateId: 'does-not-exist',
+        });
+        expect(missingTpl.isError).toBe(true);
+        expect(missingTpl.body.status).toBe(404);
+
+        // Revert to builtin:group -> clears coverLayout with NO residue
+        const reverted = await mcp.call('apply_template', {
+          documentId: docId,
+          baseRevision: 1,
+          templateId: 'builtin:group',
+        });
+        expect(reverted.isError).toBe(false);
+        expect(reverted.body.revision).toBe(2);
+        expect(reverted.body.meta.coverLayout).toBeUndefined();
+
+        const htmlExport = await mcp.call('export_document', {
+          documentId: docId,
+          format: 'html',
+        });
+        expect(htmlExport.isError).toBe(false);
+
+        const docxAfterRes = await t.http
+          .get(`/api/documents/${docId}/export/docx`)
+          .buffer(true)
+          .parse((res, cb) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () => cb(null, Buffer.concat(chunks)));
+          })
+          .expect(200);
+        const entriesAfter = readZipEntries(docxAfterRes.body as Buffer);
+        const xmlAfter = entriesAfter.get('word/document.xml')!.toString('utf8');
+        expect(xmlAfter).not.toContain('MCP 专属声明');
+        expect(xmlAfter).not.toContain('© 2026 MCP 协会');
+
+        // Archived document -> 409 document-archived
+        await t.documents.setArchived(docId, true);
+        const archivedErr = await mcp.call('apply_template', {
+          documentId: docId,
+          baseRevision: 3,
+          templateId: matched.id,
+        });
+        expect(archivedErr.isError).toBe(true);
+        expect(archivedErr.body.status).toBe(409);
+        expect(archivedErr.body.code).toBe('document-archived');
+      } finally {
+        sub.unsubscribe();
+      }
     });
   });
 

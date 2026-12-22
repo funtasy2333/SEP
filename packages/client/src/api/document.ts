@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { DocumentMeta } from '@ses/shared'
+import type { ApplyTemplateMetaMode, DocumentMeta } from '@ses/shared'
 
 const api = axios.create({
   baseURL: '/api',
@@ -163,6 +163,12 @@ export const documentApi = {
   /** 与当前 revision 不一致时服务端返回 409（响应体含最新 revision），缺少 baseRevision 返回 428 */
   update(id: number, data: DocumentUpdateData) {
     return api.put<DocumentData>(`/documents/${id}`, data)
+  },
+  applyTemplate(
+    id: number,
+    data: { baseRevision: number; templateId: string | number; metaMode?: ApplyTemplateMetaMode },
+  ) {
+    return api.post(`/documents/${id}/apply-template`, data)
   },
   delete(id: number) {
     return api.delete(`/documents/${id}`)

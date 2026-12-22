@@ -27,11 +27,20 @@ it('实际表单提交新增两字段和单位，重新打开不沿用上一份�
     await nextTick()
   }
   const selectType = async (name: string) => {
-    const button = [...document.querySelectorAll<HTMLButtonElement>('.type-radio')]
-      .find((item) => item.querySelector('.info-title')?.textContent?.trim() === name)!
-    expect(button).not.toBeNull()
-    button.click()
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-trigger"]')!
+    expect(trigger).not.toBeNull()
+    trigger.click()
     await settle()
+    const option = [...document.querySelectorAll<HTMLButtonElement>('.stp-type-item')]
+      .find((item) => item.querySelector('.stp-type-name')?.textContent?.trim() === name)!
+    expect(option).not.toBeNull()
+    option.click()
+    await settle()
+    const defaultOpt = document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-default-option"]')
+    if (defaultOpt) {
+      defaultOpt.click()
+      await settle()
+    }
   }
   const setDesignation = async (value: string) => {
     const el = document.querySelector<HTMLInputElement>('input[aria-label="标准类型名称"]')!
@@ -116,7 +125,7 @@ it('实际表单提交新增两字段和单位，重新打开不沿用上一份�
     app.unmount()
     root.remove()
   }
-})
+}, 15_000)
 
 it('支持 initialTemplateId 预填自定义模板元信息、mini-cover 版式角标，并在卸载时移除 keydown 监听', async () => {
   const root = document.createElement('div')
@@ -261,6 +270,106 @@ it('支持在新建标准弹窗中通过列表检索并选择 ICS 与 CCS 分类
     const saved = createNewDocument(submitted[0]!)
     expect(saved.meta.icsCode).toBe('35.240.99')
     expect(saved.meta.ccsCode).toBe('L 70')
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+})
+
+it('方案 B 级联选择器：无自定义类别单击直选，有自定义展开选模板，切换回其他类别清空预设但保留题名', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const visible = ref(false)
+  const submitted: Array<{ form: NewDocForm; tpl?: StandardTemplate }> = []
+  const customGroupTpl: StandardTemplate = {
+    id: 77,
+    uid: 'custom-group-cascade-tpl',
+    name: '智慧园区团体模板',
+    description: '',
+    baseType: StandardType.GROUP,
+    defaultStage: DocumentStage.APPROVAL_DRAFT,
+    defaultMeta: {
+      stdPrefix: 'T/PARK',
+      issuer: '智慧园区协会',
+      proposer: '智慧园区提出单位',
+    },
+    coverLayout: {
+      notice: { text: '园区声明', position: 'above_dates' },
+    },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+
+  const app = createApp({
+    setup: () => () => h(NewDocDialog, {
+      modelValue: visible.value,
+      templates: [customGroupTpl],
+      'onUpdate:modelValue': (v: boolean) => { visible.value = v },
+      onCreate: (form: NewDocForm, tpl?: StandardTemplate) => {
+        submitted.push({ form: { ...form }, tpl })
+      },
+    }),
+  })
+  app.use(ElementPlus).mount(root)
+  const settle = async () => { await nextTick(); await new Promise((r) => setTimeout(r, 25)); await nextTick() }
+
+  try {
+    visible.value = true
+    await settle()
+
+    const titleInput = document.querySelector<HTMLInputElement>('input[placeholder="例：信息技术 标准化文件编辑系统 通用要求"]')!
+    titleInput.value = '保留的标准题名'
+    titleInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+
+    // 1. Open picker -> 0-custom 'industry' direct-selects without right column
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-trigger"]')!
+    trigger.click()
+    await settle()
+    expect(document.querySelector('[data-testid="new-doc-template-picker-col-templates"]')).toBeNull()
+    document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-type-industry"]')!.click()
+    await settle()
+    expect(trigger.textContent).toContain('行业标准')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+
+    // 2. Open picker -> click 'group' -> expands right col -> select custom template
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-type-group"]')!.click()
+    await settle()
+    const customBtn = document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-tpl-77"]')!
+    expect(customBtn.querySelector('.stp-tpl-name')?.textContent?.trim()).toBe('智慧园区团体模板')
+    expect(customBtn.textContent).not.toContain('（团体标准 · 自定义）')
+    customBtn.click()
+    await settle()
+
+    expect(trigger.querySelector('.stp-trigger-type')?.textContent?.trim()).toBe('团体标准')
+    expect(trigger.querySelector('.stp-trigger-name')?.textContent?.trim()).toBe('智慧园区团体模板')
+    expect(trigger.textContent).toContain('自定义')
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="发布单位"]')?.value).toBe('智慧园区协会')
+    expect(document.querySelector('[data-testid="mini-cover-layout-badges"]')?.textContent).toContain('含声明')
+
+    // 3. Switch away to 'national' (0 custom templates) -> clears custom binding & presets, preserves titleCn
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-type-national"]')!.click()
+    await settle()
+    expect(trigger.textContent).toContain('国家标准')
+    expect(trigger.textContent).toContain('默认模板')
+    expect(document.querySelector('[data-testid="mini-cover-layout-badges"]')).toBeNull()
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="发布单位"]')?.value).toBe('')
+    expect(titleInput.value).toBe('保留的标准题名')
+
+    const createBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('创建草案'))!
+    createBtn.click()
+    await settle()
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]!.form.type).toBe('national')
+    expect(submitted[0]!.form.issuer).toBe('')
+    expect(submitted[0]!.form.proposer).toBe('')
+    expect(submitted[0]!.tpl).toBeUndefined()
   } finally {
     app.unmount()
     root.remove()

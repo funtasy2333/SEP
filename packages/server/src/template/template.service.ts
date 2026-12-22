@@ -9,22 +9,26 @@ import {
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import {
   applyDocumentOperations,
   buildDocx,
   buildPdfExportRequest,
   checkExportGuard,
+  synchronizeCoverMetadata,
   type DocumentOperationWarning,
   type OperationEffect,
   type DocumentProblem,
 } from '@ses/io';
 import {
+  APPLY_TEMPLATE_META_MODES,
+  ApplyTemplateMetaMode,
   BUILTIN_TEMPLATES,
   DocumentStage,
   PDF_EXPORT_DISABLED_MESSAGE,
   PDF_EXPORT_ENABLED,
   StandardType,
+  applyTemplateToDocumentMeta,
   cloneCoverLayout,
   createDefaultDocumentContent,
   getBuiltinTemplate,
@@ -39,12 +43,15 @@ import {
   type TemplateDefaultMeta,
   type TemplateSource,
 } from '@ses/shared';
-import { unprocessable } from '../common/http-errors';
+import { schemaProblemDetails, unprocessable } from '../common/http-errors';
 import { WriteCoordinator } from '../common/write-coordinator';
 import { ConvertService } from '../convert/convert.service';
 import type { DocumentOperationsRequest } from '../document-ops/operations-request';
+import { DocumentEntity } from '../document/document.entity';
+import type { DocumentChangeOrigin } from '../document/document-events.service';
 import { parseBaseRevision } from '../document/document-update';
-import { DocumentService, revisionConflict } from '../document/document.service';
+import { DocumentService, archivedConflict, revisionConflict } from '../document/document.service';
+import { EditorContentError } from '../editor-schema/editor-content-error';
 import {
   editorContentValidator,
   normalizeContent,
@@ -98,6 +105,67 @@ export interface TemplateOperationsResult {
   operations: OperationEffect[];
   problems: DocumentProblem[];
   warnings: DocumentOperationWarning[];
+}
+
+export interface ApplyTemplateToDocumentRequest {
+  baseRevision: number;
+  templateId: string | number;
+  metaMode?: ApplyTemplateMetaMode;
+}
+
+export interface ApplyTemplateToDocumentResult {
+  documentId: number;
+  revision: number;
+  title: string;
+  stage: string;
+  meta: DocumentMeta;
+  appliedTemplate: {
+    id: string | number;
+    uid: string;
+    name: string;
+    baseType: StandardType;
+    readonly: boolean;
+  };
+  updatedFields: string[];
+  coverLayoutDowngraded?: boolean;
+}
+
+export function parseTemplateIdentifier(raw: unknown): string | number {
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 1) {
+      throw new BadRequestException('templateId 必须是正整数或非空字符串');
+    }
+    return raw;
+  }
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    return raw.trim();
+  }
+  throw new BadRequestException('templateId 必须是正整数或非空字符串');
+}
+
+export function parseApplyTemplateMetaMode(raw: unknown): ApplyTemplateMetaMode {
+  if (raw === undefined) return ApplyTemplateMetaMode.FILL_EMPTY;
+  if (
+    typeof raw !== 'string' ||
+    !(APPLY_TEMPLATE_META_MODES as readonly string[]).includes(raw)
+  ) {
+    throw new BadRequestException(
+      `metaMode 必须是 ${APPLY_TEMPLATE_META_MODES.join(' / ')} 之一`,
+    );
+  }
+  return raw as ApplyTemplateMetaMode;
+}
+
+export function parseApplyTemplateRequest(
+  body: unknown,
+): ApplyTemplateToDocumentRequest {
+  if (!isPlainObject(body)) {
+    throw new BadRequestException('请求体必须是 JSON 对象');
+  }
+  const baseRevision = parseBaseRevision(body.baseRevision);
+  const templateId = parseTemplateIdentifier(body.templateId);
+  const metaMode = parseApplyTemplateMetaMode(body.metaMode);
+  return { baseRevision, templateId, metaMode };
 }
 
 function parseNumericTemplateId(idParam: string | number): number {
@@ -219,28 +287,31 @@ export class TemplateService {
     return template ? (template.coverLayout ?? null) : undefined;
   }
 
-  /** 支持按数字 ID、内置 ID（builtin:group）或 UUID 解析模板，供新建文档与派生使用。 */
-  async resolveByIdentifier(identifier: string | number): Promise<StandardTemplate> {
+  private async resolveByIdentifierIn(
+    repo: Repository<TemplateEntity>,
+    identifier: string | number,
+  ): Promise<StandardTemplate> {
     const asStr = String(identifier).trim();
     const builtin = getBuiltinTemplate(asStr);
     if (builtin) return structuredClone(builtin);
 
     if (/^[1-9]\d*$/.test(asStr)) {
-      const entity = await this.writes.run(() =>
-        this.repo.findOne({ where: { id: Number(asStr) } }),
-      );
+      const entity = await repo.findOne({ where: { id: Number(asStr) } });
       if (!entity) throw new NotFoundException(`Template #${asStr} not found`);
       return toStandardTemplate(entity);
     }
 
-    const entity = await this.writes.run(() =>
-      this.repo
-        .createQueryBuilder('template')
-        .where('LOWER(template.uid) = :uid', { uid: asStr.toLowerCase() })
-        .getOne(),
-    );
+    const entity = await repo
+      .createQueryBuilder('template')
+      .where('LOWER(template.uid) = :uid', { uid: asStr.toLowerCase() })
+      .getOne();
     if (!entity) throw new NotFoundException(`Template "${asStr}" not found`);
     return toStandardTemplate(entity);
+  }
+
+  /** 支持按数字 ID、内置 ID（builtin:group）或 UUID 解析模板，供新建文档与派生使用。 */
+  async resolveByIdentifier(identifier: string | number): Promise<StandardTemplate> {
+    return this.writes.run(() => this.resolveByIdentifierIn(this.repo, identifier));
   }
 
   async create(
@@ -823,5 +894,107 @@ export class TemplateService {
     });
     const safeName = (tpl.name || '模板样稿').replace(/[\\/:*?"<>|\r\n]+/g, '_');
     return { bytes, warnings, filename: `${safeName}-样稿.pdf` };
+  }
+
+  /**
+   * 统一用例：给已有文档套用/切换模板，无损保留正文与前言。
+   * 在单个事务内校验文档状态、乐观锁、解析模板、合并元数据、校验封面版式与规范化正文，提交后广播变更事件。
+   */
+  async applyTemplateToDocument(
+    documentId: number,
+    request: ApplyTemplateToDocumentRequest,
+    origin: DocumentChangeOrigin = { source: 'human' },
+  ): Promise<ApplyTemplateToDocumentResult> {
+    const baseRevision = parseBaseRevision(request.baseRevision);
+    const templateId = parseTemplateIdentifier(request.templateId);
+    const metaMode = parseApplyTemplateMetaMode(request.metaMode);
+
+    const outcome = await this.documents.transaction(async (manager) => {
+      const current = await manager.getRepository(DocumentEntity).findOne({
+        where: { id: documentId, deletedAt: IsNull() },
+      });
+      if (!current) throw new NotFoundException(`Document #${documentId} not found`);
+      if (current.archivedAt) throw archivedConflict();
+      if (current.revision !== baseRevision) {
+        throw revisionConflict(current.revision, baseRevision);
+      }
+
+      const template = await this.resolveByIdentifierIn(
+        manager.getRepository(TemplateEntity),
+        templateId,
+      );
+      const currentMeta = (current.meta ?? {}) as unknown as DocumentMeta;
+      const applied = applyTemplateToDocumentMeta(currentMeta, template, { metaMode });
+
+      if (applied.meta.coverLayout !== undefined) {
+        const check = validateCoverLayout(
+          applied.meta.coverLayout,
+          applied.meta.standardType,
+          'meta.coverLayout',
+        );
+        if (!check.valid) {
+          throw new BadRequestException(check.errors[0]!.message);
+        }
+      }
+
+      const metaForUpdate = (
+        applied.clearCoverLayout
+          ? { ...applied.meta, coverLayout: null }
+          : applied.meta
+      ) as unknown as DocumentEntity['meta'];
+
+      let nextContent: DocumentEntity['content'] | undefined;
+      const content = current.content;
+      if (
+        content &&
+        (content.type === 'doc' || content.type === 'standardDoc') &&
+        Array.isArray(content.content)
+      ) {
+        const synchronized = synchronizeCoverMetadata(content, applied.meta, {
+          standardNo: applied.standardNoChanged,
+          issuer: applied.issuerChanged,
+        });
+        try {
+          nextContent = normalizeContent(
+            synchronized,
+          ) as unknown as DocumentEntity['content'];
+        } catch (error) {
+          if (error instanceof EditorContentError) {
+            throw unprocessable(
+              `文档内容不符合编辑器文档结构，无法套用模板：${error.message}`,
+              schemaProblemDetails(error),
+            );
+          }
+          throw error;
+        }
+      }
+
+      const updated = await this.documents.updateWithin(manager, documentId, baseRevision, {
+        meta: metaForUpdate,
+        ...(nextContent !== undefined ? { content: nextContent } : {}),
+      });
+      return { updated, template, applied };
+    });
+
+    this.documents.publishChange(outcome.updated, origin);
+
+    return {
+      documentId: outcome.updated.id,
+      revision: outcome.updated.revision,
+      title: outcome.updated.title,
+      stage: outcome.updated.stage,
+      meta: outcome.updated.meta as unknown as DocumentMeta,
+      appliedTemplate: {
+        id: outcome.template.id,
+        uid: outcome.template.uid,
+        name: outcome.template.name,
+        baseType: outcome.template.baseType,
+        readonly: outcome.template.readonly,
+      },
+      updatedFields: outcome.applied.updatedFields,
+      ...(outcome.applied.coverLayoutDowngraded
+        ? { coverLayoutDowngraded: true }
+        : {}),
+    };
   }
 }

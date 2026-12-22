@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { WriteCoordinatorModule } from '../common/write-coordinator.module';
 import { ConvertModule } from '../convert/convert.module';
 import { DocumentModule } from '../document/document.module';
+import { DocumentTemplateController } from './document-template.controller';
 import { TemplateController } from './template.controller';
 import {
   DEFAULT_TEMPLATE_HEARTBEAT_MS,
@@ -19,7 +20,7 @@ import { TemplateService } from './template.service';
     DocumentModule,
     ConvertModule,
   ],
-  controllers: [TemplateController],
+  controllers: [TemplateController, DocumentTemplateController],
   providers: [
     TemplateService,
     TemplateEventsService,

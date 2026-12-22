@@ -4,7 +4,7 @@ import { metadataLines } from './ir/meta';
 import type { PMJsonNode } from './ir/pmToIr';
 import { unsupportedFootnoteContent, unsupportedSharedFootnoteContent } from './ir/footnotePayload';
 import { DocumentStage, StandardType, type CreateDocumentDto, type DocumentMeta } from './types/document';
-import type { CoverLayoutConfig, StandardTemplate } from './types/template';
+import { ApplyTemplateMetaMode, type CoverLayoutConfig, type StandardTemplate } from './types/template';
 
 export interface NewDocForm {
   type: StandardType;
@@ -584,3 +584,270 @@ export function instantiateTemplateDocument(
     content,
   };
 }
+
+const PLACEHOLDER_STD_NO_LINE_RE = /^(?:.+\s+)?X{3,}[—\-–]X{2,}$/i;
+
+const CONFIGURABLE_DEFAULT_META_KEYS = [
+  'stdPrefix',
+  'standardNo',
+  'titleEn',
+  'icsCode',
+  'ccsCode',
+  'issuer',
+  'applicant',
+  'proposer',
+  'technicalCommittee',
+  'publishDate',
+  'implementDate',
+  'replaces',
+  'consistency',
+  'filingNo',
+  'industryName',
+  'regionName',
+  'coverDesignation',
+] as const;
+
+const APPLY_SCALAR_META_KEYS = [
+  'titleEn',
+  'icsCode',
+  'ccsCode',
+  'applicant',
+  'proposer',
+  'technicalCommittee',
+  'publishDate',
+  'implementDate',
+  'replaces',
+  'consistency',
+  'filingNo',
+] as const;
+
+const TRACKED_APPLIED_META_KEYS = [
+  'standardType',
+  'standardNo',
+  'titleEn',
+  'icsCode',
+  'ccsCode',
+  'issuer',
+  'applicant',
+  'proposer',
+  'technicalCommittee',
+  'publishDate',
+  'implementDate',
+  'replaces',
+  'consistency',
+  'filingNo',
+  'industryName',
+  'regionName',
+  'coverDesignation',
+  'sourceTemplateUid',
+  'sourceTemplateName',
+] as const;
+
+/** 判断标准编号是否为空或仍为占位编号（每行均为 X 占位形式）。 */
+export function isPlaceholderStandardNo(standardNo?: string | null): boolean {
+  const lines = metadataLines(standardNo ?? undefined);
+  if (lines.length === 0) return true;
+  return lines.every((line) => PLACEHOLDER_STD_NO_LINE_RE.test(line));
+}
+
+/** 判断模板是否配置了可合并到已有文档的非空预设元信息。 */
+export function hasConfigurableTemplateDefaultMeta(
+  template: Pick<StandardTemplate, 'defaultMeta' | 'readonly'>,
+): boolean {
+  if (template.readonly) return false;
+  const dm = template.defaultMeta ?? {};
+  return CONFIGURABLE_DEFAULT_META_KEYS.some((key) => {
+    const val = dm[key];
+    return typeof val === 'string' && val.trim().length > 0;
+  });
+}
+
+export interface ApplyTemplateMetaOptions {
+  metaMode?: ApplyTemplateMetaMode;
+}
+
+export interface ApplyTemplateMetaResult {
+  meta: DocumentMeta;
+  /** True when currentMeta had a coverLayout and the target template removes it (e.g. builtin default or custom template without coverLayout). */
+  clearCoverLayout: boolean;
+  /** True when national/guidance guard downgraded logo.position replace_mark -> top_left or stripped custom topRightMark. */
+  coverLayoutDowngraded: boolean;
+  /** Stable-ordered list of DocumentMeta field names whose effective value changed. */
+  updatedFields: string[];
+  standardNoChanged: boolean;
+  issuerChanged: boolean;
+}
+
+/** 将模板应用到已有文档的元数据（不修改 titleCn，不改动文档正文）。 */
+export function applyTemplateToDocumentMeta(
+  currentMeta: DocumentMeta,
+  template: StandardTemplate,
+  options: ApplyTemplateMetaOptions = {},
+): ApplyTemplateMetaResult {
+  const mode = options.metaMode ?? ApplyTemplateMetaMode.FILL_EMPTY;
+  const defaults = template.defaultMeta ?? {};
+  const targetType = template.baseType;
+  const prevType = currentMeta.standardType;
+  const typeChanged = targetType !== prevType;
+
+  const nextMeta: DocumentMeta = { ...currentMeta };
+  delete nextMeta.coverLayout;
+
+  nextMeta.standardType = targetType;
+  nextMeta.sourceTemplateUid = template.uid;
+  nextMeta.sourceTemplateName = template.name;
+
+  let clearCoverLayout = false;
+  let coverLayoutDowngraded = false;
+  if (template.readonly) {
+    clearCoverLayout = currentMeta.coverLayout !== undefined;
+  } else {
+    const { coverLayout, downgraded } = downgradeCoverLayoutForStandardType(
+      cloneCoverLayout(template.coverLayout),
+      targetType,
+    );
+    if (coverLayout) {
+      nextMeta.coverLayout = coverLayout;
+      clearCoverLayout = false;
+    } else {
+      clearCoverLayout = currentMeta.coverLayout !== undefined;
+    }
+    coverLayoutDowngraded = downgraded;
+  }
+
+  if (mode !== ApplyTemplateMetaMode.LAYOUT_ONLY) {
+    for (const key of APPLY_SCALAR_META_KEYS) {
+      const tplVal = typeof defaults[key] === 'string' ? defaults[key]!.trim() : '';
+      if (!tplVal) continue;
+      const curVal = typeof currentMeta[key] === 'string' ? currentMeta[key]!.trim() : '';
+      if (mode === ApplyTemplateMetaMode.OVERWRITE || curVal === '') {
+        nextMeta[key] = tplVal;
+      }
+    }
+
+    const tplIssuer = metadataLines(defaults.issuer).join('\n');
+    if (tplIssuer) {
+      const curIssuer = metadataLines(currentMeta.issuer).join('\n');
+      if (mode === ApplyTemplateMetaMode.OVERWRITE || curIssuer === '') {
+        nextMeta.issuer = tplIssuer;
+      }
+    }
+
+    const tplStandardNo = metadataLines(defaults.standardNo).join('\n');
+    const tplPrefix = defaults.stdPrefix?.trim() || '';
+    const curStandardNo = metadataLines(currentMeta.standardNo).join('\n');
+    const curIsPlaceholder = isPlaceholderStandardNo(curStandardNo);
+
+    const resolvePlaceholderStandardNo = (): string | undefined => {
+      if (tplStandardNo) return tplStandardNo;
+      if (curStandardNo !== '') {
+        if (tplPrefix) return `${tplPrefix} ${STANDARD_NO_PLACEHOLDER}`;
+        if (typeChanged) return `${STANDARD_TYPE_PREFIXES[targetType]} ${STANDARD_NO_PLACEHOLDER}`;
+        return undefined;
+      }
+      if (!template.readonly && tplPrefix) {
+        return `${tplPrefix} ${STANDARD_NO_PLACEHOLDER}`;
+      }
+      return undefined;
+    };
+
+    if (mode === ApplyTemplateMetaMode.FILL_EMPTY) {
+      if (curIsPlaceholder) {
+        const nextStdNo = resolvePlaceholderStandardNo();
+        if (nextStdNo !== undefined) nextMeta.standardNo = nextStdNo;
+      }
+    } else {
+      if (tplStandardNo) {
+        nextMeta.standardNo = tplStandardNo;
+      } else if (curIsPlaceholder) {
+        const nextStdNo = resolvePlaceholderStandardNo();
+        if (nextStdNo !== undefined) nextMeta.standardNo = nextStdNo;
+      }
+    }
+  }
+
+  const targetHasCustomParts = getCoverDesignationParts(targetType) !== undefined;
+  const tplIndustry = defaults.industryName?.trim() ?? '';
+  const tplRegion = defaults.regionName?.trim() ?? '';
+  const tplDesignationRaw = defaults.coverDesignation?.trim() ?? '';
+  const tplDesignationName = targetHasCustomParts
+    ? getCoverDesignationName({
+        standardType: targetType,
+        coverDesignation: tplDesignationRaw,
+        industryName: tplIndustry,
+        regionName: tplRegion,
+      })
+    : '';
+  const tplDesignation = targetHasCustomParts && tplDesignationName
+    ? buildCoverDesignation(targetType, tplDesignationName)
+    : '';
+
+  if (mode === ApplyTemplateMetaMode.LAYOUT_ONLY) {
+    if (typeChanged && (currentMeta.coverDesignation?.trim() ?? '') !== '') {
+      nextMeta.coverDesignation = '';
+    }
+  } else if (mode === ApplyTemplateMetaMode.FILL_EMPTY) {
+    const nextIndustry = tplIndustry || (targetType === 'industry' ? tplDesignationName : '');
+    if (!(currentMeta.industryName?.trim()) && nextIndustry) {
+      nextMeta.industryName = nextIndustry;
+    }
+    const nextRegion = tplRegion || (targetType === 'local' ? tplDesignationName : '');
+    if (!(currentMeta.regionName?.trim()) && nextRegion) {
+      nextMeta.regionName = nextRegion;
+    }
+    if (!targetHasCustomParts) {
+      if (currentMeta.coverDesignation?.trim()) {
+        nextMeta.coverDesignation = '';
+      }
+    } else if (typeChanged) {
+      if (tplDesignation) nextMeta.coverDesignation = tplDesignation;
+      else if (currentMeta.coverDesignation?.trim()) nextMeta.coverDesignation = '';
+    } else if (!(currentMeta.coverDesignation?.trim()) && tplDesignation) {
+      nextMeta.coverDesignation = tplDesignation;
+    }
+  } else {
+    if (tplIndustry) nextMeta.industryName = tplIndustry;
+    else if (targetType === 'industry' && tplDesignationName) nextMeta.industryName = tplDesignationName;
+
+    if (tplRegion) nextMeta.regionName = tplRegion;
+    else if (targetType === 'local' && tplDesignationName) nextMeta.regionName = tplDesignationName;
+
+    if (!targetHasCustomParts) {
+      if (currentMeta.coverDesignation?.trim()) {
+        nextMeta.coverDesignation = '';
+      }
+    } else if (tplDesignation) {
+      nextMeta.coverDesignation = tplDesignation;
+    } else if (typeChanged && currentMeta.coverDesignation?.trim()) {
+      nextMeta.coverDesignation = '';
+    }
+  }
+
+  const updatedFields: string[] = [];
+  for (const key of TRACKED_APPLIED_META_KEYS) {
+    if ((currentMeta[key] ?? '') !== (nextMeta[key] ?? '')) {
+      updatedFields.push(key);
+    }
+  }
+  if (
+    JSON.stringify(cloneCoverLayout(currentMeta.coverLayout) ?? null)
+    !== JSON.stringify(cloneCoverLayout(nextMeta.coverLayout) ?? null)
+  ) {
+    updatedFields.push('coverLayout');
+  }
+
+  const standardNoChanged =
+    metadataLines(currentMeta.standardNo).join('\n') !== metadataLines(nextMeta.standardNo).join('\n');
+  const issuerChanged =
+    metadataLines(currentMeta.issuer).join('\n') !== metadataLines(nextMeta.issuer).join('\n');
+
+  return {
+    meta: nextMeta,
+    clearCoverLayout,
+    coverLayoutDowngraded,
+    updatedFields,
+    standardNoChanged,
+    issuerChanged,
+  };
+}
+

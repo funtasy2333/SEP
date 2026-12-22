@@ -84,52 +84,22 @@
       </aside>
 
       <div class="dlg-form">
-        <!-- 0. Template picker -->
-        <section v-if="availableTemplates.length > 0" class="form-section template-picker-section">
-          <header>
-            <h3><span class="idx">00</span>选择模板</h3>
-            <p>可从系统内置或组织自定义模板起步，自动预填编号前缀、单位与封面版式。</p>
-          </header>
-          <el-select
-            :model-value="selectedTemplateId"
-            clearable
-            filterable
-            placeholder="默认 GB/T 1.1 标准结构（不选或自选模板）"
-            class="full-width"
-            data-testid="new-doc-template-select"
-            @update:model-value="onSelectTemplate"
-          >
-            <el-option
-              v-for="tpl in availableTemplates"
-              :key="String(tpl.id)"
-              :label="`${tpl.name}（${TYPE_LABELS[tpl.baseType] || tpl.baseType}${tpl.readonly ? ' · 内置' : ' · 自定义'}）`"
-              :value="String(tpl.id)"
-            />
-          </el-select>
-        </section>
-
-        <!-- 1. Type -->
+        <!-- 1. Standard type & template -->
         <section class="form-section">
           <header>
-            <h3><span class="idx">01</span>标准类别</h3>
-            <p>编号前缀与模板将基于此自动设置。</p>
+            <h3><span class="idx">01</span>标准类别与模板</h3>
+            <p>按标准类别选择默认 GB/T 1.1 模板或组织自定义模板；无自定义模板的类别可单击直选。</p>
           </header>
-          <div class="type-grid">
-            <button
-              v-for="t in TYPE_DEFS"
-              :key="t.id"
-              class="type-radio"
-              :class="{ 'is-active': form.type === t.id }"
-              @click="selectType(t.id)"
-            >
-              <span class="glyph">{{ t.glyph }}</span>
-              <div class="info">
-                <div class="info-title">{{ t.name }}</div>
-                <div class="info-code">{{ t.code }}</div>
-              </div>
-            </button>
-          </div>
-          <el-form v-if="customDesignationTypes.has(form.type)" label-position="top" :model="form">
+          <StandardTemplatePicker
+            :standard-type="form.type"
+            :template-id="selectedTemplateId"
+            :templates="availableTemplates"
+            mode="create"
+            aria-label="标准类别与模板"
+            test-id="new-doc-template-picker"
+            @select="onSelectTemplateChoice"
+          />
+          <el-form v-if="customDesignationTypes.has(form.type)" label-position="top" :model="form" class="designation-form">
             <StandardTypeNameInput
               v-model="coverDesignationName"
               :standard-type="form.type"
@@ -274,7 +244,12 @@
       <div class="dlg-foot">
         <div class="foot-l">
           <el-icon><MagicStick /></el-icon>
-          将自动套用 GB/T 1.1 默认结构（前言 + 范围 + 规范性引用文件 + 术语和定义，后两章含标准引导语）
+          <template v-if="selectedTemplate && !selectedTemplate.readonly">
+            将套用模板「{{ selectedTemplate.name }}」的正文骨架、预设元信息与封面版式
+          </template>
+          <template v-else>
+            将自动套用 GB/T 1.1 默认结构（前言 + 范围 + 规范性引用文件 + 术语和定义，后两章含标准引导语）
+          </template>
         </div>
         <div class="foot-r">
           <el-button @click="visible = false">取消</el-button>
@@ -303,9 +278,10 @@ import {
   type StandardType,
 } from '@ses/shared'
 import {
-  STAGE_LABELS, STAGE_SHORT, STAGES, TYPE_DEFS, TYPE_LABELS,
+  STAGE_LABELS, STAGE_SHORT, STAGES, TYPE_DEFS,
 } from '@/constants/standards'
 import StandardClassificationSelect from '@/components/StandardClassificationSelect.vue'
+import StandardTemplatePicker from '@/components/StandardTemplatePicker.vue'
 import StandardTypeNameInput from '@/components/StandardTypeNameInput.vue'
 import { useCoverDesignationDraft } from '@/composables/useCoverDesignationDraft'
 import { useTemplateStore } from '@/stores/template'
@@ -329,6 +305,7 @@ const availableTemplates = computed<readonly StandardTemplate[]>(() => {
   return BUILTIN_TEMPLATES
 })
 const selectedTemplateId = ref('')
+const userSelectedManually = ref(false)
 const selectedTemplate = computed(() =>
   availableTemplates.value.find(
     (tpl) => String(tpl.id) === selectedTemplateId.value || tpl.uid === selectedTemplateId.value,
@@ -393,7 +370,13 @@ const coverDesignationPreview = computed(() => getCoverDesignation({
 }))
 
 const steps = computed(() => [
-  { id: 'type' as const,     label: '标准类型',     meta: typeDef.value.name },
+  {
+    id: 'type' as const,
+    label: '标准类别与模板',
+    meta: selectedTemplate.value && !selectedTemplate.value.readonly
+      ? `${typeDef.value.name} · ${selectedTemplate.value.name}`
+      : typeDef.value.name,
+  },
   { id: 'basic' as const,    label: '基本信息',     meta: form.value.titleCn ? '✓ 已填写' : '题名 / 编号 / 替代 / 采标' },
   { id: 'classify' as const, label: '分类与阶段',   meta: `${form.value.icsCode || 'ICS'} · ${STAGE_SHORT[form.value.stage]}` },
   { id: 'contrib' as const,  label: '起草信息',     meta: form.value.proposer || form.value.issuer ? '✓ 已填写' : '提出 / 归口 / 起草单位' },
@@ -426,13 +409,27 @@ function applyTemplatePreset(tpl: StandardTemplate) {
   form.value.coverDesignation = dm.coverDesignation ?? ''
 }
 
-function onSelectTemplate(value: string) {
-  if (!value) {
-    selectedTemplateId.value = ''
+function onSelectTemplateChoice(payload: {
+  standardType: StandardType
+  template: StandardTemplate
+  isCustom: boolean
+}) {
+  userSelectedManually.value = true
+  const wasCustom = Boolean(selectedTemplate.value && !selectedTemplate.value.readonly)
+  if (payload.isCustom) {
+    applyTemplatePreset(payload.template)
     return
   }
-  const tpl = availableTemplates.value.find((t) => String(t.id) === String(value) || t.uid === value)
-  if (tpl) applyTemplatePreset(tpl)
+  selectedTemplateId.value = ''
+  if (wasCustom) {
+    form.value = {
+      ...emptyForm(payload.standardType),
+      titleCn: form.value.titleCn,
+      stdNo: form.value.stdNo,
+    }
+    return
+  }
+  designationDraft.changeType(payload.standardType)
 }
 
 watch(() => props.modelValue, (open) => {
@@ -443,6 +440,7 @@ watch(() => props.modelValue, (open) => {
   const defaultType = (TYPE_DEFS.find((t) => t.id === props.initialType)?.id ?? 'national') as StandardType
   form.value = emptyForm(defaultType)
   selectedTemplateId.value = ''
+  userSelectedManually.value = false
   activeStep.value = 'type'
   if (props.initialTemplateId !== undefined) {
     const matched = availableTemplates.value.find(
@@ -452,9 +450,15 @@ watch(() => props.modelValue, (open) => {
   }
 })
 
-function selectType(type: NewDocForm['type']) {
-  designationDraft.changeType(type)
-}
+watch(availableTemplates, () => {
+  if (!props.modelValue || props.initialTemplateId === undefined || userSelectedManually.value || selectedTemplate.value) {
+    return
+  }
+  const matched = availableTemplates.value.find(
+    (t) => String(t.id) === String(props.initialTemplateId) || t.uid === String(props.initialTemplateId),
+  )
+  if (matched) applyTemplatePreset(matched)
+})
 
 function onOpen() {
   nextTick(() => titleInputRef.value?.focus())
@@ -632,38 +636,8 @@ onBeforeUnmount(() => {
 .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .two-col > * { min-width: 0; }
 
-/* Type radio cards */
-.type-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.type-radio {
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 14px;
-  border: 1.5px solid var(--ses-line);
-  border-radius: 10px;
-  cursor: pointer;
-  background: var(--ses-surface);
-  transition: all 0.12s ease;
-  text-align: left;
-  font-family: inherit;
-}
-.type-radio:hover { border-color: var(--ses-line-2); background: var(--ses-surface-2); }
-.type-radio.is-active {
-  border-color: var(--ses-accent);
-  background: var(--ses-accent-soft);
-  box-shadow: 0 0 0 3px var(--ses-accent-ring);
-}
-.type-radio .glyph {
-  font-family: var(--ses-font-zh-hei);
-  font-weight: 700; font-size: 16px;
-  color: var(--ses-ink);
-  width: 36px; height: 36px;
-  background: var(--ses-surface-2);
-  border-radius: 8px;
-  display: flex; align-items: center; justify-content: center;
-  flex-shrink: 0;
-}
-.type-radio.is-active .glyph { background: var(--ses-accent); color: white; }
-.type-radio .info-title { font-size: 12.5px; font-weight: 600; color: var(--ses-ink); }
-.type-radio .info-code  { font-size: 10.5px; color: var(--ses-ink-3); font-family: var(--ses-font-mono); margin-top: 1px; }
+/* Designation input spacing below unified picker */
+.designation-form { margin-top: 12px; }
 
 /* std-no input group */
 .input-group {
@@ -763,9 +737,6 @@ onBeforeUnmount(() => {
   .new-doc-dialog .mini-cover .right { align-items: flex-start; }
   .new-doc-dialog .dlg-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .new-doc-dialog .dlg-steps { display: none; }
-  .new-doc-dialog .type-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .new-doc-dialog .type-radio { min-width: 0; gap: 8px; padding: 10px 9px; }
-  .new-doc-dialog .type-radio .glyph { width: 32px; height: 32px; }
   .new-doc-dialog .dlg-foot { flex-wrap: wrap; }
   .new-doc-dialog .foot-l { flex: 1 1 100%; }
   .new-doc-dialog .foot-r { margin-left: auto; }
