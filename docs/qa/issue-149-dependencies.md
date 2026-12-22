@@ -20,7 +20,7 @@
 | 本次 pnpm 全量复扫，按公告去重 | 0 | 23 | 7 | 0 | 30 |
 | 本次 pnpm 生产依赖复扫，按公告去重 | 0 | 0 | 3 | 0 | 3 |
 
-- 跨清单开放记录减少 277 条（90.2%），包括清理重复清单的影响。只比较主锁文件则由 252 条降至 30 条（88.1%）。合并后数字来自提供的导出快照，未直接读取 [Dependabot 实时列表](https://github.com/funtasy2333/SEP/security/dependabot)。
+- 跨清单开放记录减少 277 条（90.2%），包括清理重复清单的影响。只比较主锁文件则由 252 条降至 30 条（88.1%）。合并后数字来自导出快照，GitHub 在推送复查分支时返回的默认分支汇总与之相同。
 - 使用 Node.js 24.19.0、pnpm 10.33.0 运行 `pnpm audit --json` 和 `pnpm audit --prod --json`。按 GHSA 编号关联导出，将 moderate 统一为中危后，30 份公告的包名和等级逐一吻合。全量结果中有 37 个版本命中记录，不能将其当作 37 份公告。
 - 与第 3 批相比，新增 1 份 parse5 高危，少 1 份 glob 中危，生产复扫也从 4 条中危变为 3 条。12 月 21 日 GitHub [调整 glob 公告范围](https://github.com/github/advisory-database/commit/bd105e83f10eb20594dcc7c9d05e64b8aeeeb2ce)，受影响版本下限从 0 改为 14.0.0，当前锁文件无对应版本。同日 [parse5 公告进入已审核库](https://github.com/github/advisory-database/commit/50e29a04d55b8cd26d6c4eb3c5756ae208bc49a3)。这两项变化与复扫差异一致。
 - [历史 DOMPurify 低危公告](https://github.com/advisories/GHSA-x4vx-rjvf-j5p4) 未列首个修复版本，但影响范围截至 3.4.6。当前仅锁定 3.5.1，本次导出和复扫均未命中。
@@ -29,7 +29,7 @@
 
 按锁文件从各工作区的生产和开发依赖分别追踪，3 份中危涉及生产依赖，另 27 份仅经开发依赖引入。其中 26 份仅经 Vivliostyle CLI 引入（23 高、3 中），另 1 份 glob 中危还涉及其他开发工具。依赖关系不能证明运行时一定触发相关功能，源码安装和启用 PDF 的环境仍需单独评估。
 
-[Windows x64](https://github.com/funtasy2333/SEP/actions/runs/50942082538/job/157260422068) 与 [macOS arm64](https://github.com/funtasy2333/SEP/actions/runs/50942082538/job/157260421686) 在 `00724c7` 上均通过打包、启动、升级与回滚验证，部署日志均显示添加 274 个包。两端的依赖清单、锁文件和打包脚本与复查提交一致。
+[Windows x64](https://github.com/funtasy2333/SEP/actions/runs/50942082538/job/157260422068) 与 [macOS arm64](https://github.com/funtasy2333/SEP/actions/runs/50942082538/job/157260421686) 均通过打包、启动、升级与回滚验证，部署日志均显示添加 274 个包。两端构建的 PR 头提交为 `00724c7`，实际检出的测试合并提交为 `9878e47254af0be977692429df07c2eef91766cf`。其文件树与合并提交 `ca3d103` 相同，依赖清单、锁文件和打包脚本与复查提交一致。
 
 Linux 上跳过安装脚本，以冻结锁文件安装后，按两端脚本的 hoisted 布局和复制模式执行 `pnpm deploy --offline --prod`。检查服务端部署目录的 274 份包清单（259 个不同的包名与版本组合），本批仅命中 glob 10.5.0 和 minimatch 9.0.9。MCP 使用的 Zod 为 4.6.7。
 
