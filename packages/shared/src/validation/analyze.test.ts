@@ -171,7 +171,7 @@ describe('analyzeDocument', () => {
     expect(issues[0]?.message).toContain('附录B未在正文中提及')
   })
 
-  it('counts terms in body text only, joins styled runs, and does not double count termRef display text', () => {
+  it('joins styled runs and does not double count termRef display text', () => {
     const ir = doc([
       chapter('terms', '术语和定义', [term('term-api', '应用程序接口')], 'terms'),
       chapter('body', '要求', [
@@ -230,7 +230,38 @@ describe('analyzeDocument', () => {
     expect(tableIssue?.message).toContain('正文未提及')
   })
 
-  it('uses longest term matches, excludes notes/examples/code and appendices from term counts', () => {
+  it('counts a clause title and a normative appendix list together without counting definitions or figure captions', () => {
+    const ir = doc([
+      chapter('terms', '术语和定义', [term('valve', '阀门', '阀门的定义。'), clause('term-sub', [], { title: '阀门' })], 'terms'),
+      chapter('norms', '规范性引用文件', [para('ref', '阀门')], 'norm-refs'),
+      chapter('body', '要求', [clause('sub', [figure('fig', '阀门')], { title: '阀门检验' })]),
+    ])
+    expect(issuesFor(ir, 'term.minimum-usage')).toMatchObject([
+      { count: 1, evidence: [{ nodeId: 'sub', role: 'title', text: '阀门' }] },
+    ])
+    ir.appendices.push({ ...appendix('app', [list('checks', '阀门应密封。')]), normative: true })
+    expect(issuesFor(ir, 'term.minimum-usage')).toEqual([])
+  })
+
+  it('keeps structured term hits local to the title or caption field without counting object mentions', () => {
+    const ref = inline('3.1', [{ type: 'crossRef', targetId: 'valve', targetKind: 'term' }])
+    const sub = clause('sub', [para('p', '内容。')])
+    sub.title = [inline('阀门', [{ type: 'termRef', targetId: 'valve' }]), inline('附录A', [{ type: 'crossRef', targetId: 'app', targetKind: 'appendix' }])]
+    const tab = { ...table('tab'), caption: [ref], captionEn: [inline('Test')] }
+    const ir = doc([
+      chapter('terms', '术语和定义', [term('valve', '阀门')], 'terms'),
+      chapter('body', '要求', [sub]),
+    ], [appendix('app', [])])
+    expect(issuesFor(ir, 'term.minimum-usage')).toMatchObject([{ count: 1, evidence: [{ nodeId: 'sub', role: 'termRef' }] }])
+    expect(issuesFor(ir, 'appendix.body-mention')).toHaveLength(1)
+    sub.title = [inline('要求')]
+    sub.children.push(tab)
+    expect(issuesFor(ir, 'term.minimum-usage')).toMatchObject([{ count: 1, evidence: [{ nodeId: 'tab', role: 'termRef' }] }])
+    tab.captionEn = [ref]
+    expect(issuesFor(ir, 'term.minimum-usage')).toEqual([])
+  })
+
+  it('uses longest term matches and excludes notes, examples and code even in appendices', () => {
     const ir = doc([
       chapter('terms', '术语和定义', [term('short', '控制'), term('long', '控制系统')], 'terms'),
       chapter('body', '要求', [
@@ -239,7 +270,7 @@ describe('analyzeDocument', () => {
         { kind: 'example', id: 'e1', content: [para('example-p', '控制系统控制系统')] },
         { kind: 'code', id: 'code1', language: 'text', text: '控制系统控制系统' },
       ]),
-    ], [appendix('app-a', [para('app-use', '控制系统控制系统')])])
+    ], [appendix('app-a', [{ kind: 'note', id: 'app-note', content: [para('app-note-p', '控制系统控制系统')] }])])
 
     const issues = issuesFor(ir, 'term.minimum-usage')
     expect(issues.map(issue => [issue.nodeId, issue.count])).toEqual([['short', 0], ['long', 1]])

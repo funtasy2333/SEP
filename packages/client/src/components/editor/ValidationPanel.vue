@@ -126,7 +126,7 @@
         </li>
       </ul>
     </details>
-    <footer class="panel-footnote">术语使用次数按名称字面匹配及结构化术语引用统计；正文使用缩略语、简称等形式时可能漏计，相关提醒需结合上下文人工核对。术语权威性、引用文件有效性和准确性未检查；脚注、表脚注、参考文献提醒不在本期范围。</footer>
+    <footer class="panel-footnote">术语使用次数按名称字面匹配及结构化术语引用统计；使用缩略语、简称等形式时可能漏计，相关提醒需结合上下文人工核对。术语权威性、引用文件有效性和准确性未检查；脚注、表脚注、参考文献提醒不在本期范围。</footer>
   </aside>
 </template>
 
@@ -180,12 +180,12 @@ function basisLabel(kind: ValidationIssue['basis']['kind']): string {
   return ({ standard: '标准依据', 'project-convention': '项目约定', system: '系统说明' })[kind]
 }
 function evidenceRoleLabel(role: string): string {
-  return ({ paragraph: '正文段落', listItem: '列项', tableCell: '表格单元格', termRef: '结构化术语引用', 'term-name': '术语名称' } as Record<string, string>)[role] ?? role
+  return ({ title: '标题', paragraph: '段落', tableCaption: '表题', listItem: '列项', tableCell: '表格单元格', termRef: '结构化术语引用', 'term-name': '术语名称' } as Record<string, string>)[role] ?? role
 }
 function termCountText(issue: ValidationIssue): string {
   const count = issue.count ?? 0
   const threshold = issue.threshold ?? 2
-  return `正文识别到 ${count} 次；要求至少 ${threshold} 次${issue.ruleId === 'coverage.term-name-ambiguous' ? '（只计入可确认的结构化引用）' : ''}`
+  return `正文和附录共识别到 ${count} 次；要求至少 ${threshold} 次${issue.ruleId === 'coverage.term-name-ambiguous' ? '（只计入可确认的结构化引用）' : ''}`
 }
 function isObjectCheck(issue: ValidationIssue): boolean {
   return issue.ruleId === 'object.introduction-and-mention'

@@ -4,7 +4,7 @@ import type {
 import { STANDARD_IDENTIFIER_FAMILY_SOURCE } from './standardIdentifier'
 
 export type ContentArea = 'body' | 'terms' | 'normativeReferences' | 'appendix' | 'frontMatter' | 'bibliography' | 'index' | 'note' | 'example' | 'footnote' | 'tableFootnote'
-export type TextRole = 'paragraph' | 'listItem' | 'tableCell' | 'caption' | 'title' | 'termName' | 'termDefinition' | 'termSource' | 'note' | 'example' | 'footnote' | 'tableFootnote' | 'formula' | 'code' | 'bibliography' | 'index' | 'other'
+export type TextRole = 'paragraph' | 'listItem' | 'tableCell' | 'tableCaption' | 'caption' | 'title' | 'termName' | 'termDefinition' | 'termSource' | 'note' | 'example' | 'footnote' | 'tableFootnote' | 'formula' | 'code' | 'bibliography' | 'index' | 'other'
 export type ReferenceKind = 'crossRef' | 'termRef' | 'bibRef'
 
 export interface IndexedText {
@@ -220,8 +220,8 @@ function visitBlock(
       })
       break
     case 'table':
-      addInlines(index, block.caption, { nodeId: block.id, path: `${path}.caption`, area, role: 'caption', ...context }, false)
-      if (block.captionEn) addInlines(index, block.captionEn, { nodeId: block.id, path: `${path}.captionEn`, area, role: 'caption', ...context }, false)
+      addInlines(index, block.caption, { nodeId: block.id, path: `${path}.caption`, area, role: 'tableCaption', ...context })
+      if (block.captionEn) addInlines(index, block.captionEn, { nodeId: block.id, path: `${path}.captionEn`, area, role: 'tableCaption', ...context })
       block.rows.forEach((row, r) => row.cells.forEach((cell, c) => {
         const childPath = `${path}.rows[${r}].cells[${c}].content`
         visitChildren(index, cell.content, childPath, childPath, area, { ...context, containerId: block.id, objectAncestors: [...(context.objectAncestors ?? []), block.id] }, index.resolution, 'tableCell')
@@ -275,7 +275,7 @@ function visitChildren(
       const label = result.labels[child.id]?.label
       addObject(index, { nodeId: child.id, path: childPath, kind: 'clause', label, area, ...context })
       addSequenceItem(index, key, { kind: 'clause', nodeId: child.id, path: childPath, area, ...context })
-      addInlines(index, child.title, { nodeId: child.id, path: `${childPath}.title`, area, role: 'title', ...context }, false)
+      addInlines(index, child.title, { nodeId: child.id, path: `${childPath}.title`, area, role: 'title', ...context })
       visitChildren(index, child.children, `${childPath}.children`, `${childPath}.children`, area, { ...context, containerId: child.id }, result)
     } else if (child.kind === 'termEntry') {
       addSequenceItem(index, key, { kind: 'termEntry', nodeId: child.id, path: childPath, area, ...context })
@@ -428,6 +428,8 @@ function buildMentions(index: ContentIndex): IndexedMention[] {
     if (reference.kind !== 'crossRef' && reference.kind !== 'termRef') return []
     const target = objectById.get(reference.targetId)
     if (!target) return []
+    // 标题和表题中的术语引用参与计数，其他引用仍不能代替正文提及。
+    if ((reference.role === 'title' || reference.role === 'tableCaption') && target.kind !== 'term') return []
     return [{
       nodeId: reference.nodeId,
       targetId: reference.targetId,
@@ -492,7 +494,7 @@ function buildMentions(index: ContentIndex): IndexedMention[] {
   }
   const unique = new Map<string, IndexedMention>()
   for (const mention of [...structuredMerged, ...merged]) {
-    const key = `${mention.targetId}\u0000${mention.nodeId ?? ''}\u0000${mention.from ?? ''}\u0000${mention.to ?? ''}`
+    const key = `${mention.targetId}\u0000${mention.nodeId ?? ''}\u0000${mention.path}\u0000${mention.from ?? ''}\u0000${mention.to ?? ''}`
     if (!unique.has(key)) unique.set(key, mention)
   }
   return [...unique.values()]
@@ -507,14 +509,14 @@ export function buildContentIndex(doc: IRDoc, result: ResolveResult): ContentInd
     const area = areaForChapter(chapter)
     const label = result.labels[chapter.id]?.label
     addObject(index, { nodeId: chapter.id, path, kind: 'chapter', label, area, chapterId: chapter.id })
-    addInlines(index, chapter.title, { nodeId: chapter.id, path: `${path}.title`, area, role: 'title', chapterId: chapter.id }, false)
+    addInlines(index, chapter.title, { nodeId: chapter.id, path: `${path}.title`, area, role: 'title', chapterId: chapter.id })
     visitChildren(index, chapter.children, `${path}.children`, `${path}.children`, area, { chapterId: chapter.id, containerId: chapter.id }, result)
   })
   doc.appendices.forEach((appendix: IRAppendix, appendixIndex) => {
     const path = `appendices[${appendixIndex}]`
     const label = result.labels[appendix.id]?.label
     addObject(index, { nodeId: appendix.id, path, kind: 'appendix', label, area: 'appendix', appendixId: appendix.id })
-    addInlines(index, appendix.title, { nodeId: appendix.id, path: `${path}.title`, area: 'appendix', role: 'title', appendixId: appendix.id }, false)
+    addInlines(index, appendix.title, { nodeId: appendix.id, path: `${path}.title`, area: 'appendix', role: 'title', appendixId: appendix.id })
     visitChildren(index, appendix.children, `${path}.children`, `${path}.children`, 'appendix', { appendixId: appendix.id, containerId: appendix.id }, result)
   })
   doc.bibliography.forEach((entry, i) => addInlines(index, entry.content, { nodeId: entry.id, path: `bibliography[${i}]`, area: 'bibliography', role: 'bibliography' }, true))
