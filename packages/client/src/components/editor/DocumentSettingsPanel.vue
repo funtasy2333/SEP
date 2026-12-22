@@ -479,15 +479,24 @@ function applyPendingTemplate(template: StandardTemplate, mode: ApplyTemplateMet
   }
   const base = cloneDocumentSettingsDraft(preTemplateSnapshot.value)
   const result = applyTemplateToSettingsDraft(base, template, mode)
+  const templateHasEffectiveDesignation = Boolean(
+    template.defaultMeta?.coverDesignation?.trim()
+    || getCoverDesignationName({
+      standardType: template.baseType,
+      coverDesignation: template.defaultMeta?.coverDesignation,
+      industryName: template.defaultMeta?.industryName,
+      regionName: template.defaultMeta?.regionName,
+    }),
+  )
   if (
     manualDesignationType.value === template.baseType
-    && (mode !== 'overwrite' || !template.defaultMeta?.coverDesignation?.trim())
+    && (mode !== 'overwrite' || !templateHasEffectiveDesignation)
   ) {
     result.draft.coverDesignation = preTemplateSnapshot.value.coverDesignation
-    if (template.baseType === 'industry' && (mode !== 'overwrite' || !template.defaultMeta?.industryName?.trim())) {
+    if (template.baseType === 'industry') {
       result.draft.industryName = preTemplateSnapshot.value.industryName
     }
-    if (template.baseType === 'local' && (mode !== 'overwrite' || !template.defaultMeta?.regionName?.trim())) {
+    if (template.baseType === 'local') {
       result.draft.regionName = preTemplateSnapshot.value.regionName
     }
   }

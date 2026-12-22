@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { DocumentStage, StandardType, type StandardTemplate } from '@ses/shared'
 import { templateApi } from '@/api/template'
 import DocumentSettingsPanel from './DocumentSettingsPanel.vue'
-import type { DocumentSettingsDraft } from '@/utils/documentSettings'
+import { documentMetaFromSettingsDraft, type DocumentSettingsDraft } from '@/utils/documentSettings'
 
 it('支持逐行录入联合发布编号与发布单位并在封面预览中分行展示', async () => {
   const root = document.createElement('div')
@@ -888,6 +888,143 @@ it('套用自定义模板后再手动修改字段，切换 metaMode 或换用另
       proposer: '',
       applicant: '模板B起草',
     })
+  } finally {
+    await nextTick()
+    app.unmount()
+    root.remove()
+  }
+})
+
+it('地方/行业模板仅预设 regionName 或 industryName 时，overwrite 模式下遵循模板推导称谓而不被手动称谓覆盖，切回 fill_empty/layout_only 仍保留手动值', async () => {
+  const localTpl: StandardTemplate = {
+    id: 71,
+    uid: '71111111-1111-4111-8111-111111111171',
+    name: '浙江地方标准模板',
+    description: '',
+    baseType: StandardType.LOCAL,
+    defaultStage: DocumentStage.WORKING_DRAFT,
+    defaultMeta: { regionName: '浙江省' },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+  const industryTpl: StandardTemplate = {
+    id: 72,
+    uid: '72222222-2222-4222-8222-222222222272',
+    name: '电子行业标准模板',
+    description: '',
+    baseType: StandardType.INDUSTRY,
+    defaultStage: DocumentStage.WORKING_DRAFT,
+    defaultMeta: { industryName: '电子' },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+
+  const root = document.createElement('div')
+  document.body.append(root)
+  const draft = ref<DocumentSettingsDraft>({
+    standardType: 'national',
+    stage: 'working_draft',
+    titleCn: '称谓覆盖优先级测试',
+    titleEn: '',
+    standardNo: '',
+    icsCode: '',
+    ccsCode: '',
+    issuer: '',
+    applicant: '',
+    proposer: '',
+    technicalCommittee: '',
+    replaces: '',
+    consistency: '',
+    publishDate: '',
+    implementDate: '',
+    filingNo: '',
+    industryName: '',
+    regionName: '',
+    coverDesignation: '',
+  })
+  const dirty = ref(false)
+  const app = createApp({
+    setup: () => () => h(DocumentSettingsPanel, {
+      draft: draft.value,
+      dirty: dirty.value,
+      saving: false,
+      saveError: false,
+      templates: [localTpl, industryTpl],
+    }),
+  })
+  app.use(ElementPlus).mount(root)
+  const settle = async () => {
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    await nextTick()
+  }
+  const clickMode = async (mode: 'fill_empty' | 'layout_only' | 'overwrite') => {
+    const radio = root.querySelector<HTMLElement>(`[data-testid="settings-meta-mode-${mode}"]`)!
+    const input = radio.querySelector<HTMLInputElement>('input') ?? radio
+    input.click()
+    await settle()
+  }
+  const pickCustomTemplate = async (type: 'local' | 'industry', id: number) => {
+    const trigger = root.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-trigger"]')!
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>(`[data-testid="settings-template-picker-type-${type}"]`)!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>(`[data-testid="settings-template-picker-tpl-${id}"]`)!.click()
+    await settle()
+  }
+  const setDesignation = async (value: string) => {
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="标准类型名称"]')!
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+  }
+
+  try {
+    await settle()
+    // 1. Local template with regionName only
+    await pickCustomTemplate('local', 71)
+    dirty.value = true
+    await settle()
+    await setDesignation('江苏省')
+    expect(draft.value.regionName).toBe('江苏省')
+    expect(draft.value.coverDesignation).toBe('江苏省地方标准')
+
+    await clickMode('overwrite')
+    expect(draft.value.regionName).toBe('浙江省')
+    expect(draft.value.coverDesignation).toBe('浙江省地方标准')
+    const savedLocalMeta = documentMetaFromSettingsDraft(
+      { standardType: 'local', titleCn: '称谓覆盖优先级测试' },
+      draft.value,
+    )
+    expect(savedLocalMeta.regionName).toBe('浙江省')
+    expect(savedLocalMeta.coverDesignation).toBe('浙江省地方标准')
+
+    await clickMode('fill_empty')
+    expect(draft.value.regionName).toBe('江苏省')
+    expect(draft.value.coverDesignation).toBe('江苏省地方标准')
+
+    await clickMode('layout_only')
+    expect(draft.value.regionName).toBe('江苏省')
+    expect(draft.value.coverDesignation).toBe('江苏省地方标准')
+
+    // 2. Industry template with industryName only
+    await pickCustomTemplate('industry', 72)
+    await setDesignation('机械')
+    expect(draft.value.industryName).toBe('机械')
+    expect(draft.value.coverDesignation).toBe('中华人民共和国机械行业标准')
+
+    await clickMode('overwrite')
+    expect(draft.value.industryName).toBe('电子')
+    expect(draft.value.coverDesignation).toBe('中华人民共和国电子行业标准')
+
+    await clickMode('fill_empty')
+    expect(draft.value.industryName).toBe('机械')
+    expect(draft.value.coverDesignation).toBe('中华人民共和国机械行业标准')
   } finally {
     await nextTick()
     app.unmount()
