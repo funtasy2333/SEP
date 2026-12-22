@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { DocumentMeta } from '@ses/shared'
-import { COVER_SETTINGS_KEYS, synchronizeCoverMetadata } from './coverMetadata'
+import {
+  COVER_SETTINGS_KEYS,
+  resolveEffectiveDocumentMeta,
+  synchronizeCoverMetadata,
+} from './coverMetadata'
 
 describe('封面元数据同步', () => {
   it('封面键列表包含全部可编辑的封面字段', () => {
@@ -89,5 +93,69 @@ describe('封面元数据同步', () => {
     ] }] }
     const result = synchronizeCoverMetadata(content, { standardType: 'group', titleCn: '标题', standardNo: 'A', issuer: '甲' }, { standardNo: true, issuer: true }) as any
     expect(result.content.find((node: any) => node.type === 'metadataBlock').content.map((node: any) => node.attrs.nodeId)).toEqual(['i1', 'p1'])
+  })
+})
+
+describe('resolveEffectiveDocumentMeta', () => {
+  it('数据库字段缺失时从 coverPage/rootAttrs 回填，数据库显式空字符串优先，保留未知扩展字段', () => {
+    const content = {
+      type: 'doc',
+      attrs: {
+        standardType: 'industry',
+        standardNo: 'HG/T 1000—2020',
+        titleEn: 'Root English Title',
+      },
+      content: [
+        {
+          type: 'coverPage',
+          attrs: {
+            standardType: 'group',
+            standardNo: 'T/OLD 001—2020',
+            issuer: '旧封面发布单位',
+            icsCode: '35.240',
+            replaces: 'HG/T 900—2018',
+          },
+        },
+      ],
+    }
+
+    const effective = resolveEffectiveDocumentMeta(
+      {
+        icsCode: '',
+        customExt: { kept: true },
+      } as unknown as DocumentMeta,
+      content,
+      '回退文档标题',
+    ) as unknown as Record<string, unknown>
+
+    expect(effective).toMatchObject({
+      standardType: 'industry',
+      standardNo: 'HG/T 1000—2020',
+      titleCn: '回退文档标题',
+      titleEn: 'Root English Title',
+      issuer: '旧封面发布单位',
+      icsCode: '',
+      replaces: 'HG/T 900—2018',
+      customExt: { kept: true },
+    })
+  })
+
+  it('映射 IR standardType 并支持从 rootAttrs 回填 issuer', () => {
+    const effective = resolveEffectiveDocumentMeta(
+      {} as DocumentMeta,
+      {
+        type: 'doc',
+        attrs: { standardType: 'guide', issuer: '根属性发布单位' },
+        content: [],
+      },
+    )
+    expect(effective.standardType).toBe('guidance')
+    expect(effective.issuer).toBe('根属性发布单位')
+
+    const gbDefault = resolveEffectiveDocumentMeta(
+      {} as DocumentMeta,
+      { type: 'doc', content: [] },
+    )
+    expect(gbDefault.standardType).toBe('national')
   })
 })

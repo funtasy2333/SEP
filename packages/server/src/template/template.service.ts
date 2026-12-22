@@ -15,6 +15,7 @@ import {
   buildDocx,
   buildPdfExportRequest,
   checkExportGuard,
+  resolveEffectiveDocumentMeta,
   synchronizeCoverMetadata,
   type DocumentOperationWarning,
   type OperationEffect,
@@ -923,7 +924,11 @@ export class TemplateService {
         manager.getRepository(TemplateEntity),
         templateId,
       );
-      const currentMeta = (current.meta ?? {}) as unknown as DocumentMeta;
+      const currentMeta = resolveEffectiveDocumentMeta(
+        current.meta,
+        current.content,
+        current.title,
+      );
       const applied = applyTemplateToDocumentMeta(currentMeta, template, { metaMode });
 
       if (applied.meta.coverLayout !== undefined) {

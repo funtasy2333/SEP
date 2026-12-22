@@ -377,8 +377,11 @@ const isMissingBoundTemplate = computed(() => (
   && !matchedBoundTemplate.value
 ))
 
+const TEMPLATE_BINDING_FIELDS = new Set<string>(['standardType', 'sourceTemplateUid', 'sourceTemplateName'])
 const pendingTemplate = ref<StandardTemplate | null>(null)
 const preTemplateSnapshot = ref<DocumentSettingsDraft | null>(null)
+const lastAppliedDraft = ref<DocumentSettingsDraft | null>(null)
+const manualDesignationType = ref<string | null>(null)
 const templateMetaMode = ref<ApplyTemplateMetaMode>('fill_empty')
 const showMetaModeSelector = computed(() => (
   Boolean(pendingTemplate.value && hasConfigurableTemplateDefaultMeta(pendingTemplate.value))
@@ -387,6 +390,8 @@ const showMetaModeSelector = computed(() => (
 function resetPendingTemplateState() {
   pendingTemplate.value = null
   preTemplateSnapshot.value = null
+  lastAppliedDraft.value = null
+  manualDesignationType.value = null
   templateMetaMode.value = 'fill_empty'
 }
 
@@ -454,12 +459,38 @@ function scrollToSection(id: string) {
 }
 
 function applyPendingTemplate(template: StandardTemplate, mode: ApplyTemplateMetaMode) {
-  const base: DocumentSettingsDraft = {
-    ...(preTemplateSnapshot.value ?? cloneDocumentSettingsDraft(props.draft)),
-    titleCn: props.draft.titleCn,
-    stage: props.draft.stage,
+  if (!preTemplateSnapshot.value) {
+    preTemplateSnapshot.value = cloneDocumentSettingsDraft(props.draft)
+  } else if (lastAppliedDraft.value) {
+    const snap = preTemplateSnapshot.value as unknown as Record<string, unknown>
+    const current = props.draft as unknown as Record<string, unknown>
+    const last = lastAppliedDraft.value as unknown as Record<string, unknown>
+    for (const key of DOCUMENT_SETTINGS_FIELDS) {
+      if (TEMPLATE_BINDING_FIELDS.has(key)) continue
+      if ((current[key] ?? '') !== (last[key] ?? '')) {
+        snap[key] = current[key]
+        if (key === 'coverDesignation') {
+          manualDesignationType.value = props.draft.coverDesignation.trim()
+            ? props.draft.standardType
+            : null
+        }
+      }
+    }
   }
+  const base = cloneDocumentSettingsDraft(preTemplateSnapshot.value)
   const result = applyTemplateToSettingsDraft(base, template, mode)
+  if (
+    manualDesignationType.value === template.baseType
+    && (mode !== 'overwrite' || !template.defaultMeta?.coverDesignation?.trim())
+  ) {
+    result.draft.coverDesignation = preTemplateSnapshot.value.coverDesignation
+    if (template.baseType === 'industry' && (mode !== 'overwrite' || !template.defaultMeta?.industryName?.trim())) {
+      result.draft.industryName = preTemplateSnapshot.value.industryName
+    }
+    if (template.baseType === 'local' && (mode !== 'overwrite' || !template.defaultMeta?.regionName?.trim())) {
+      result.draft.regionName = preTemplateSnapshot.value.regionName
+    }
+  }
   designationDraft.changeType(result.draft.standardType)
   const mutableDraft = props.draft as unknown as Record<string, unknown>
   for (const key of DOCUMENT_SETTINGS_FIELDS) {
@@ -470,6 +501,7 @@ function applyPendingTemplate(template: StandardTemplate, mode: ApplyTemplateMet
   } else {
     delete props.draft.coverLayout
   }
+  lastAppliedDraft.value = cloneDocumentSettingsDraft(result.draft)
   if (result.coverLayoutDowngraded) {
     ElMessage.warning('国家标准和指导性技术文件禁止修改或替换右上角标志，已自动恢复默认标志并将徽标位置调整为左上角。')
   }

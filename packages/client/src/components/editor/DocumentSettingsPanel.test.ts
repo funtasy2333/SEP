@@ -734,3 +734,163 @@ it('在存在 Pinia 且未传 templates prop 时自动调用 templateApi.list �
     root.remove()
   }
 })
+
+it('套用自定义模板后再手动修改字段，切换 metaMode 或换用另一自定义模板时保留手动编辑并仅回滚前模板引入值', async () => {
+  const tplA: StandardTemplate = {
+    id: 61,
+    uid: '61111111-1111-4111-8111-111111111161',
+    name: '团体模板A',
+    description: '',
+    baseType: StandardType.GROUP,
+    defaultStage: DocumentStage.WORKING_DRAFT,
+    defaultMeta: {
+      issuer: '模板A协会',
+      icsCode: '35.240',
+      proposer: '模板A提出',
+    },
+    coverLayout: { notice: { text: 'A声明', position: 'above_dates' } },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+  const tplB: StandardTemplate = {
+    id: 62,
+    uid: '62222222-2222-4222-8222-222222222262',
+    name: '团体模板B',
+    description: '',
+    baseType: StandardType.GROUP,
+    defaultStage: DocumentStage.WORKING_DRAFT,
+    defaultMeta: {
+      applicant: '模板B起草',
+    },
+    coverLayout: { notice: { text: 'B声明', position: 'above_dates' } },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+
+  const root = document.createElement('div')
+  document.body.append(root)
+  const draft = ref<DocumentSettingsDraft>({
+    standardType: 'national',
+    stage: 'working_draft',
+    titleCn: '保留手动编辑测试',
+    titleEn: '',
+    standardNo: 'GB/T 100—2026',
+    icsCode: '',
+    ccsCode: '',
+    issuer: '原有发布单位',
+    applicant: '',
+    proposer: '',
+    technicalCommittee: '',
+    replaces: '',
+    consistency: '',
+    publishDate: '',
+    implementDate: '',
+    filingNo: '',
+    industryName: '',
+    regionName: '',
+    coverDesignation: '',
+  })
+  const dirty = ref(false)
+  const app = createApp({
+    setup: () => () => h(DocumentSettingsPanel, {
+      draft: draft.value,
+      dirty: dirty.value,
+      saving: false,
+      saveError: false,
+      templates: [tplA, tplB],
+    }),
+  })
+  app.use(ElementPlus).mount(root)
+  const settle = async () => {
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    await nextTick()
+  }
+  const clickMode = async (mode: 'fill_empty' | 'layout_only' | 'overwrite') => {
+    const radio = root.querySelector<HTMLElement>(`[data-testid="settings-meta-mode-${mode}"]`)!
+    const input = radio.querySelector<HTMLInputElement>('input') ?? radio
+    input.click()
+    await settle()
+  }
+  const pickCustomTemplate = async (id: number) => {
+    const trigger = root.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-trigger"]')!
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="settings-template-picker-type-group"]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>(`[data-testid="settings-template-picker-tpl-${id}"]`)!.click()
+    await settle()
+  }
+
+  try {
+    await settle()
+    // 1. Select custom group Template A (fill_empty)
+    await pickCustomTemplate(61)
+    dirty.value = true
+    await settle()
+    expect(draft.value).toMatchObject({
+      standardType: 'group',
+      issuer: '原有发布单位',
+      icsCode: '35.240',
+      proposer: '模板A提出',
+      publishDate: '',
+    })
+
+    // 2. Manually edit publishDate, icsCode, and 标准类型名称
+    draft.value.publishDate = '2026-06-01'
+    draft.value.icsCode = '99.999'
+    const designationInput = root.querySelector<HTMLInputElement>('input[aria-label="标准类型名称"]')!
+    designationInput.value = '人工协会'
+    designationInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    expect(draft.value.coverDesignation).toBe('人工协会团体标准')
+
+    // 3. Switch to layout_only: manual edits stay, untouched template-filled proposer rolls back
+    await clickMode('layout_only')
+    expect(draft.value).toMatchObject({
+      publishDate: '2026-06-01',
+      icsCode: '99.999',
+      coverDesignation: '人工协会团体标准',
+      issuer: '原有发布单位',
+      proposer: '',
+    })
+
+    // 4. Switch to overwrite: manual publishDate stays, template issuer/icsCode/proposer apply
+    await clickMode('overwrite')
+    expect(draft.value).toMatchObject({
+      publishDate: '2026-06-01',
+      issuer: '模板A协会',
+      icsCode: '35.240',
+      proposer: '模板A提出',
+    })
+
+    // 5. Switch back to fill_empty: manual icsCode & original issuer restore, proposer fills
+    await clickMode('fill_empty')
+    expect(draft.value).toMatchObject({
+      publishDate: '2026-06-01',
+      icsCode: '99.999',
+      issuer: '原有发布单位',
+      proposer: '模板A提出',
+      coverDesignation: '人工协会团体标准',
+    })
+
+    // 6. Switch to custom group Template B: manual edits stay, Template A's proposer rolls back, Template B's applicant applies
+    await pickCustomTemplate(62)
+    expect(draft.value).toMatchObject({
+      publishDate: '2026-06-01',
+      icsCode: '99.999',
+      coverDesignation: '人工协会团体标准',
+      issuer: '原有发布单位',
+      proposer: '',
+      applicant: '模板B起草',
+    })
+  } finally {
+    await nextTick()
+    app.unmount()
+    root.remove()
+  }
+})

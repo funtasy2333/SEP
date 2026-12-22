@@ -386,4 +386,119 @@ describe('POST /api/documents/:id/apply-template', () => {
     expect(res.body.meta.coverLayout?.logo?.position).toBe('top_left');
     expect(res.body.meta.coverLayout?.topRightMark).toBeUndefined();
   });
+
+  it('resolves legacy cover metadata before fill_empty and overwrite merges', async () => {
+    const tpl = await t.templates.create({
+      name: '兼容旧文档模板',
+      baseType: 'group',
+      defaultMeta: {
+        stdPrefix: 'T/NEW',
+        issuer: '模板发布单位',
+        icsCode: '99.999',
+        proposer: '模板提出单位',
+      },
+    });
+
+    // 1. Legacy document: DB meta omits standardNo/issuer/icsCode, values live only in coverPage.attrs
+    const docFormal = await createTestDocument();
+    const formalContent = makeDocContent();
+    formalContent.content![0]!.attrs = {
+      standardType: 'industry',
+      standardNo: 'HG/T 1000—2020',
+      titleCn: '旧文档正式编号',
+      issuer: '旧发布单位',
+      icsCode: '35.240',
+    };
+    await t.dataSource.query('UPDATE documents SET meta = ?, content = ? WHERE id = ?', [
+      JSON.stringify({ standardType: 'industry', titleCn: '旧文档正式编号' }),
+      JSON.stringify(formalContent),
+      docFormal.id,
+    ]);
+
+    const formalRes = await t.http
+      .post(`/api/documents/${docFormal.id}/apply-template`)
+      .send({ baseRevision: docFormal.revision, templateId: tpl.id, metaMode: 'fill_empty' })
+      .expect(200);
+
+    expect(formalRes.body.meta).toMatchObject({
+      standardType: 'group',
+      standardNo: 'HG/T 1000—2020',
+      issuer: '旧发布单位',
+      icsCode: '35.240',
+      proposer: '模板提出单位',
+    });
+    expect(formalRes.body.updatedFields).not.toContain('standardNo');
+    expect(formalRes.body.updatedFields).not.toContain('issuer');
+    expect(formalRes.body.updatedFields).not.toContain('icsCode');
+    const formalSavedDoc = await t.http.get(`/api/documents/${docFormal.id}`).expect(200);
+    const formalCover = (formalSavedDoc.body.content.content as PMJsonNode[]).find((n) => n.type === 'coverPage');
+    expect(formalCover?.attrs).toMatchObject({
+      standardNo: 'HG/T 1000—2020',
+      issuer: '旧发布单位',
+      icsCode: '35.240',
+      proposer: '模板提出单位',
+    });
+
+    // 2. Legacy placeholder standardNo in coverPage.attrs -> replaced with template prefix
+    const docPlaceholder = await createTestDocument();
+    const placeholderContent = makeDocContent();
+    placeholderContent.content![0]!.attrs = {
+      standardType: 'national',
+      standardNo: 'GB/T XXXXX—XXXX',
+      titleCn: '旧占位编号文档',
+    };
+    await t.dataSource.query('UPDATE documents SET meta = ?, content = ? WHERE id = ?', [
+      JSON.stringify({ standardType: 'national', titleCn: '旧占位编号文档' }),
+      JSON.stringify(placeholderContent),
+      docPlaceholder.id,
+    ]);
+    const placeholderRes = await t.http
+      .post(`/api/documents/${docPlaceholder.id}/apply-template`)
+      .send({ baseRevision: docPlaceholder.revision, templateId: tpl.id, metaMode: 'fill_empty' })
+      .expect(200);
+    expect(placeholderRes.body.meta.standardNo).toBe('T/NEW XXXXX—XXXX');
+
+    // 3. Explicit empty string in DB meta wins over stale coverPage.attrs -> filled by template
+    const docCleared = await createTestDocument();
+    const clearedContent = makeDocContent();
+    clearedContent.content![0]!.attrs = {
+      standardType: 'national',
+      standardNo: 'GB/T 888—2020',
+      titleCn: '显式清空字段文档',
+      issuer: '旧单位',
+    };
+    await t.dataSource.query('UPDATE documents SET meta = ?, content = ? WHERE id = ?', [
+      JSON.stringify({ standardType: 'national', titleCn: '显式清空字段文档', issuer: '' }),
+      JSON.stringify(clearedContent),
+      docCleared.id,
+    ]);
+    const clearedRes = await t.http
+      .post(`/api/documents/${docCleared.id}/apply-template`)
+      .send({ baseRevision: docCleared.revision, templateId: tpl.id, metaMode: 'fill_empty' })
+      .expect(200);
+    expect(clearedRes.body.meta.standardNo).toBe('GB/T 888—2020');
+    expect(clearedRes.body.meta.issuer).toBe('模板发布单位');
+
+    // 4. overwrite mode replaces legacy cover issuer & standardNo when template defines them
+    const tplWithStdNo = await t.templates.create({
+      name: '带编号覆盖模板',
+      baseType: 'group',
+      defaultMeta: {
+        standardNo: 'T/OVR 001—2026',
+        issuer: '覆盖发布单位',
+      },
+    });
+    const docOverwrite = await createTestDocument();
+    await t.dataSource.query('UPDATE documents SET meta = ?, content = ? WHERE id = ?', [
+      JSON.stringify({ standardType: 'industry', titleCn: '覆盖模式旧文档' }),
+      JSON.stringify(formalContent),
+      docOverwrite.id,
+    ]);
+    const overwriteRes = await t.http
+      .post(`/api/documents/${docOverwrite.id}/apply-template`)
+      .send({ baseRevision: docOverwrite.revision, templateId: tplWithStdNo.id, metaMode: 'overwrite' })
+      .expect(200);
+    expect(overwriteRes.body.meta.standardNo).toBe('T/OVR 001—2026');
+    expect(overwriteRes.body.meta.issuer).toBe('覆盖发布单位');
+  });
 });
