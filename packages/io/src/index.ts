@@ -59,7 +59,11 @@ export type {
   OutputBoundaryFormat,
 } from './exportGuard'
 
-export { COVER_SETTINGS_KEYS, synchronizeCoverMetadata } from './coverMetadata'
+export {
+  COVER_SETTINGS_KEYS,
+  resolveEffectiveDocumentMeta,
+  synchronizeCoverMetadata,
+} from './coverMetadata'
 
 export { buildPdfExportRequest, extractPdfTocTargets } from './pdfExport'
 export type { PdfExportOptions, PdfExportRequest, PdfTocTarget } from './pdfExport'

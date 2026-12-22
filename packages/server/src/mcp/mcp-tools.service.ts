@@ -16,6 +16,7 @@ import {
   type ExportGuardFailure,
 } from '@ses/io';
 import {
+  APPLY_TEMPLATE_META_MODES,
   DocumentStage,
   createNewDocument,
   instantiateTemplateDocument,
@@ -38,7 +39,7 @@ import {
 import { normalizeContent } from '../editor-schema/editor-schema';
 import type { ExportWarning } from '../export/export-http';
 import { ExportService } from '../export/export.service';
-import { TemplateService } from '../template/template.service';
+import { TemplateService, parseTemplateIdentifier } from '../template/template.service';
 import { isAllowedHost } from './mcp-access';
 import { normalizeClientName } from './mcp-client-name';
 import { DEFAULT_EDITOR_BASE_URL } from './mcp.constants';
@@ -162,6 +163,7 @@ export class McpToolsService {
     update_template: (args) => this.updateTemplate(args),
     apply_template_operations: (args, context) =>
       this.applyTemplateOperations(args, context),
+    apply_template: (args, context) => this.applyTemplate(args, context),
   };
 
   constructor(
@@ -795,5 +797,29 @@ export class McpToolsService {
       problems: result.problems,
       warnings: result.warnings,
     });
+  }
+
+  private async applyTemplate(
+    args: ToolArgs,
+    context: McpToolContext,
+  ): Promise<CallToolResult> {
+    assertOnlyKeys(args, ['documentId', 'baseRevision', 'templateId', 'metaMode']);
+    const documentId = parseDocumentId(args.documentId);
+    const baseRevision = parseBaseRevision(args.baseRevision);
+    const templateId = parseTemplateIdentifier(args.templateId);
+    const metaMode = optionalEnum(args, 'metaMode', APPLY_TEMPLATE_META_MODES);
+    const result = await this.templates.applyTemplateToDocument(
+      documentId,
+      {
+        baseRevision,
+        templateId,
+        ...(metaMode !== undefined ? { metaMode } : {}),
+      },
+      {
+        source: 'ai',
+        client: normalizeClientName(context.clientName),
+      },
+    );
+    return jsonResult(result);
   }
 }

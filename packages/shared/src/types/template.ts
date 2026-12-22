@@ -213,3 +213,19 @@ export interface StandardTemplate {
   createdAt?: string;
   updatedAt?: string;
 }
+
+/** 套用模板到已有文档时的预设元信息合并模式 */
+export const ApplyTemplateMetaMode = {
+  FILL_EMPTY: 'fill_empty',
+  LAYOUT_ONLY: 'layout_only',
+  OVERWRITE: 'overwrite',
+} as const;
+
+export type ApplyTemplateMetaMode = (typeof ApplyTemplateMetaMode)[keyof typeof ApplyTemplateMetaMode];
+
+export const APPLY_TEMPLATE_META_MODES: readonly ApplyTemplateMetaMode[] = [
+  ApplyTemplateMetaMode.FILL_EMPTY,
+  ApplyTemplateMetaMode.LAYOUT_ONLY,
+  ApplyTemplateMetaMode.OVERWRITE,
+];
+

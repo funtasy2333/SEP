@@ -19,6 +19,7 @@
           <li><code>create_template</code>：从已有文档或新结构创建自定义模板</li>
           <li><code>update_template</code> / <code>apply_template_operations</code>：局部调整占位符、条款骨架与版式 presets</li>
           <li><code>create_document(templateId)</code>：按指定模板一键实例化新标准文件</li>
+          <li><code>apply_template</code>：给已有标准文档套用自定义模板或切回内置默认模板（保留正文与前言）</li>
         </ul>
       </section>
 

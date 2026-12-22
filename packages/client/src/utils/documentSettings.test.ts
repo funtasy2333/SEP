@@ -2,11 +2,23 @@
 import { getSchema } from '@tiptap/core'
 import { describe, expect, it } from 'vitest'
 import { buildXml46687Package } from '@ses/io'
-import { getCoverDesignation, irMetaFromDocumentMeta, pmToIr, renderCoverHtml, type DocumentMeta, type PMJsonNode } from '@ses/shared'
+import {
+  DocumentStage,
+  StandardType,
+  getBuiltinTemplate,
+  getCoverDesignation,
+  irMetaFromDocumentMeta,
+  pmToIr,
+  renderCoverHtml,
+  type DocumentMeta,
+  type PMJsonNode,
+  type StandardTemplate,
+} from '@ses/shared'
 import { createEditorExtensions } from '../extensions/editorExtensions'
 import { exportSemanticJson } from '../serializer'
 import { prepareDocxInput } from '../serializer/docxExporter'
 import {
+  applyTemplateToSettingsDraft,
   cloneDocumentSettingsDraft,
   documentMetaFromSettingsDraft,
   documentSettingsDraftFromDocument,
@@ -308,5 +320,140 @@ describe('文件设置草稿与封面同步', () => {
     const blankCover = renderCoverHtml({ standardType: 'gb', ...irMetaFromDocumentMeta(blankMeta) }, 'working_draft')
     expect(blankCover).toContain('XXXX-XX-XX 发布')
     expect(blankCover).toContain('XXXX-XX-XX 实施')
+  })
+
+  it('保留并比较 sourceTemplateUid 与 sourceTemplateName，清除时从文档元数据删除', () => {
+    const baseMeta = {
+      ...documentMeta,
+      standardType: 'group' as const,
+      sourceTemplateUid: '11111111-1111-4111-8111-111111111111',
+      sourceTemplateName: '测试团体模板',
+    } as DocumentMeta
+    const draft = documentSettingsDraftFromDocument({
+      title: '模板绑定测试',
+      meta: baseMeta,
+      stage: 'working_draft',
+      content: legacyContent(),
+    })
+    expect(draft.sourceTemplateUid).toBe('11111111-1111-4111-8111-111111111111')
+    expect(draft.sourceTemplateName).toBe('测试团体模板')
+
+    const cloned = cloneDocumentSettingsDraft(draft)
+    expect(sameDocumentSettingsDraft(draft, cloned)).toBe(true)
+
+    cloned.sourceTemplateName = '改名后的模板'
+    expect(sameDocumentSettingsDraft(draft, cloned)).toBe(false)
+
+    const updatedMeta = documentMetaFromSettingsDraft(baseMeta, cloned)
+    expect(updatedMeta.sourceTemplateUid).toBe('11111111-1111-4111-8111-111111111111')
+    expect(updatedMeta.sourceTemplateName).toBe('改名后的模板')
+
+    cloned.sourceTemplateUid = ''
+    cloned.sourceTemplateName = ''
+    const clearedMeta = documentMetaFromSettingsDraft(baseMeta, cloned)
+    expect(clearedMeta.sourceTemplateUid).toBeUndefined()
+    expect(clearedMeta.sourceTemplateName).toBeUndefined()
+  })
+
+  it('applyTemplateToSettingsDraft 支持 fill_empty / layout_only / overwrite、切回默认清空 coverLayout 与 national 降级', () => {
+    const logoUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const customGroupTpl: StandardTemplate = {
+      id: 7,
+      uid: '22222222-2222-4222-8222-222222222222',
+      name: '团体定制模板',
+      description: '',
+      baseType: StandardType.GROUP,
+      defaultStage: DocumentStage.APPROVAL_DRAFT,
+      defaultMeta: {
+        stdPrefix: 'T/TEST',
+        issuer: '模板发布协会',
+        icsCode: '35.240.99',
+        proposer: '模板提出单位',
+      },
+      coverLayout: {
+        logo: { dataUrl: logoUrl, position: 'replace_mark', widthMm: 28, heightMm: 14 },
+        notice: { text: '模板声明', position: 'above_dates' },
+      },
+      content: { type: 'doc', content: [] },
+      source: 'human',
+      readonly: false,
+      revision: 1,
+    }
+
+    const baseDraft = documentSettingsDraftFromDocument({
+      title: '已有标准',
+      meta: {
+        standardType: 'national',
+        titleCn: '不可覆盖的中文题名',
+        standardNo: 'GB/T XXXXX—XXXX',
+        issuer: '原有发布单位',
+        icsCode: '',
+      },
+      stage: 'review_draft',
+      content: legacyContent(),
+    })
+
+    // fill_empty: fills empty icsCode/proposer, updates placeholder standardNo, preserves issuer/titleCn/stage
+    const filled = applyTemplateToSettingsDraft(baseDraft, customGroupTpl, 'fill_empty')
+    expect(filled.coverLayoutDowngraded).toBe(false)
+    expect(filled.draft).toMatchObject({
+      standardType: 'group',
+      stage: 'review_draft',
+      titleCn: '不可覆盖的中文题名',
+      standardNo: 'T/TEST XXXXX—XXXX',
+      issuer: '原有发布单位',
+      icsCode: '35.240.99',
+      proposer: '模板提出单位',
+      sourceTemplateUid: customGroupTpl.uid,
+      sourceTemplateName: customGroupTpl.name,
+    })
+    expect(filled.draft.coverLayout?.logo?.position).toBe('replace_mark')
+
+    // layout_only: only updates binding, standardType, coverLayout
+    const layoutOnly = applyTemplateToSettingsDraft(baseDraft, customGroupTpl, 'layout_only')
+    expect(layoutOnly.draft).toMatchObject({
+      standardType: 'group',
+      standardNo: 'GB/T XXXXX—XXXX',
+      issuer: '原有发布单位',
+      icsCode: '',
+      proposer: '',
+      sourceTemplateUid: customGroupTpl.uid,
+    })
+    expect(layoutOnly.draft.coverLayout?.notice?.text).toBe('模板声明')
+
+    // overwrite: overwrites issuer with template default, never overwrites titleCn
+    const overwritten = applyTemplateToSettingsDraft(baseDraft, customGroupTpl, 'overwrite')
+    expect(overwritten.draft).toMatchObject({
+      titleCn: '不可覆盖的中文题名',
+      issuer: '模板发布协会',
+      standardNo: 'T/TEST XXXXX—XXXX',
+      icsCode: '35.240.99',
+      proposer: '模板提出单位',
+    })
+
+    // national guard downgrades replace_mark -> top_left
+    const nationalTpl: StandardTemplate = {
+      ...customGroupTpl,
+      id: 8,
+      uid: '33333333-3333-4333-8333-333333333333',
+      name: '国标自定义模板',
+      baseType: StandardType.NATIONAL,
+    }
+    const downgraded = applyTemplateToSettingsDraft(baseDraft, nationalTpl, 'fill_empty')
+    expect(downgraded.coverLayoutDowngraded).toBe(true)
+    expect(downgraded.draft.coverLayout?.logo?.position).toBe('top_left')
+
+    // revert to builtin default removes coverLayout and outputs coverLayout: null on save
+    const builtinNational = getBuiltinTemplate('builtin:national')!
+    const reverted = applyTemplateToSettingsDraft(filled.draft, builtinNational, 'fill_empty')
+    expect(reverted.draft.coverLayout).toBeUndefined()
+    expect(reverted.draft.sourceTemplateUid).toBe(builtinNational.uid)
+    expect(reverted.draft.sourceTemplateName).toBe(builtinNational.name)
+    const savedMeta = documentMetaFromSettingsDraft(
+      { standardType: 'group', titleCn: '不可覆盖的中文题名', coverLayout: customGroupTpl.coverLayout },
+      reverted.draft,
+    )
+    expect((savedMeta as unknown as Record<string, unknown>).coverLayout).toBeNull()
   })
 })
