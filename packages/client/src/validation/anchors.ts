@@ -50,9 +50,14 @@ export function resolveValidationIssueAnchors(doc: PMNode, issues: readonly Vali
 
   return issues.map((issue) => {
     const evidence = firstLocatableEvidence(issue)
-    const selectedNodeId = issue.ruleId === 'term.minimum-usage' && evidence
+    let selectedNodeId = issue.ruleId === 'term.minimum-usage' && evidence
       ? evidence.nodeId
       : issue.nodeId ?? evidence?.nodeId ?? null
+    // pmToIr wraps the inline content of stdListItem in a synthetic <itemId>.p0 paragraph.
+    if (issue.ruleId === 'term.minimum-usage' && evidence && selectedNodeId?.endsWith('.p0') && !byNodeId.has(selectedNodeId)) {
+      const itemId = selectedNodeId.slice(0, -3)
+      if (byNodeId.get(itemId)?.some(node => node.nodeType === 'stdListItem')) selectedNodeId = itemId
+    }
     const source = selectedNodeId !== null && selectedNodeId === issue.nodeId ? 'issue' : evidence ? 'evidence' : undefined
     const evidenceIndex = source === 'evidence' ? evidence?.index : undefined
 
