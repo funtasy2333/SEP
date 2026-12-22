@@ -389,24 +389,60 @@ const stepDone = computed(() => ({
   contrib: !!form.value.proposer || !!form.value.technicalCommittee || !!form.value.issuer || !!form.value.applicant,
 }))
 
+const TEMPLATE_PRESET_STRING_FIELDS = [
+  'stdPrefix',
+  'titleEn',
+  'icsCode',
+  'ccsCode',
+  'issuer',
+  'applicant',
+  'proposer',
+  'technicalCommittee',
+  'replaces',
+  'consistency',
+  'industryName',
+  'regionName',
+  'coverDesignation',
+] as const satisfies ReadonlyArray<keyof NewDocForm>
+
+type TemplatePresetField = 'stage' | (typeof TEMPLATE_PRESET_STRING_FIELDS)[number]
+type AppliedPresetRecord = Partial<Record<TemplatePresetField, { previous: string; applied: string }>>
+
+const appliedTemplateFields = ref<AppliedPresetRecord | null>(null)
+
+function rollbackAppliedTemplateFields() {
+  const record = appliedTemplateFields.value
+  if (!record) return
+  const mutableForm = form.value as unknown as Record<string, string>
+  for (const [key, entry] of Object.entries(record)) {
+    if (!entry) continue
+    if (mutableForm[key] === entry.applied) {
+      mutableForm[key] = entry.previous
+    }
+  }
+  appliedTemplateFields.value = null
+}
+
 function applyTemplatePreset(tpl: StandardTemplate) {
+  rollbackAppliedTemplateFields()
   selectedTemplateId.value = String(tpl.id)
   designationDraft.changeType(tpl.baseType)
   const dm = tpl.defaultMeta ?? {}
-  form.value.stage = tpl.defaultStage || 'working_draft'
-  form.value.stdPrefix = dm.stdPrefix ?? ''
-  form.value.titleEn = dm.titleEn ?? ''
-  form.value.icsCode = dm.icsCode ?? ''
-  form.value.ccsCode = dm.ccsCode ?? ''
-  form.value.issuer = dm.issuer ?? ''
-  form.value.applicant = dm.applicant ?? ''
-  form.value.proposer = dm.proposer ?? ''
-  form.value.technicalCommittee = dm.technicalCommittee ?? ''
-  form.value.replaces = dm.replaces ?? ''
-  form.value.consistency = dm.consistency ?? ''
-  form.value.industryName = dm.industryName ?? ''
-  form.value.regionName = dm.regionName ?? ''
-  form.value.coverDesignation = dm.coverDesignation ?? ''
+  const applied: AppliedPresetRecord = {}
+  const targetStage = tpl.defaultStage || 'working_draft'
+  if (form.value.stage !== targetStage) {
+    applied.stage = { previous: form.value.stage, applied: targetStage }
+    form.value.stage = targetStage
+  }
+  const mutableForm = form.value as unknown as Record<string, string>
+  for (const key of TEMPLATE_PRESET_STRING_FIELDS) {
+    const value = dm[key]
+    if (typeof value === 'string' && value.trim() !== '') {
+      applied[key] = { previous: mutableForm[key] ?? '', applied: value }
+      mutableForm[key] = value
+    }
+  }
+  appliedTemplateFields.value = applied
 }
 
 function onSelectTemplateChoice(payload: {
@@ -415,20 +451,12 @@ function onSelectTemplateChoice(payload: {
   isCustom: boolean
 }) {
   userSelectedManually.value = true
-  const wasCustom = Boolean(selectedTemplate.value && !selectedTemplate.value.readonly)
   if (payload.isCustom) {
     applyTemplatePreset(payload.template)
     return
   }
   selectedTemplateId.value = ''
-  if (wasCustom) {
-    form.value = {
-      ...emptyForm(payload.standardType),
-      titleCn: form.value.titleCn,
-      stdNo: form.value.stdNo,
-    }
-    return
-  }
+  rollbackAppliedTemplateFields()
   designationDraft.changeType(payload.standardType)
 }
 
@@ -440,6 +468,7 @@ watch(() => props.modelValue, (open) => {
   const defaultType = (TYPE_DEFS.find((t) => t.id === props.initialType)?.id ?? 'national') as StandardType
   form.value = emptyForm(defaultType)
   selectedTemplateId.value = ''
+  appliedTemplateFields.value = null
   userSelectedManually.value = false
   activeStep.value = 'type'
   if (props.initialTemplateId !== undefined) {

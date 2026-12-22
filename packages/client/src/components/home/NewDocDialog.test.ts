@@ -375,3 +375,128 @@ it('方案 B 级联选择器：无自定义类别单击直选，有自定义展�
     root.remove()
   }
 })
+
+it('选择自定义模板后手动填写或修改字段，切换其他自定义模板或切回默认模板时仅回滚未改动预设', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const visible = ref(false)
+  const submitted: Array<{ form: NewDocForm; tpl?: StandardTemplate }> = []
+  const tplA: StandardTemplate = {
+    id: 81,
+    uid: 'custom-group-tpl-a',
+    name: '团体模板A',
+    description: '',
+    baseType: StandardType.GROUP,
+    defaultStage: DocumentStage.APPROVAL_DRAFT,
+    defaultMeta: {
+      stdPrefix: 'T/PARK',
+      issuer: '智慧园区协会',
+      proposer: '智慧园区提出单位',
+    },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+  const tplB: StandardTemplate = {
+    id: 82,
+    uid: 'custom-group-tpl-b',
+    name: '团体模板B',
+    description: '',
+    baseType: StandardType.GROUP,
+    defaultStage: DocumentStage.REVIEW_DRAFT,
+    defaultMeta: {
+      technicalCommittee: 'B技术委员会',
+    },
+    content: { type: 'doc', content: [] },
+    source: 'human',
+    readonly: false,
+    revision: 1,
+  }
+
+  const app = createApp({
+    setup: () => () => h(NewDocDialog, {
+      modelValue: visible.value,
+      templates: [tplA, tplB],
+      'onUpdate:modelValue': (v: boolean) => { visible.value = v },
+      onCreate: (form: NewDocForm, tpl?: StandardTemplate) => {
+        submitted.push({ form: { ...form }, tpl })
+      },
+    }),
+  })
+  app.use(ElementPlus).mount(root)
+  const settle = async () => { await nextTick(); await new Promise((r) => setTimeout(r, 25)); await nextTick() }
+  const setInput = async (selector: string, value: string) => {
+    const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
+    expect(el).not.toBeNull()
+    el.value = value
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+  }
+  const pickCustom = async (id: number) => {
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-trigger"]')!
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-type-group"]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>(`[data-testid="new-doc-template-picker-tpl-${id}"]`)!.click()
+    await settle()
+  }
+
+  try {
+    visible.value = true
+    await settle()
+
+    // 1. Select custom group Template A
+    await pickCustom(81)
+    expect(document.querySelector<HTMLInputElement>('.prefix-input')?.value).toBe('T/PARK')
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="发布单位"]')?.value).toBe('智慧园区协会')
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="如 工业和信息化部"]')?.value).toBe('智慧园区提出单位')
+
+    // 2. Manually fill unconfigured fields and modify template-supplied issuer
+    await setInput('input[placeholder="例：信息技术 标准化文件编辑系统 通用要求"]', '保留手动输入标准')
+    await setInput('input[placeholder="例：Information technology — Standards Editor System — General requirements"]', 'Manual English Title')
+    await setInput('input[placeholder="如 GB/T 12345—2020"]', 'GB/T 100—2020')
+    await setInput('input[placeholder="如 中国电子技术标准化研究院"]', '手动起草单位')
+    await setInput('textarea[aria-label="发布单位"]', '手动修改发布单位')
+
+    // 3. Switch to custom group Template B: untouched A presets roll back, manual edits stay, B fills
+    await pickCustom(82)
+    expect(document.querySelector<HTMLInputElement>('.prefix-input')?.value).toBe('')
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="如 工业和信息化部"]')?.value).toBe('')
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="如 全国信息技术标准化技术委员会（SAC/TC 28）"]')?.value).toBe('B技术委员会')
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="发布单位"]')?.value).toBe('手动修改发布单位')
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="例：Information technology — Standards Editor System — General requirements"]')?.value).toBe('Manual English Title')
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="如 GB/T 12345—2020"]')?.value).toBe('GB/T 100—2020')
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="如 中国电子技术标准化研究院"]')?.value).toBe('手动起草单位')
+
+    // 4. Switch to default national template: untouched B presets & stage roll back, manual edits stay
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-trigger"]')!
+    trigger.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="new-doc-template-picker-type-national"]')!.click()
+    await settle()
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="如 全国信息技术标准化技术委员会（SAC/TC 28）"]')?.value).toBe('')
+
+    const createBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('创建草案'))!
+    createBtn.click()
+    await settle()
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]!.tpl).toBeUndefined()
+    expect(submitted[0]!.form).toMatchObject({
+      type: 'national',
+      stage: 'working_draft',
+      titleCn: '保留手动输入标准',
+      titleEn: 'Manual English Title',
+      replaces: 'GB/T 100—2020',
+      applicant: '手动起草单位',
+      issuer: '手动修改发布单位',
+      stdPrefix: '',
+      proposer: '',
+      technicalCommittee: '',
+    })
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+}, 15_000)
