@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createApp, defineComponent, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import { useBackgroundRunGuard } from './useBackgroundRunGuard'
 import { useSystemStore } from '@/stores/system'
 import type { SystemInfo } from '@/api/system'
@@ -41,7 +41,7 @@ function fireBeforeUnload(): boolean {
 }
 
 describe('useBackgroundRunGuard', () => {
-  let addSpy: ReturnType<typeof vi.spyOn>
+  let addSpy: MockInstance<typeof window.addEventListener>
 
   beforeEach(() => {
     addSpy = vi.spyOn(window, 'addEventListener')

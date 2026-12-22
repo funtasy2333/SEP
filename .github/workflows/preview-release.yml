@@ -60,6 +60,15 @@ jobs:
         run: python scripts/test_ses_upgrade_windows.py
       - name: Stage the self-contained Windows runtime
         run: ./scripts/build-windows-runtime.ps1 -Output "$env:RUNNER_TEMP\ses-runtime"
+      - name: Test shared XML import matrix collection on Windows
+        if: github.event_name == 'pull_request'
+        run: pnpm --filter @ses/shared test src/xml46687/import/wp83MatrixCoverage.test.ts --maxWorkers=1
+      - name: Test client listener and work directory guards on Windows
+        if: github.event_name == 'pull_request'
+        run: pnpm --filter @ses/client test scripts/wp85ListenerGuard.test.ts scripts/wp85WorkDirGuard.test.ts --maxWorkers=1
+      - name: Test server file output and process spawning on Windows
+        if: github.event_name == 'pull_request'
+        run: pnpm --filter @ses/server test --runInBand src/mcp/mcp-file-output.spec.ts src/system/process-spawner.spec.ts
       - name: Build the Windows release and upgrade test packages
         run: |
           $runtime = Join-Path $env:RUNNER_TEMP 'ses-runtime'

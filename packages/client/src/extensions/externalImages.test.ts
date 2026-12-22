@@ -66,6 +66,10 @@ const chapterJson = (editor: Editor) => JSON.stringify(editor.getJSON().content!
 
 const images = (editor: Editor) => Array.from(editor.view.dom.querySelectorAll('img'))
 
+// ProseMirror 会在单独的行内图旁插入空分隔图。带图片地址的节点仍须参与断言。
+const contentImages = (editor: Editor) =>
+  images(editor).filter(image => !image.matches('.ProseMirror-separator:not([src]):not([srcset])'))
+
 function externalDoc() {
   return content(
     figure('fig-1', FIGURE_URL, { additionalGraphics: [{ nodeId: 'g-1', src: GRAPHIC_URL }] }),
@@ -151,7 +155,9 @@ describe('编辑器里的外部图片：点击才加载', () => {
     const other = createEditor(content(
       { type: 'stdParagraph', attrs: { nodeId: 'p-2' }, content: [{ type: 'inlineImage', attrs: { src: INLINE_URL } }] },
     ))
-    const image = images(other)[0]!
+    const all = contentImages(other)
+    expect(all).toHaveLength(1)
+    const image = all[0]!
     expect(image.getAttribute('src')).toBe(INLINE_URL)
     expect(image.hasAttribute('data-external-src')).toBe(false)
   })
@@ -161,7 +167,7 @@ describe('编辑器里的外部图片：点击才加载', () => {
       figure('fig-d', DATA_URL),
       { type: 'stdParagraph', attrs: { nodeId: 'p-d' }, content: [{ type: 'inlineImage', attrs: { src: DATA_URL } }] },
     ))
-    const all = images(editor)
+    const all = contentImages(editor)
     expect(all).toHaveLength(2)
     for (const image of all) {
       expect(image.getAttribute('src')).toBe(DATA_URL)

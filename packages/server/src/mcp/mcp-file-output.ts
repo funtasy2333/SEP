@@ -282,6 +282,37 @@ export function toOutputFileException(
   }
 }
 
+/** Windows 在祖先是文件时也可能返回 ENOENT。仅在配置范围内检查最近存在的祖先。 */
+async function checkOutputParent(
+  fs: OutputFs,
+  target: string,
+  allowed: AllowedOutputDirs,
+): Promise<void> {
+  const parent = dirname(target);
+  let current = parent;
+  while (true) {
+    let isDirectory: boolean;
+    try {
+      isDirectory = (await fs.stat(current)).isDirectory();
+    } catch (error) {
+      const next = dirname(current);
+      if (
+        errnoOf(error) !== 'ENOENT' ||
+        next === current ||
+        !allowed.dirs.some((dir) => isInsideDirectory(dir, next))
+      ) {
+        throw toOutputFileException(error, target);
+      }
+      current = next;
+      continue;
+    }
+    if (!isDirectory) throw toOutputFileException({ code: 'ENOTDIR' }, target);
+    if (current !== parent)
+      throw toOutputFileException({ code: 'ENOENT' }, target);
+    return;
+  }
+}
+
 /**
  * 校验并规范化 outputPath（入口检查，先于导出执行，避免白白生成一份 PDF 才发现路径不对）。顺序：
  * 1. 开关未关闭（否则 403 `file-write-disabled`）；不含空字符（400 `invalid-output-path`）；
@@ -329,19 +360,7 @@ export async function prepareOutputTarget(
   if (allowed.isDefault && relative(allowed.dirs[0], parent) === '') {
     await ensureDefaultDirectory(fs, parent, target);
   }
-  let parentIsDirectory: boolean;
-  try {
-    parentIsDirectory = (await fs.stat(parent)).isDirectory();
-  } catch (error) {
-    throw toOutputFileException(error, target);
-  }
-  if (!parentIsDirectory) {
-    throw new OutputFileException(
-      400,
-      'parent-not-directory',
-      `outputPath 的父路径不是目录：${parent}`,
-    );
-  }
+  await checkOutputParent(fs, target, allowed);
 
   // 包含关系按真实路径判断。parent 刚确认存在；允许目录不存在或无法解析时跳过它。
   let realParent: string;

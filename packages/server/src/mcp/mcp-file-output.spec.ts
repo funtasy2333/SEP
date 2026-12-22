@@ -349,6 +349,42 @@ describe('outputPath 的写入', () => {
       }
     });
 
+    it.each([
+      ['file', 400, 'parent-not-directory'],
+      ['missing', 400, 'parent-not-found'],
+      ['denied', 403, 'file-write-denied'],
+    ] as const)(
+      'Windows 父路径报 ENOENT，祖先为 %s',
+      async (name, status, code) => {
+        const ancestor = join(dir, name);
+        const fs: OutputFs = {
+          ...nodeOutputFs,
+          stat(path) {
+            if (path === ancestor) {
+              if (name === 'file')
+                return Promise.resolve({ isDirectory: () => false });
+              if (name === 'denied') return Promise.reject(errno('EACCES'));
+            }
+            if (path === dir) return stat(path);
+            return Promise.reject(errno('ENOENT'));
+          },
+        };
+        const error = await failure(() =>
+          prepare(join(ancestor, 'sub', 'deep', 'a.docx'), 'docx', false, fs),
+        );
+        expect(codeOf(error)).toEqual({ status, code });
+      },
+    );
+
+    it('配置目录本身缺失时不继续探查上级目录', async () => {
+      const probe = jest.fn().mockRejectedValue(errno('ENOENT'));
+      const error = await failure(() =>
+        prepare('a.docx', 'docx', false, { ...nodeOutputFs, stat: probe }),
+      );
+      expect(codeOf(error)).toEqual({ status: 400, code: 'parent-not-found' });
+      expect(probe.mock.calls).toEqual([[dir]]);
+    });
+
     it('目标已存在且不覆盖 → 409 file-exists，消息含路径与 overwrite 提示；覆盖时通过', async () => {
       const target = join(dir, 'a.docx');
       await writeFile(target, 'old');

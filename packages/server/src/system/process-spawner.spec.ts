@@ -26,7 +26,15 @@ describe('spawnDetachedProcess', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'ses-spawn-'));
   });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  // Windows 上分离进程写完日志后可能仍短暂占用工作目录。
+  afterEach(() => {
+    rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  });
 
   it('拉起进程，stdout 追加写入日志文件（日志目录不存在时自动创建）', async () => {
     const logFile = join(dir, 'run', 'out.log');
@@ -37,9 +45,9 @@ describe('spawnDetachedProcess', () => {
       logFile,
     });
     const deadline = Date.now() + 5000;
-    while (
-      !(existsSync(logFile) && /oops/.test(readFileSync(logFile, 'utf8')))
-    ) {
+    while (!(
+      existsSync(logFile) && /oops/.test(readFileSync(logFile, 'utf8'))
+    )) {
       if (Date.now() > deadline) throw new Error('日志等待超时');
       await new Promise((r) => setTimeout(r, 20));
     }
@@ -77,9 +85,9 @@ describe('spawnDetachedProcess', () => {
         logFile,
       });
       const deadline = Date.now() + 5000;
-      while (
-        !(existsSync(logFile) && /\n/.test(readFileSync(logFile, 'utf8')))
-      ) {
+      while (!(
+        existsSync(logFile) && /\n/.test(readFileSync(logFile, 'utf8'))
+      )) {
         if (Date.now() > deadline) throw new Error('日志等待超时');
         await new Promise((r) => setTimeout(r, 20));
       }

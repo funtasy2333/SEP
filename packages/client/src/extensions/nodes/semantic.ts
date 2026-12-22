@@ -1,4 +1,4 @@
-import { Extension, Mark, Node, mergeAttributes } from '@tiptap/core'
+import { type Attributes, Extension, Mark, Node, mergeAttributes } from '@tiptap/core'
 import type { DOMOutputSpec } from '@tiptap/pm/model'
 import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
@@ -677,20 +677,25 @@ export const StandardTableRow = TableRow.extend({
   },
 })
 
+// SES 用 textAlign 表示水平对齐。排除 Tiptap 新增的 align，避免旧文档往返时多出 align: null。
+function standardCellAttributes({ align: _align, ...inherited }: Attributes = {}) {
+  return {
+    ...inherited,
+    cellType: stringAttribute('cellType'),
+    unit: cellUnitAttribute,
+    width: { default: null },
+    widthUnit: stringAttribute('widthUnit'),
+    textAlign: stringAttribute('textAlign'),
+    verticalAlign: stringAttribute('verticalAlign'),
+    backgroundColor: stringAttribute('backgroundColor'),
+    ...cellMeasureAttrs,
+    ...cellBorderStyleAttrs,
+  }
+}
+
 export const StandardTableCell = TableCell.extend({
   addAttributes() {
-    return {
-      ...this.parent?.(),
-      cellType: stringAttribute('cellType'),
-      unit: cellUnitAttribute,
-      width: { default: null },
-      widthUnit: stringAttribute('widthUnit'),
-      textAlign: stringAttribute('textAlign'),
-      verticalAlign: stringAttribute('verticalAlign'),
-      backgroundColor: stringAttribute('backgroundColor'),
-      ...cellMeasureAttrs,
-      ...cellBorderStyleAttrs,
-    }
+    return standardCellAttributes(this.parent?.())
   },
 
   parseHTML() {
@@ -704,18 +709,7 @@ export const StandardTableCell = TableCell.extend({
 
 export const StandardTableHeader = TableHeader.extend({
   addAttributes() {
-    return {
-      ...this.parent?.(),
-      cellType: stringAttribute('cellType'),
-      unit: cellUnitAttribute,
-      width: { default: null },
-      widthUnit: stringAttribute('widthUnit'),
-      textAlign: stringAttribute('textAlign'),
-      verticalAlign: stringAttribute('verticalAlign'),
-      backgroundColor: stringAttribute('backgroundColor'),
-      ...cellMeasureAttrs,
-      ...cellBorderStyleAttrs,
-    }
+    return standardCellAttributes(this.parent?.())
   },
 
   parseHTML() {
