@@ -13,6 +13,7 @@ import { DocumentStage, StandardType } from './types/document';
 import type { StandardTemplate } from './types/template';
 import { pmToIr, type PMJsonNode } from './ir/pmToIr';
 import { collectFootnotes } from './ir/footnotes';
+import { getCoverDesignation } from './coverDesignation';
 
 const SAMPLE_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -670,6 +671,132 @@ describe('applyTemplateToDocumentMeta', () => {
     expect(result.coverLayoutDowngraded).toBe(true);
     expect(result.meta.coverLayout?.logo?.position).toBe('top_left');
     expect(result.meta.coverLayout?.topRightMark).toBeUndefined();
+  });
+
+  it('preserves effective cover designations derived from regionName or industryName in fill_empty mode', () => {
+    const localTplWithRegion: StandardTemplate = {
+      id: 301,
+      uid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      name: '浙江地方模板',
+      description: '',
+      baseType: StandardType.LOCAL,
+      defaultStage: DocumentStage.WORKING_DRAFT,
+      defaultMeta: { regionName: '浙江省' },
+      content: { type: 'doc', content: [] },
+      source: 'human',
+      readonly: false,
+      revision: 1,
+    };
+    const localTplWithDesignation: StandardTemplate = {
+      ...localTplWithRegion,
+      id: 302,
+      uid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccd',
+      defaultMeta: { coverDesignation: '浙江省地方标准' },
+    };
+    const industryTpl: StandardTemplate = {
+      id: 303,
+      uid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      name: '电子行业模板',
+      description: '',
+      baseType: StandardType.INDUSTRY,
+      defaultStage: DocumentStage.WORKING_DRAFT,
+      defaultMeta: { industryName: '电子' },
+      content: { type: 'doc', content: [] },
+      source: 'human',
+      readonly: false,
+      revision: 1,
+    };
+
+    // 1. Same-type local doc with regionName only + template regionName or coverDesignation
+    for (const tpl of [localTplWithRegion, localTplWithDesignation]) {
+      const localRes = applyTemplateToDocumentMeta(
+        {
+          titleCn: '江苏地方标准',
+          standardType: StandardType.LOCAL,
+          regionName: '江苏省',
+        },
+        tpl,
+        { metaMode: 'fill_empty' },
+      );
+      expect(localRes.meta.regionName).toBe('江苏省');
+      expect(localRes.meta.coverDesignation).toBeUndefined();
+      expect(getCoverDesignation(localRes.meta)).toBe('江苏省地方标准');
+      expect(localRes.updatedFields).not.toContain('regionName');
+      expect(localRes.updatedFields).not.toContain('coverDesignation');
+    }
+
+    // 2. Same-type industry doc with industryName only + template industryName
+    const industryRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '机械行业标准',
+        standardType: StandardType.INDUSTRY,
+        industryName: '机械',
+      },
+      industryTpl,
+      { metaMode: 'fill_empty' },
+    );
+    expect(industryRes.meta.industryName).toBe('机械');
+    expect(industryRes.meta.coverDesignation).toBeUndefined();
+    expect(getCoverDesignation(industryRes.meta)).toBe('中华人民共和国机械行业标准');
+    expect(industryRes.updatedFields).not.toContain('industryName');
+    expect(industryRes.updatedFields).not.toContain('coverDesignation');
+
+    // 3. Same-type local doc with explicit coverDesignation and empty regionName -> do not inject conflicting regionName
+    const explicitLocalRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '江苏地方标准',
+        standardType: StandardType.LOCAL,
+        coverDesignation: '江苏省地方标准',
+      },
+      localTplWithRegion,
+      { metaMode: 'fill_empty' },
+    );
+    expect(explicitLocalRes.meta.regionName).toBeUndefined();
+    expect(explicitLocalRes.meta.coverDesignation).toBe('江苏省地方标准');
+    expect(getCoverDesignation(explicitLocalRes.meta)).toBe('江苏省地方标准');
+
+    // 4. Same-type local doc with neither regionName nor coverDesignation -> fill both
+    const emptyLocalRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '待定地方标准',
+        standardType: StandardType.LOCAL,
+      },
+      localTplWithRegion,
+      { metaMode: 'fill_empty' },
+    );
+    expect(emptyLocalRes.meta.regionName).toBe('浙江省');
+    expect(emptyLocalRes.meta.coverDesignation).toBe('浙江省地方标准');
+    expect(getCoverDesignation(emptyLocalRes.meta)).toBe('浙江省地方标准');
+
+    // 5. Cross-type doc carrying target regionName -> preserve regionName and clear stale coverDesignation
+    const crossTypeRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '切换类别地方标准',
+        standardType: StandardType.GROUP,
+        coverDesignation: '旧协会团体标准',
+        regionName: '江苏省',
+      },
+      localTplWithRegion,
+      { metaMode: 'fill_empty' },
+    );
+    expect(crossTypeRes.meta.standardType).toBe(StandardType.LOCAL);
+    expect(crossTypeRes.meta.regionName).toBe('江苏省');
+    expect(crossTypeRes.meta.coverDesignation).toBe('');
+    expect(getCoverDesignation(crossTypeRes.meta)).toBe('江苏省地方标准');
+
+    // 6. overwrite mode still replaces regionName and coverDesignation
+    const overwriteLocalRes = applyTemplateToDocumentMeta(
+      {
+        titleCn: '覆盖地方标准',
+        standardType: StandardType.LOCAL,
+        regionName: '江苏省',
+      },
+      localTplWithRegion,
+      { metaMode: 'overwrite' },
+    );
+    expect(overwriteLocalRes.meta.regionName).toBe('浙江省');
+    expect(overwriteLocalRes.meta.coverDesignation).toBe('浙江省地方标准');
+    expect(getCoverDesignation(overwriteLocalRes.meta)).toBe('浙江省地方标准');
   });
 });
 

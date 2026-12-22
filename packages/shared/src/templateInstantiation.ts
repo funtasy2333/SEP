@@ -787,12 +787,25 @@ export function applyTemplateToDocumentMeta(
       nextMeta.coverDesignation = '';
     }
   } else if (mode === ApplyTemplateMetaMode.FILL_EMPTY) {
+    const hasCurrentEffectiveDesignation = !typeChanged && targetHasCustomParts && (
+      Boolean(currentMeta.coverDesignation?.trim())
+      || Boolean(getCoverDesignationName({
+        standardType: targetType,
+        coverDesignation: currentMeta.coverDesignation,
+        industryName: currentMeta.industryName,
+        regionName: currentMeta.regionName,
+      }))
+    );
+    const hasTargetFallbackName =
+      (targetType === 'industry' && Boolean(currentMeta.industryName?.trim()))
+      || (targetType === 'local' && Boolean(currentMeta.regionName?.trim()));
+
     const nextIndustry = tplIndustry || (targetType === 'industry' ? tplDesignationName : '');
-    if (!(currentMeta.industryName?.trim()) && nextIndustry) {
+    if (!(currentMeta.industryName?.trim()) && nextIndustry && !(targetType === 'industry' && hasCurrentEffectiveDesignation)) {
       nextMeta.industryName = nextIndustry;
     }
     const nextRegion = tplRegion || (targetType === 'local' ? tplDesignationName : '');
-    if (!(currentMeta.regionName?.trim()) && nextRegion) {
+    if (!(currentMeta.regionName?.trim()) && nextRegion && !(targetType === 'local' && hasCurrentEffectiveDesignation)) {
       nextMeta.regionName = nextRegion;
     }
     if (!targetHasCustomParts) {
@@ -800,9 +813,9 @@ export function applyTemplateToDocumentMeta(
         nextMeta.coverDesignation = '';
       }
     } else if (typeChanged) {
-      if (tplDesignation) nextMeta.coverDesignation = tplDesignation;
+      if (tplDesignation && !hasTargetFallbackName) nextMeta.coverDesignation = tplDesignation;
       else if (currentMeta.coverDesignation?.trim()) nextMeta.coverDesignation = '';
-    } else if (!(currentMeta.coverDesignation?.trim()) && tplDesignation) {
+    } else if (!hasCurrentEffectiveDesignation && tplDesignation) {
       nextMeta.coverDesignation = tplDesignation;
     }
   } else {
