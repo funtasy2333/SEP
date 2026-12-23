@@ -86,7 +86,7 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP 'SES [preview] 中文 path'
           python -m zipfile -e "release/SES-$version-windows.zip" $destination
           if ($LASTEXITCODE -ne 0) { throw 'Windows ZIP extraction failed' }
-          $root = Join-Path $destination "SES-$version-windows"
+          $root = Join-Path $destination 'SES'
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "SES_E2E_ROOT=$root" -Encoding utf8
           $firewall = "SES portable offline check $env:GITHUB_RUN_ID"
           New-NetFirewallRule -DisplayName $firewall -Direction Outbound -Action Block -RemoteAddress Internet -Program (Join-Path $root '.ses-runtime/node.exe') | Out-Null
@@ -207,7 +207,7 @@ jobs:
           destination="$RUNNER_TEMP/SES 中文 path"
           mkdir -p "$destination"
           ditto -x -k "release/SES-$version-macos-arm64.zip" "$destination"
-          root="$destination/SES-$version-macos-arm64"
+          root="$destination/SES"
           echo "SES_E2E_ROOT=$root" >> "$GITHUB_ENV"
           printf 'SES_GITHUB_API=http://127.0.0.1:9\n' > "$root/.env"
           PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash "$root/启动SES.command"
