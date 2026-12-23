@@ -1,13 +1,9 @@
-SES 标准化文件编辑系统 0.4.0 预览版。
+SES 标准化文件编辑系统 0.4.1 预览版。
 
-## 本版更新（相对 0.3.4 Preview）
+## 本版更新（相对 0.4.0 Preview）
 
-- **已有文档也能换模板**。在文档设置的「标准类别与模板」中选择自定义模板或切回默认模板，保留正文、前言和中文名称。默认仅补全空字段，也可以只换版式，或用模板中的非空预设覆盖对应字段。MCP 新增 `apply_template` 工具。[#155](https://github.com/funtasy2333/SEP/pull/155)
-- **新建文档**。选定标准类别后可直接选择对应模板。切换模板时会保留手动填写的内容。[#155](https://github.com/funtasy2333/SEP/pull/155)
-- **文档检查**。术语使用统计现已涵盖标题、表题和附录。修复多层破折号列项拆分后误报缺少引出语的问题，并修正从检查结果跳转到列项时的位置。[#152](https://github.com/funtasy2333/SEP/pull/152) [#156](https://github.com/funtasy2333/SEP/pull/156)
-- **Word 导出**。修复公式后方的表格跨页时未生成续表，以及目次页码域更新异常的问题。[#151](https://github.com/funtasy2333/SEP/pull/151)
-- **终结线排版**。Word 导出和 HTML 打印版中的终结线由 1.5 磅调为 1.25 磅，与前文末行的间距统一为 25 磅。[#159](https://github.com/funtasy2333/SEP/pull/159)
-- **依赖更新**。升级多项第三方依赖，减少已知安全风险。详见[依赖复查记录](https://github.com/funtasy2333/SEP/blob/v0.4.0-preview/docs/qa/issue-149-dependencies.md)。[#153](https://github.com/funtasy2333/SEP/pull/153)
+- **固定解压目录**。Windows、macOS Apple Silicon 和 macOS 通用源码包的顶层文件夹统一为 `SES`，压缩包文件名仍包含版本号和平台，方便识别及覆盖更新。
+- **Word 终结线**。改用 DrawingML 矢量直线，避免 Word 将段落边框显示为 1.5 磅。横排和竖排均固定长 4.14 厘米、粗 1.25 磅，版心居中，保留 25 磅间隔。[#161](https://github.com/funtasy2333/SEP/pull/161)
 
 ## 应用内升级与退出
 
@@ -18,9 +14,11 @@ SES 标准化文件编辑系统 0.4.0 预览版。
 
 ## 下载与启动
 
-- **Windows 10/11（64 位 x64，自包含）**：下载 `SES-0.4.0-preview-windows.zip`，完整解压后双击 `启动SES.cmd` 即可离线启动；双击 `退出SES.cmd` 退出。
-- **macOS（Apple Silicon arm64，自包含）**：下载 `SES-0.4.0-preview-macos-arm64.zip`，完整解压后双击 `启动SES.command` 即可离线启动；双击 `退出SES.command` 退出。
-- **macOS（通用源码包 / Intel）**：下载 `SES-0.4.0-preview-macos.zip`，安装 Node.js >=20.19.0、pnpm >=9 后完整解压并双击 `启动SES.command`（首次启动联网安装依赖并构建）。
+- **Windows 10/11（64 位 x64，自包含）**：下载 `SES-0.4.1-preview-windows.zip`，完整解压后双击 `启动SES.cmd` 即可离线启动；双击 `退出SES.cmd` 退出。
+- **macOS（Apple Silicon arm64，自包含）**：下载 `SES-0.4.1-preview-macos-arm64.zip`，完整解压后双击 `启动SES.command` 即可离线启动；双击 `退出SES.command` 退出。
+- **macOS（通用源码包 / Intel）**：下载 `SES-0.4.1-preview-macos.zip`，安装 Node.js >=20.19.0、pnpm >=9 后完整解压并双击 `启动SES.command`（首次启动联网安装依赖并构建）。
+
+三个 ZIP 包解压后都只有一个 `SES` 文件夹。手动更新前请退出 SES 并备份旧目录。若旧目录名带版本号，可先将其改为 `SES`，再将同平台、同类型的新包解压到它的上一级目录。选择合并文件夹并覆盖同名程序文件，保留 `packages/server/data/`。如果解压工具只提供整目录替换，请改用应用内升级，避免丢失文档。更名后可在「设置」中重建快捷方式。
 
 从 0.1.1 及更早版本手动升级：先双击退出脚本停止旧版本，将旧目录中的 `packages/server/data/ses.db` 复制到新目录的同一位置后再启动新版本；升级前请备份整个旧目录。
 

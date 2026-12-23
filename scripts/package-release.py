@@ -11,7 +11,7 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.4.0-preview'
+VERSION = '0.4.1-preview'
 CONFIG = [
     'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'tsconfig.base.json',
     'packages/server/nest-cli.json', 'packages/server/webpack.config.js',
@@ -74,7 +74,7 @@ def instructions(platform, version=VERSION, portable=False):
     common = f'''# SES {version.replace('-preview', '')} Preview
 
 标准化文件编辑系统。此包包含 SES 程序源码和启动文件，首次启动需要联网安装依赖并构建，未捆绑系统运行时或第三方依赖。
-请先完整解压到可写的本地目录，再启动；不要在压缩包内双击。Preview 为预览版本。
+请将 ZIP 完整解压到可写的本地目录，进入 `SES` 文件夹后再启动。Preview 为预览版本。
 
 '''
     if portable:
@@ -87,7 +87,7 @@ def instructions(platform, version=VERSION, portable=False):
 
 ## {system}
 
-将 ZIP 完整解压到可写的本地目录。双击「启动SES.{launch}」后，启动成功时窗口会自动关闭，编辑器会在默认浏览器中打开，并首次自动创建桌面和{menu_target}快捷方式。包内已包含 Node.js、程序和运行依赖，解压后即可离线启动。
+将 ZIP 完整解压到可写的本地目录，进入 `SES` 文件夹。双击「启动SES.{launch}」后，启动成功时窗口会自动关闭，编辑器会在默认浏览器中打开，并首次自动创建桌面和{menu_target}快捷方式。包内已包含 Node.js、程序和运行依赖，解压后即可离线启动。
 
 在网页右上角「设置」中可重建快捷方式或开启「开机后台自启」。用完后双击「退出SES.{launch}」，也可以在网页的「设置 → 升级 / 退出」中退出。关闭网页后，服务仍在后台运行。编辑器地址为 {client_url}，MCP 地址为 http://127.0.0.1:3000/mcp。
 
@@ -178,8 +178,8 @@ def build_archive(platform, output, version=None, commit=None, windows_runtime=N
         files['LICENSE'] = ROOT / 'LICENSE'
     output.mkdir(parents=True, exist_ok=True)
     suffix = 'macos-arm64' if macos_runtime is not None else platform
-    root = f'SES-{version}-{suffix}'
-    target = output / f'{root}.zip'
+    root = 'SES'
+    target = output / f'SES-{version}-{suffix}.zip'
     with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, source in sorted(files.items()):
             info = zipfile.ZipInfo(f'{root}/{name}')
@@ -214,7 +214,7 @@ def build_archive(platform, output, version=None, commit=None, windows_runtime=N
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT / 'release')
-    parser.add_argument('--print-version', action='store_true', help='print the release version (e.g. 0.4.0-preview) and exit')
+    parser.add_argument('--print-version', action='store_true', help='print the release version (e.g. 0.4.1-preview) and exit')
     parser.add_argument('--version', default=None, help='override VERSION (CI uses this to build a "newer" package)')
     parser.add_argument('--platform', choices=('windows', 'macos'))
     parser.add_argument('--windows-runtime', type=Path, help='staged Windows x64 runtime to include')

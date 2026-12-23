@@ -23,13 +23,13 @@ class Packages(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b'fixture')
             archive = module.build_archive('macos', Path(temp), macos_runtime=stage)
-            root = f'SES-{module.VERSION}-macos-arm64'
-            self.assertEqual(archive.name, root + '.zip')
+            self.assertEqual(archive.name, f'SES-{module.VERSION}-macos-arm64.zip')
             with zipfile.ZipFile(archive) as z:
-                self.assertIn(f'{root}/启动SES.command', z.namelist())
-                self.assertNotIn(f'{root}/pnpm-lock.yaml', z.namelist())
-                self.assertEqual(z.getinfo(f'{root}/.ses-runtime/node').external_attr >> 16 & 0o777, 0o755)
-                self.assertEqual(json.loads(z.read(f'{root}/ses-build.json'))['runtime'], 'macos-arm64')
+                self.assertEqual({name.split('/')[0] for name in z.namelist()}, {'SES'})
+                self.assertIn('SES/启动SES.command', z.namelist())
+                self.assertNotIn('SES/pnpm-lock.yaml', z.namelist())
+                self.assertEqual(z.getinfo('SES/.ses-runtime/node').external_attr >> 16 & 0o777, 0o755)
+                self.assertEqual(json.loads(z.read('SES/ses-build.json'))['runtime'], 'macos-arm64')
 
     def test_windows_portable_archive_contains_the_runtime_without_build_tools(self):
         spec = importlib.util.spec_from_file_location('package_release', ROOT / 'scripts/package-release.py')
@@ -48,14 +48,15 @@ class Packages(unittest.TestCase):
                 target.write_bytes(b'fixture')
             archive = module.build_archive('windows', Path(temp), windows_runtime=stage)
             with zipfile.ZipFile(archive) as z:
-                root = f'SES-{module.VERSION}-windows'
+                self.assertEqual({name.split('/')[0] for name in z.namelist()}, {'SES'})
+                self.assertEqual(archive.name, f'SES-{module.VERSION}-windows.zip')
                 entries = {name.split('/', 1)[1] for name in z.namelist()}
                 self.assertEqual({name.removeprefix('.ses-runtime/') for name in entries if name.startswith('.ses-runtime/')}, names)
                 self.assertIn('启动SES.cmd', entries)
                 self.assertIn('scripts/apply-update.cjs', entries)
                 self.assertNotIn('pnpm-lock.yaml', entries)
                 self.assertNotIn('packages/server/data/ses.db', entries)
-                info = json.loads(z.read(f'{root}/ses-build.json'))
+                info = json.loads(z.read('SES/ses-build.json'))
                 self.assertEqual(info['runtime'], 'windows-x64')
 
     def test_runtime_archives(self):
@@ -66,7 +67,9 @@ class Packages(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             for platform in ('windows', 'macos'):
                 archive = module.build_archive(platform, Path(temp))
+                self.assertEqual(archive.name, f'SES-{module.VERSION}-{platform}.zip')
                 with zipfile.ZipFile(archive) as z:
+                    self.assertEqual({name.split('/')[0] for name in z.namelist()}, {'SES'})
                     names = [n.split('/', 1)[1] for n in z.namelist()]
                     self.assertIn('packages/server/resources/authoring-reference.md', names)
                     self.assertIn('packages/client/src/main.ts', names)
@@ -77,11 +80,11 @@ class Packages(unittest.TestCase):
                     self.assertIn('scripts/apply-update.cjs', names)
                     self.assertIn('ses-build.json', names)
                     self.assertIn('使用说明.md', names)
-                    info = json.loads(z.read(f'SES-{module.VERSION}-{platform}/ses-build.json').decode('utf-8'))
+                    info = json.loads(z.read('SES/ses-build.json').decode('utf-8'))
                     self.assertEqual(set(info), {'version', 'channel', 'commit', 'builtAt'})
                     self.assertEqual((info['version'], info['channel']), (module.VERSION, 'stable'))
                     self.assertTrue(info['commit'] is None or len(info['commit']) == 40)
-                    guide = z.read(f'SES-{module.VERSION}-{platform}/使用说明.md').decode('utf-8')
+                    guide = z.read('SES/使用说明.md').decode('utf-8')
                     for text in ('设置 → 升级 / 退出', '关闭网页不会退出 SES', '稳定版', '每次提交', 'output/upgrade-backups/', '不支持降级'):
                         self.assertIn(text, guide)
                     if platform == 'macos':
@@ -110,9 +113,9 @@ class Packages(unittest.TestCase):
             archive = module.build_archive('macos', Path(temp), '9.9.9-preview', 'a' * 40)
             self.assertEqual(archive.name, 'SES-9.9.9-preview-macos.zip')
             with zipfile.ZipFile(archive) as z:
-                info = json.loads(z.read('SES-9.9.9-preview-macos/ses-build.json').decode('utf-8'))
+                info = json.loads(z.read('SES/ses-build.json').decode('utf-8'))
                 self.assertEqual((info['version'], info['channel'], info['commit']), ('9.9.9-preview', 'stable', 'a' * 40))
-                self.assertIn('SES 9.9.9 Preview', z.read('SES-9.9.9-preview-macos/使用说明.md').decode('utf-8'))
+                self.assertIn('SES 9.9.9 Preview', z.read('SES/使用说明.md').decode('utf-8'))
         # command line: --version overrides, --print-version reflects it; GITHUB_SHA wins over the checkout.
         script = str(ROOT / 'scripts/package-release.py')
         env = {**os.environ, 'GITHUB_SHA': 'b' * 40}
@@ -122,7 +125,7 @@ class Packages(unittest.TestCase):
             subprocess.run([sys.executable, script, '--version', '9.9.9-preview', '--output', temp], capture_output=True, text=True, check=True, env=env)
             self.assertEqual(sorted(p.name for p in Path(temp).iterdir()), ['SES-9.9.9-preview-macos.zip', 'SES-9.9.9-preview-windows.zip'])
             with zipfile.ZipFile(Path(temp) / 'SES-9.9.9-preview-windows.zip') as z:
-                self.assertEqual(json.loads(z.read('SES-9.9.9-preview-windows/ses-build.json'))['commit'], 'b' * 40)
+                self.assertEqual(json.loads(z.read('SES/ses-build.json'))['commit'], 'b' * 40)
 
 if __name__ == '__main__':
     unittest.main()
