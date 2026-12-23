@@ -427,8 +427,8 @@ ${tableBordersCss('1pt', '0.5pt')}
  *   break-before: avoid 保证与末要素同页、不另起一面。 —— */
 .ses-end-mark {
   width: 41mm;
-  margin: 12pt auto 0;
-  border-top: 1.5pt solid #000;
+  margin: 25pt auto 0;
+  border-top: 1.25pt solid #000;
   break-before: avoid;
 }`
 

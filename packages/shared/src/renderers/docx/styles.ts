@@ -77,8 +77,10 @@ const TABS_FORMULA = `<w:tabs><w:tab w:val="center" w:pos="${BODY_CENTER}"/><w:t
 const TABS_FOOTNOTE = `<w:tabs><w:tab w:val="left" w:pos="${4 * FOOTNOTE_CHAR_WIDTH_TWIPS}"/></w:tabs>`
 const TABS_TABLE_FOOTNOTE = `<w:tabs><w:tab w:val="left" w:pos="${3 * FOOTNOTE_CHAR_WIDTH_TWIPS}"/></w:tabs>`
 
-// Word 边框以 1/8 磅为单位，12 对应打印版的 1.5 磅。
-const PBDR_END_MARK = wrapElement('w:pBdr', '<w:bottom w:val="single" w:sz="12" w:space="1" w:color="000000"/>')
+/** 终结线与前段末行间隔 25 pt：关闭网格对齐后，段前 20 pt（400 twips）+ 固定 4 pt 行高（80 twips）+ 边框距正文 1 pt（w:space="1"）= 25 pt */
+const SPACING_END_MARK = '<w:spacing w:before="400" w:after="0" w:line="80" w:lineRule="exact"/>'
+// Word 边框以 1/8 磅为单位，10 对应打印版的 1.25 磅。
+const PBDR_END_MARK = wrapElement('w:pBdr', '<w:bottom w:val="single" w:sz="10" w:space="1" w:color="000000"/>')
 
 function numPrXml(numId: number, ilvl: number): string {
   return numPr([
@@ -318,6 +320,8 @@ const STYLE_SPECS: readonly StyleSpec[] = [
     name: 'SES_终结线',
     sz: 8, // 4 磅（字面量，非六个标准中文字号之一）
     keepLines: true,
+    snapToGridOff: true,
+    spacing: SPACING_END_MARK,
     ind: IND_END_MARK,
     pBdr: PBDR_END_MARK,
   },
@@ -326,6 +330,8 @@ const STYLE_SPECS: readonly StyleSpec[] = [
     name: 'SES_横排终结线',
     sz: 8,
     keepLines: true,
+    snapToGridOff: true,
+    spacing: SPACING_END_MARK,
     ind: IND_END_MARK_LANDSCAPE,
     pBdr: PBDR_END_MARK,
   },
