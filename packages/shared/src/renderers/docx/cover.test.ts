@@ -94,7 +94,9 @@ function coverImageUsages(pkg: DocxPackage): CoverImageUsage[] {
   if (!relsXml) throw new Error('封面 DOCX 缺少 document.xml.rels')
   const rels = descendants(parseXml(relsXml), 'Relationship')
   const targets = new Map(rels.map((rel) => [rel.attrs.Id, rel.attrs.Target]))
-  return paragraphs(pkg).flatMap((paragraph) => descendants(paragraph, 'w:drawing').map((drawing) => {
+  // 矢量终结线也使用 w:drawing，只有图片需要检查媒体关系。
+  return paragraphs(pkg).flatMap((paragraph) => descendants(paragraph, 'w:drawing').flatMap((drawing) => {
+    if (!descendants(drawing, 'pic:pic').length) return []
     const blip = descendants(drawing, 'a:blip')[0]
     const relationshipId = blip?.attrs['r:embed']
     const target = relationshipId ? targets.get(relationshipId) : undefined

@@ -42,6 +42,26 @@ function render(doc: IRDoc) {
 }
 
 describe('WP7.4 横排分节', () => {
+  it.each(['portrait', 'landscape'] as const)('%s 末图后只有一条居中的 41.4 mm × 1.25 pt 矢量终结线', (orientation) => {
+    const pkg = render(docWith([{ ...landscapeFigure('fig1'), orientation }]))
+    const xml = pkg.parts['word/document.xml']!
+    const style = orientation === 'landscape' ? 'SesEndMarkLandscape' : 'SesEndMark'
+    const last = xml.slice(xml.lastIndexOf('<w:p>'), xml.lastIndexOf('</w:p>'))
+    expect(last).toContain(`<w:pStyle w:val="${style}"/>`)
+    expect(last).not.toContain('<w:pBdr')
+    expect(last).not.toContain('<a:blip')
+    expect(xml.match(/<wps:wsp>/g)).toHaveLength(1)
+    expect(last).toContain('<wp:positionH relativeFrom="column"><wp:align>center</wp:align>')
+    expect(last).toContain('<wp:positionV relativeFrom="line"><wp:posOffset>325438</wp:posOffset>')
+    expect(last).toContain('<wp:extent cx="1490400" cy="0"/>')
+    expect(last).toContain('<a:ext cx="1490400" cy="0"/>')
+    expect(last).toContain('<a:prstGeom prst="line">')
+    expect(last).toContain('<a:ln w="15875" cap="flat"><a:solidFill><a:srgbClr val="000000"/>')
+    const ids = [...xml.matchAll(/<wp:docPr id="(\d+)"/g)].map(m => m[1])
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(Object.keys(pkg.binaries)).toHaveLength(3) // 封面两图、正文一图
+  })
+
   it('引言内横排节沿用罗马页码，正文仍从阿拉伯页码 1 开始', () => {
     const doc = docWith([])
     doc.front.introduction = [landscapeFigure('fig1')]
@@ -104,7 +124,7 @@ describe('WP7.4 横排分节', () => {
     const outline = docxOutline(pkg)
     const sections = outline.split('\n').filter((line) => line.startsWith('§'))
     expect(sections.map((line) => line.match(/orient=([^ ]+)/)?.[1])).toEqual(['—', '—', '—', 'landscape'])
-    expect(outline).toMatch(/SesEndMarkLandscape │ — │\n§ type=nextPage pgNumType=decimal start=— orient=landscape refs=4$/)
+    expect(outline).toMatch(/SesEndMarkLandscape │ — │ 〔图〕\n§ type=nextPage pgNumType=decimal start=— orient=landscape refs=4$/)
     const xml = pkg.parts['word/document.xml']!
     const lastRow = xml.slice(xml.lastIndexOf('<w:tr>'), xml.lastIndexOf('</w:tr>') + '</w:tr>'.length)
     expect(lastRow).toContain('<w:cantSplit/>')

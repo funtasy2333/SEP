@@ -20,7 +20,7 @@ describe('ptToHalfPoint', () => {
   it('磅 → 半磅', () => {
     expect(ptToHalfPoint(10.5)).toBe(21) // 五号
     expect(ptToHalfPoint(9)).toBe(18) // 小五
-    expect(ptToHalfPoint(4)).toBe(8) // 终结线线宽对应的字号
+    expect(ptToHalfPoint(4)).toBe(8) // 终结线段落的字号
   })
 })
 

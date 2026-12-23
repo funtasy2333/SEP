@@ -10,6 +10,7 @@
  * 同构纯 TypeScript，不引用浏览器或 Node 专有 API。
  */
 
+import { END_MARK_GAP_PT } from '../endMark'
 import { ABSTRACT_NUM_ID } from './numbering'
 import { CHAR_WIDTH_TWIPS as CH } from './units'
 import { docDefaults, escapeXmlAttr, numPr, pPr, rPr, style, styles as stylesEl, wrapElement, type XmlAttrs, type XmlChild } from './xml'
@@ -52,13 +53,6 @@ const FOOTNOTE_CHAR_WIDTH_TWIPS = 180
 const IND_FOOTNOTE = `<w:ind w:left="${4 * FOOTNOTE_CHAR_WIDTH_TWIPS}" w:hanging="${2 * FOOTNOTE_CHAR_WIDTH_TWIPS}"/>`
 /** 表脚注：标识从表左第 3 字位起，内容和回行从第 4 字位起（10.4.4.2）。 */
 const IND_TABLE_FOOTNOTE = `<w:ind w:left="${3 * FOOTNOTE_CHAR_WIDTH_TWIPS}" w:hanging="${FOOTNOTE_CHAR_WIDTH_TWIPS}"/>`
-/** 终结线左右缩进（§3.2：经 Word 边框延伸量校准） */
-// Word 16.113 会把段落底边框在两端各延伸约 0.5 mm；3532 的实测线宽约 41.3 mm，
-// 对应 165 mm 版心的 1/4（§5.13）。
-const IND_END_MARK = '<w:ind w:left="3532" w:right="3532"/>'
-/** 横排 252 mm 版心的 1/4 终结线，扣除 Word 边框两端各约 0.5 mm 的延伸。 */
-// 段落本体宽62 mm + Word两端延伸约1 mm = 63 mm；左右缩进为95 mm。
-const IND_END_MARK_LANDSCAPE = '<w:ind w:left="5386" w:right="5386"/>'
 const IND_TOC2 = '<w:ind w:left="210" w:firstLine="0"/>'
 const IND_TOC3 = '<w:ind w:left="420" w:firstLine="0"/>'
 const SPACING_COVER_TITLE = '<w:spacing w:before="0" w:after="0" w:line="732" w:lineRule="exact"/>'
@@ -77,10 +71,8 @@ const TABS_FORMULA = `<w:tabs><w:tab w:val="center" w:pos="${BODY_CENTER}"/><w:t
 const TABS_FOOTNOTE = `<w:tabs><w:tab w:val="left" w:pos="${4 * FOOTNOTE_CHAR_WIDTH_TWIPS}"/></w:tabs>`
 const TABS_TABLE_FOOTNOTE = `<w:tabs><w:tab w:val="left" w:pos="${3 * FOOTNOTE_CHAR_WIDTH_TWIPS}"/></w:tabs>`
 
-/** 终结线与前段末行间隔 25 pt：关闭网格对齐后，段前 20 pt（400 twips）+ 固定 4 pt 行高（80 twips）+ 边框距正文 1 pt（w:space="1"）= 25 pt */
-const SPACING_END_MARK = '<w:spacing w:before="400" w:after="0" w:line="80" w:lineRule="exact"/>'
-// Word 边框以 1/8 磅为单位，10 对应打印版的 1.25 磅。
-const PBDR_END_MARK = wrapElement('w:pBdr', '<w:bottom w:val="single" w:sz="10" w:space="1" w:color="000000"/>')
+// 把间隔和线条都留在同一行内，避免浮动图形的锚点落在段前留白之前。
+const SPACING_END_MARK = `<w:spacing w:before="0" w:after="0" w:line="${(END_MARK_GAP_PT + 4) * 20}" w:lineRule="exact"/>`
 
 function numPrXml(numId: number, ilvl: number): string {
   return numPr([
@@ -322,8 +314,6 @@ const STYLE_SPECS: readonly StyleSpec[] = [
     keepLines: true,
     snapToGridOff: true,
     spacing: SPACING_END_MARK,
-    ind: IND_END_MARK,
-    pBdr: PBDR_END_MARK,
   },
   {
     id: 'SesEndMarkLandscape',
@@ -332,8 +322,6 @@ const STYLE_SPECS: readonly StyleSpec[] = [
     keepLines: true,
     snapToGridOff: true,
     spacing: SPACING_END_MARK,
-    ind: IND_END_MARK_LANDSCAPE,
-    pBdr: PBDR_END_MARK,
   },
   { id: 'SesHeader', name: 'SES_书眉', rFonts: 'hei' },
   { id: 'SesFooter', name: 'SES_页码', sz: 18 },

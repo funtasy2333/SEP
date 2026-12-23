@@ -25,7 +25,8 @@ import { renderAppendix } from './body/appendix'
 import { renderBibliography } from './body/bibliography'
 import { LANDSCAPE_END, LANDSCAPE_START } from './body/block'
 import { renderChapter } from './body/clause'
-import { createRenderContext, emitParagraph, formulaSink, type NumberedParagraphTrace, type RenderContext } from './body/context'
+import { createRenderContext, formulaSink, type NumberedParagraphTrace, type RenderContext } from './body/context'
+import { renderEndMark } from './body/endMark'
 import { renderBodyTitle, renderForeword, renderIntroduction, renderTocTitle } from './body/front'
 import { separateAdjacentTables } from './body/table'
 import { primaryCoverStdCode, renderBackCover, renderCover } from './cover'
@@ -275,7 +276,7 @@ export function renderDocxTraced(
   // data table followed by a numbered formula) from merging.
   body = separateAdjacentTables(body)
   body = keepLastContentWithEndMark(body)
-  body += emitParagraph(ctx, finalContentLandscape ? 'SesEndMarkLandscape' : 'SesEndMark')
+  body += renderEndMark(ctx, finalContentLandscape)
   body += sectionManager.finalSectPr()
 
   if (bodyFootnotes.length > 0 && body.includes('w:orient="landscape"')) {
