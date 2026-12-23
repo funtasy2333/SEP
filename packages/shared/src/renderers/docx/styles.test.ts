@@ -306,14 +306,20 @@ describe('styles.ts：显式缩进值（不依赖编号级别的样式）', () =
   })
 
   it('SesEndMark：按 Word 边框两端延伸校准线宽，左右缩进各 3532', () => {
+    const pPr = findChild(styles.get('SesEndMark')!, 'w:pPr')!
     expect(indOf(styles.get('SesEndMark')!)?.attrs).toEqual({ 'w:left': '3532', 'w:right': '3532' })
-    const border = findChild(findChild(styles.get('SesEndMark')!, 'w:pPr')!, 'w:pBdr')!
+    expect(findChild(pPr, 'w:snapToGrid')?.attrs).toEqual({ 'w:val': '0' })
+    expect(findChild(pPr, 'w:spacing')?.attrs).toEqual({
+      'w:before': '400', 'w:after': '0', 'w:line': '80', 'w:lineRule': 'exact',
+    })
+    const border = findChild(pPr, 'w:pBdr')!
     expect(findChild(border, 'w:bottom')?.attrs).toEqual({
-      'w:val': 'single', 'w:sz': '12', 'w:space': '1', 'w:color': '000000',
+      'w:val': 'single', 'w:sz': '10', 'w:space': '1', 'w:color': '000000',
     })
   })
 
   it('SesEndMarkLandscape：横排版心终结线按四分之一宽度校准', () => {
+    const pPr = findChild(styles.get('SesEndMarkLandscape')!, 'w:pPr')!
     const indent = indOf(styles.get('SesEndMarkLandscape')!)!.attrs
     const left = Number(indent['w:left']), right = Number(indent['w:right'])
     expect(left).toBe(right)
@@ -321,8 +327,12 @@ describe('styles.ts：显式缩进值（不依赖编号级别的样式）', () =
     const bodyWidthMm = (16838 - 1417 - 1134) * 25.4 / 1440
     const renderedWidthMm = bodyWidthMm - (left + right) * 25.4 / 1440 + 1
     expect(Math.abs(renderedWidthMm - bodyWidthMm / 4)).toBeLessThan(0.2)
-    const border = findChild(findChild(styles.get('SesEndMarkLandscape')!, 'w:pPr')!, 'w:pBdr')!
-    expect(findChild(border, 'w:bottom')?.attrs['w:sz']).toBe('12')
+    expect(findChild(pPr, 'w:snapToGrid')?.attrs).toEqual({ 'w:val': '0' })
+    expect(findChild(pPr, 'w:spacing')?.attrs).toEqual({
+      'w:before': '400', 'w:after': '0', 'w:line': '80', 'w:lineRule': 'exact',
+    })
+    const border = findChild(pPr, 'w:pBdr')!
+    expect(findChild(border, 'w:bottom')?.attrs['w:sz']).toBe('10')
   })
 
   it('TOC2/TOC3：左缩进 210/420', () => {
