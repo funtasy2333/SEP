@@ -42,6 +42,8 @@ export interface RenderContext {
   readonly relatedParts: DocxRelatedPart[]
   /** 列表编号起点（issue #70 继续编号），取自 Resolver 的 computeListNumbering；缺省时所有列表从 1 起。 */
   readonly listNumbering: Readonly<Record<NodeId, ListNumbering<NodeId>>>
+  /** 形状和图片共享 wp:docPr 的 ID 空间。 */
+  allocateDrawingId(): number
   allocateImage(): { relationshipId: string; mediaIndex: number }
 }
 
@@ -52,11 +54,13 @@ export function createRenderContext(
   allocateRelId: () => string = () => { throw new Error('DOCX 图片关系 ID 分配器尚未配置') },
   listNumbering: Readonly<Record<NodeId, ListNumbering<NodeId>>> = {},
 ): RenderContext {
-  let mediaIndex = 0
+  let drawingId = 0
+  const allocateDrawingId = () => ++drawingId
   return {
     labels, numbering: createNumberingAllocator(), warnings: [], numbered: [], bookmarksByNodeId,
     resources, relatedParts: [], pageFlow: createPageFlow(), listNumbering,
-    allocateImage() { return { relationshipId: allocateRelId(), mediaIndex: ++mediaIndex } },
+    allocateDrawingId,
+    allocateImage() { return { relationshipId: allocateRelId(), mediaIndex: allocateDrawingId() } },
   }
 }
 

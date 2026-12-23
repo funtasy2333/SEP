@@ -83,7 +83,7 @@ describe('#75 附录整体横页（DOCX）', () => {
     expect(appendixSection).toContain('tab-b1题')
     expect(pkg.parts['word/document.xml']).not.toContain('<!--SES:landscape:')
     // 末要素在横向附录内：终结线留在横排节。
-    expect(outline).toMatch(/SesEndMarkLandscape │ — │\n§ type=nextPage pgNumType=decimal start=— orient=landscape refs=4$/)
+    expect(outline).toMatch(/SesEndMarkLandscape │ — │ 〔图〕\n§ type=nextPage pgNumType=decimal start=— orient=landscape refs=4$/)
   })
 
   it('横向附录中的竖排表也按横排版心计算列宽，与正文横排表一致', () => {
@@ -116,7 +116,7 @@ describe('#75 附录整体横页（DOCX）', () => {
     expect(bodies[4]!.join('\n')).toContain('第二条')
     expect(bodies[4]!.join('\n')).toContain('表后段落')
     expect(bodies[5]!.join('\n')).toContain('又一纵向附录')
-    expect(outline).toMatch(/SesEndMark │ — │\n§ type=nextPage pgNumType=decimal start=— orient=— refs=4$/)
+    expect(outline).toMatch(/SesEndMark │ — │ 〔图〕\n§ type=nextPage pgNumType=decimal start=— orient=— refs=4$/)
   })
 
   it('未设方向的附录保持原有行为：横排表单独分节，其后回到竖页', () => {

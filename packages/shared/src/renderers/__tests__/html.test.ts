@@ -262,10 +262,10 @@ describe('printCss', () => {
   it('F10：表内文字为小五号（表 F.1 #40 注 a）', () => {
     expect(printCss()).toMatch(/\.ses-table-block table \{[^}]*font-size: var\(--ses-fs-xiaowu\)/)
   })
-  it('F9：含终结线样式（版心宽 1/4 ≈41mm、break-before: avoid）', () => {
+  it('F9：含终结线样式（固定长 41.4mm、break-before: avoid）', () => {
     const css = printCss()
     expect(css).toContain('.ses-end-mark')
-    expect(css).toMatch(/\.ses-end-mark \{[^}]*width: 41mm/)
+    expect(css).toMatch(/\.ses-end-mark \{[^}]*width: 41\.4mm/)
     expect(css).toMatch(/\.ses-end-mark \{[^}]*margin: 25pt auto 0/)
     expect(css).toMatch(/\.ses-end-mark \{[^}]*border-top: 1\.25pt solid #000/)
     expect(css).toMatch(/\.ses-end-mark \{[^}]*break-before: avoid/)

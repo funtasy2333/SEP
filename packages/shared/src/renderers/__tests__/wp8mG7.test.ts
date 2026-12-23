@@ -301,7 +301,7 @@ describe('[M-5.6-05] DOCX：多块注/示例逐块输出（SesNote/SesNoteCont�
 
   it('大纲（Word 编号模拟器）：注2：首段与标识同段，续段用 SesNoteNCont，注内列项照常；示例标识单独一段，其后逐块', () => {
     const lines = docxOutline(pkg).split('\n')
-    const body = lines.slice(lines.indexOf('SesPara │ — │ 下列注与示例。'), lines.indexOf('SesEndMark │ — │'))
+    const body = lines.slice(lines.indexOf('SesPara │ — │ 下列注与示例。'), lines.indexOf('SesEndMark │ — │ 〔图〕'))
     expect(body).toEqual([
       'SesPara │ — │ 下列注与示例。',
       'SesNoteN │ 注1： │ 旧式单段注。',

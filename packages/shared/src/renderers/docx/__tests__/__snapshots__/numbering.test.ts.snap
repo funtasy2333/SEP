@@ -179,6 +179,6 @@ SesBibTitle │ — │ 参考文献
 SesBibEntry │ [1] │ 标准二 内容说明〔期望[1]〕
 SesBibEntry │ [2] │ 标准一 内容说明〔期望[2]〕
 SesBibEntry │ [3] │ 标准三 内容说明〔期望[3]〕
-SesEndMark │ — │
+SesEndMark │ — │ 〔图〕
 § type=nextPage pgNumType=decimal start=— orient=— refs=4"
 `;

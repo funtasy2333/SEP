@@ -109,6 +109,6 @@ SesPara │ — │ 资料性内容。
 SesBibTitle │ — │ 参考文献
 SesBibEntry │ [1] │ ISO/IEC Directives, Part 2
 SesBibEntry │ [2] │ GB/T 20000.1—2014 标准化工作指南
-SesEndMark │ — │
+SesEndMark │ — │ 〔图〕
 § type=nextPage pgNumType=decimal start=— orient=— refs=4"
 `;

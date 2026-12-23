@@ -305,34 +305,15 @@ describe('styles.ts：显式缩进值（不依赖编号级别的样式）', () =
     expect(indOf(styles.get('SesPara')!)?.attrs).toEqual({ 'w:left': '0', 'w:firstLine': '420' })
   })
 
-  it('SesEndMark：按 Word 边框两端延伸校准线宽，左右缩进各 3532', () => {
-    const pPr = findChild(styles.get('SesEndMark')!, 'w:pPr')!
-    expect(indOf(styles.get('SesEndMark')!)?.attrs).toEqual({ 'w:left': '3532', 'w:right': '3532' })
+  it.each(['SesEndMark', 'SesEndMarkLandscape'])('%s：终结线段落留出 25 磅，不再绘制边框或缩进', (id) => {
+    const pPr = findChild(styles.get(id)!, 'w:pPr')!
+    expect(findChild(pPr, 'w:pBdr')).toBeUndefined()
+    expect(findChild(pPr, 'w:ind')).toBeUndefined()
+    expect(findChild(pPr, 'w:keepLines')).toBeDefined()
     expect(findChild(pPr, 'w:snapToGrid')?.attrs).toEqual({ 'w:val': '0' })
     expect(findChild(pPr, 'w:spacing')?.attrs).toEqual({
-      'w:before': '400', 'w:after': '0', 'w:line': '80', 'w:lineRule': 'exact',
+      'w:before': '0', 'w:after': '0', 'w:line': '580', 'w:lineRule': 'exact',
     })
-    const border = findChild(pPr, 'w:pBdr')!
-    expect(findChild(border, 'w:bottom')?.attrs).toEqual({
-      'w:val': 'single', 'w:sz': '10', 'w:space': '1', 'w:color': '000000',
-    })
-  })
-
-  it('SesEndMarkLandscape：横排版心终结线按四分之一宽度校准', () => {
-    const pPr = findChild(styles.get('SesEndMarkLandscape')!, 'w:pPr')!
-    const indent = indOf(styles.get('SesEndMarkLandscape')!)!.attrs
-    const left = Number(indent['w:left']), right = Number(indent['w:right'])
-    expect(left).toBe(right)
-    // 252 mm版心，Word 16.113边框两端各延伸约0.5 mm；不能再把延伸量扣两次。
-    const bodyWidthMm = (16838 - 1417 - 1134) * 25.4 / 1440
-    const renderedWidthMm = bodyWidthMm - (left + right) * 25.4 / 1440 + 1
-    expect(Math.abs(renderedWidthMm - bodyWidthMm / 4)).toBeLessThan(0.2)
-    expect(findChild(pPr, 'w:snapToGrid')?.attrs).toEqual({ 'w:val': '0' })
-    expect(findChild(pPr, 'w:spacing')?.attrs).toEqual({
-      'w:before': '400', 'w:after': '0', 'w:line': '80', 'w:lineRule': 'exact',
-    })
-    const border = findChild(pPr, 'w:pBdr')!
-    expect(findChild(border, 'w:bottom')?.attrs['w:sz']).toBe('10')
   })
 
   it('TOC2/TOC3：左缩进 210/420', () => {

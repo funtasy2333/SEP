@@ -1,3 +1,4 @@
+import { END_MARK_GAP_PT, END_MARK_LENGTH_MM, END_MARK_STROKE_PT } from './endMark'
 import { tableBordersCss } from './tableBordersCss'
 
 /**
@@ -423,12 +424,12 @@ ${tableBordersCss('1pt', '0.5pt')}
 /* —— 交叉引用：print 变体为纯文本（无内部链接），此处仅保证字体一致 —— */
 .ses-xref { color: inherit; text-decoration: none; }
 
-/* —— 终结线（10.1.5）：文件最后一个要素之下，居中粗实线，长度为版心宽 1/4（版心 165mm → ≈41mm）；
+/* —— 终结线（10.1.5）：文件最后一个要素之下，居中粗实线，横排与竖排等长；
  *   break-before: avoid 保证与末要素同页、不另起一面。 —— */
 .ses-end-mark {
-  width: 41mm;
-  margin: 25pt auto 0;
-  border-top: 1.25pt solid #000;
+  width: ${END_MARK_LENGTH_MM}mm;
+  margin: ${END_MARK_GAP_PT}pt auto 0;
+  border-top: ${END_MARK_STROKE_PT}pt solid #000;
   break-before: avoid;
 }`
 

@@ -141,7 +141,7 @@ describe('[M-8.2-11] DOCX：图注逐条输出（SesNoteN/SesNote），位于图
 
   it('大纲（Word 编号模拟器）：图一 注1：/注2：（SesNoteN），图二 注：（SesNote），再到图题；章内的注 注：', () => {
     const lines = docxOutline(pkg).split('\n')
-    const body = lines.slice(lines.indexOf('SesPara │ — │ 引导语。'), lines.indexOf('SesEndMark │ — │'))
+    const body = lines.slice(lines.indexOf('SesPara │ — │ 引导语。'), lines.indexOf('SesEndMark │ — │ 〔图〕'))
     expect(body).toEqual([
       'SesPara │ — │ 引导语。',
       'SesFigure │ — │ 〔图片缺失〕',
