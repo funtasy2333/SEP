@@ -6,6 +6,8 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
+    "probe:codex": "node ../../spike/mcp-apps/codex.mjs",
+    "probe:mcp": "node ../../spike/mcp-apps/probe.mjs",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
