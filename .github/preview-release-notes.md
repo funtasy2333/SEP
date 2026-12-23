@@ -1,12 +1,12 @@
-SES 标准化文件编辑系统 0.3.4 预览版。
+SES 标准化文件编辑系统 0.4.0 预览版。
 
-## 本版更新（相对 0.3.3 Preview）
+## 本版更新（相对 0.3.4 Preview）
 
-- **导出目次**。当正文超过 1 万字且含有带标题的第三级或更深层级的条时，目次会展开章和附录下的直属条目。较短或层级较浅的文档保留简洁目次。[#136](https://github.com/funtasy2333/SEP/pull/136)
-- **Word 排版**。横排和竖排文档的终结线均加粗至 1.5 磅。[#137](https://github.com/funtasy2333/SEP/pull/137)
-- **XML 校验**。补充对版本快照和表格行组的校验，复用 ZIP 解析结果，避免重复解析。[#129](https://github.com/funtasy2333/SEP/pull/129)
-- **升级与启动**。修复切换版本或从源码启动时可能加载旧版编辑器的问题。[#138](https://github.com/funtasy2333/SEP/pull/138)
-- **运行环境**。Windows x64 和 macOS Apple Silicon 自包含包内置的 Node.js 升级至 24.24.0。[#139](https://github.com/funtasy2333/SEP/pull/139)
+- **已有文档也能换模板**。在文档设置的「标准类别与模板」中选择自定义模板或切回默认模板，保留正文、前言和中文名称。默认仅补全空字段，也可以只换版式，或用模板中的非空预设覆盖对应字段。MCP 新增 `apply_template` 工具。[#155](https://github.com/funtasy2333/SEP/pull/155)
+- **新建文档**。选定标准类别后可直接选择对应模板。切换模板时会保留手动填写的内容。[#155](https://github.com/funtasy2333/SEP/pull/155)
+- **文档检查**。术语使用统计现已涵盖标题、表题和附录。修复多层破折号列项拆分后误报缺少引出语的问题，并修正从检查结果跳转到列项时的位置。[#152](https://github.com/funtasy2333/SEP/pull/152) [#156](https://github.com/funtasy2333/SEP/pull/156)
+- **Word 导出**。修复公式后方的表格跨页时未生成续表，以及目次页码域更新异常的问题。[#151](https://github.com/funtasy2333/SEP/pull/151)
+- **依赖更新**。升级多项第三方依赖，减少已知安全风险。详见[依赖复查记录](https://github.com/funtasy2333/SEP/blob/v0.4.0-preview/docs/qa/issue-149-dependencies.md)。[#153](https://github.com/funtasy2333/SEP/pull/153)
 
 ## 应用内升级与退出
 
@@ -17,9 +17,9 @@ SES 标准化文件编辑系统 0.3.4 预览版。
 
 ## 下载与启动
 
-- **Windows 10/11（64 位 x64，自包含）**：下载 `SES-0.3.4-preview-windows.zip`，完整解压后双击 `启动SES.cmd` 即可离线启动；双击 `退出SES.cmd` 退出。
-- **macOS（Apple Silicon arm64，自包含）**：下载 `SES-0.3.4-preview-macos-arm64.zip`，完整解压后双击 `启动SES.command` 即可离线启动；双击 `退出SES.command` 退出。
-- **macOS（通用源码包 / Intel）**：下载 `SES-0.3.4-preview-macos.zip`，安装 Node.js >=20.19.0、pnpm >=9 后完整解压并双击 `启动SES.command`（首次启动联网安装依赖并构建）。
+- **Windows 10/11（64 位 x64，自包含）**：下载 `SES-0.4.0-preview-windows.zip`，完整解压后双击 `启动SES.cmd` 即可离线启动；双击 `退出SES.cmd` 退出。
+- **macOS（Apple Silicon arm64，自包含）**：下载 `SES-0.4.0-preview-macos-arm64.zip`，完整解压后双击 `启动SES.command` 即可离线启动；双击 `退出SES.command` 退出。
+- **macOS（通用源码包 / Intel）**：下载 `SES-0.4.0-preview-macos.zip`，安装 Node.js >=20.19.0、pnpm >=9 后完整解压并双击 `启动SES.command`（首次启动联网安装依赖并构建）。
 
 从 0.1.1 及更早版本手动升级：先双击退出脚本停止旧版本，将旧目录中的 `packages/server/data/ses.db` 复制到新目录的同一位置后再启动新版本；升级前请备份整个旧目录。
 
