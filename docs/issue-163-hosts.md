@@ -68,11 +68,11 @@ node spike/mcp-apps/codex.mjs --measure-timeout
 
 2026-12-23 · macOS 27.2.1（Build `26B131`）· Antigravity Desktop `2.43.0`（无 `agy` CLI）· SEP 主线 `f1d30c1`（0.4.1 Preview）· Node `v24.22.3`（临时插件 stdio 使用本机 `/opt/homebrew/bin/node`）· MCP SDK `1.32.3`。
 
-**结论**　Antigravity Desktop 2.43.0 在 **stdio** 与 **Streamable HTTP** 两种传输下均支持 MCP Apps（`io.modelcontextprotocol/ui` / `text/html;profile=mcp-app`）自动渲染、隔离沙箱 iframe 握手、隐藏并免确认调用 `app-only` 工具，且工具调用等待时长均实测通过 65 秒。同时发现两个关键约束：① `hostCapabilities` 不含 `resources`（动态状态/预览需优先通过 `serverTools` 或 `app-only` 工具获取）；② HTTP 服务端重启导致原会话返回 404 / `-32001` 时，宿主未自动重新 `initialize` 恢复会话（印证 T11 本地启动器重握手的必要性）。对话卡片内的交互按钮与真实 SES 5173 隔离写入仍待人工实测。
+**结论**　Antigravity Desktop 2.43.0 在 **stdio** 与 **Streamable HTTP** 两种传输下均支持 MCP Apps 自动渲染、隔离沙箱 iframe 握手、隐藏并免确认调用 `app-only` 工具，且在 `https://*.scf.usercontent.goog` 外壳内**双回环地址（`localhost` / `127.0.0.1`）嵌套与同源 GET/PUT/SSE 全部通过**，工具等待均实测通过 65 秒——**内嵌编辑技术路线成立**。同时实锤四项约束：① `resources/read` 代理动态 `ses://` 资源返回 `-32002 Resource not found`（`hostCapabilities` 不含 `resources`）；② `availableDisplayModes` 仅 `["inline"]`，`fullscreen` 返回 `inline`；③ `ui/message` 确认后**直接发送**进对话，`navigator.clipboard.writeText` 被 Permissions Policy 拦截；④ HTTP 服务端重启导致原会话返回 404 / `-32001` 时宿主未自动重新 `initialize`。
 
 ### 5.1 实测结果对照表
 
-> 为避让本机运行中的真实 SES（`3000`/`5173`）与另一 worktree 占用的 `3100`，本次隔离测试使用临时插件目录注册 `probe_stdio`（不绑端口）与 `probe_http`（`http://127.0.0.1:3101/mcp` + 隔离合成靶场 `15173`），测试完成后清理临时插件与探针进程。全程未使用真实文档正文或令牌。
+> 为避让本机运行中的真实 SES（`3000`/`5173`）与另一 worktree 占用的 `3100`，本次隔离测试使用临时插件目录注册 `probe_stdio`（不绑端口）与 `probe_http`（`http://127.0.0.1:3101/mcp` + 隔离合成靶场 `15173`），测试完成后已清理临时插件与探针进程。全程未使用真实文档正文或令牌。
 
 | 验证项 | stdio | Streamable HTTP | 实测证据 / 备注 |
 | --- | --- | --- | --- |
@@ -80,27 +80,32 @@ node spike/mcp-apps/codex.mjs --measure-timeout
 | 发现阶段零副作用（`starts == 0`） | 通过 | 通过 | 仅触发 `initialize` 与 `tools/list`，未提前调用 `resources/read` |
 | `initialize` 声明 UI 扩展与 MIME | 是 | 是 | `clientInfo={"name":"antigravity-client","version":"v1.0.0"}`，声明 `io.modelcontextprotocol/ui: {"mimeTypes":["text/html;profile=mcp-app"]}` 与 `com.google.antigravity/ui`（`entrypoints: ["aux_pane","global","file"]`, `tabKeys: ["resourceUri"]`） |
 | `probe_open_view` 自动拉取并渲染外壳 | 通过 | 通过 | 自动调用 `resources/read` 拉取 `ui://probe/app.html`（`text/html;profile=mcp-app`） |
-| `ui/initialize` 握手与 `hostInfo` | 通过 | 通过 | `hostInfo.name="Antigravity"`，每次挂载获得独立 `https://<随机子域>.scf.usercontent.goog` 沙箱源 |
+| `ui/initialize` 握手与 `hostContext` | 通过 | 通过 | `hostInfo.name="Antigravity"`，每次挂载获得独立 `https://<随机子域>.scf.usercontent.goog`；`displayMode="inline"`、`availableDisplayModes=["inline"]`、`theme="dark"`、`platform="web"`、`locale="zh-CN"`、`maxHeight=800`、`styleVarCount=31`、`localStorage`/`sessionStorage` 可用 |
 | `hostCapabilities` 上报内容 | 已记录 | 已记录 | 仅含 `openLinks`、`message`、`serverTools`、`updateModelContext`；**不含 `resources`** |
 | `app-only` 工具对模型隐藏 | 通过 | 通过 | `visibility: ["app"]` 的工具未出现在本会话模型工具清单中 |
-| iframe 通过 `serverTools` 调用 `app-only` 工具 | 通过 | 通过 | 未弹出人工授权提示，成功调用 `probe_record_event` 上报脱敏记录 |
-| `ui/resource-teardown` 关闭/重挂载回调 | 未触发 | 未触发 | 同一会话内 `ui/initialize` 触发 2 次（且 origin 更换），探针未收到 `ui/resource-teardown` |
+| iframe 通过 `serverTools` 调用 `app-only` 工具 | 通过 | 通过 | 免授权成功调用 `probe_record_event` 与 `probe_app_only_ping`（`{"ok":true,"pong":true,"starts":0}`） |
+| `resources/read` 代理（`ses://probe/*`） | 不支持 | 不支持 | `status`/`preview`/`missing` 均返回 `-32002 Resource not found` |
+| `displayMode: fullscreen` / `inline` | 不支持 / 通过 | 不支持 / 通过 | 请求 `fullscreen` 返回 `actual=inline`；`inline` 返回 `actual=inline` |
+| 双地址嵌套（合成靶场 `15173`）与同源 GET/PUT/SSE | 通过 | 通过 | `http://localhost:15173` 与 `http://127.0.0.1:15173` 均完成 `boot`、`GET 200`、`PUT 200`（rev 递增）、`SSE` 事件接收 |
+| 双地址嵌套 `5173`（仅 `onload`，零写入） | 通过（`onload`） | 通过（`onload`） | `http://localhost:5173` 与 `http://127.0.0.1:5173` 均触发 `onload`；真实隔离库保存/重开仍待验证 |
+| `ui/message`（直发 vs 回填） | 通过（直接发送） | 未测 | `stdio` 确认后返回 `{}` 并直接作为用户消息发入对话；取消路径与 `http` 侧未测 |
+| `ui/open-link` | 未测 | 通过（`127.0.0.1:5173`） | `http` 对 `http://127.0.0.1:5173` 返回 `{}`；`stdio` 与 `localhost:5173` 未测 |
+| 外壳剪贴板 `navigator.clipboard.writeText` | 拒绝 | 未测 | 报 `Permissions policy` 拦截（`https://crbug.com/414348233`） |
+| `ui/resource-teardown` 关闭/重挂载回调 | 未触发 | 未触发 | 同一会话内 `ui/initialize` 多次触发（origin 更换），未收到 `ui/resource-teardown` |
 | 模拟延迟 65 秒（`probe_delay(65000)`） | 通过（`1m5s`） | 通过（`1m5s`） | 返回 `{"delayedMs":65000,"starts":0}`；仅验证下界 ≥65s，未测最大超时上限 |
 | HTTP 服务端重启后自动重建会话 | 不适用 | 拒绝（未自动恢复） | 原 session 返回 404/`-32001` 后报 `standalone SSE stream: failed to connect (session ID: <redacted>): session not found`，新实例收到 0 次 `initialize` |
-| `resources/read` 代理（`ses://probe/*`） | 未测 | 未测 | 待卡片内人工点击验证（另注意 `hostCapabilities` 不含 `resources`） |
-| `ui/message`（取消 0 次 / 确认发送 / 只填不发） | 未测 | 未测 | 待专门测试对话中人工点击验证 |
-| `ui/update-model-context` 上下文胶囊 | 未测 | 未测 | 待卡片内人工点击验证 |
-| `ui/request-display-mode("fullscreen")` | 未测 | 未测 | 待卡片内人工点击验证 |
-| `ui/open-link`（`localhost` / `127.0.0.1`） | 未测 | 未测 | 待卡片内人工点击验证 |
-| 双地址嵌套（`localhost` / `127.0.0.1`）与同源 GET/PUT/SSE | 未测 | 未测 | 待卡片内人工点击（或后续在新会话用 `autoProbe` 触发）验证 |
-| 撤销（`Cmd+Z`）、右键菜单、剪贴板复制 | 未测 | 未测 | 待合成靶场及真实 5173 隔离库人工实测 |
+| `ui/update-model-context` 上下文胶囊 | 未测 | 未测 | 本次人工点击未触发，待后续单独验证 |
+| 嵌套内撤销（`Cmd+Z`）、右键菜单、复制 | 未测 | 未测 | 本次日志未捕获到靶场内 `undo`/`contextmenu`/`clipboard` 事件，待真实 5173 隔离库一并实测 |
 | Windows Antigravity | 未测 | 未测 | 本次仅测 macOS 27.2.1 |
 
 脱敏原始记录见 [antigravity-macos.jsonl](../spike/mcp-apps/antigravity-macos.jsonl)。
 
 ### 5.2 对后续任务（T03–T11）的实测启发
 
-1. **动态数据通道**：Antigravity 的 `hostCapabilities` 不提供 `resources`，会话票据与只读预览建议优先通过 `app-only` 工具（`serverTools`）按需取得，实测 iframe 可直接调用且对模型不可见。
-2. **草稿与保存**：每次重新挂载都会分配新的 `https://<随机子域>.scf.usercontent.goog` 源且未观察到 `ui/resource-teardown`，不能依赖 teardown 回调或 iframe `localStorage` 持久化；编辑器状态与草稿恢复需靠服务端或嵌套同源页面主动落盘。
-3. **HTTP 重启恢复**：Antigravity 2.43.0 在服务端重启导致旧 `mcp-session-id` 失效时不会自动重新 `initialize`；T11 本地 `ses-mcp` stdio 启动器在收到 404/`-32001` 时代理重建会话非常关键。
-4. **首轮冷启动等待**：`stdio` 与 `HTTP` 均通过 65 秒单次工具等待，便携版 60 秒冷启动目标在该等待下界内可行；源码版 300 秒上限仍待后续专项验证。
+1. **内嵌编辑技术路线成立**：`https://<随机子域>.scf.usercontent.goog` 外壳通过 `_meta.ui.csp.frameDomains` 可同时嵌套 `http://localhost:*` 与 `http://127.0.0.1:*`，且内层同源 `GET`/`PUT`/`SSE` 全部畅通，无 Mixed Content 阻断。
+2. **动态数据通道必须走 `app-only` 工具**：Antigravity 的 `hostCapabilities` 不提供 `resources`，且 iframe 调用 `resources/read` 实测返回 `-32002 Resource not found`；T03/T04 会话票据（`viewTicket`）与只读预览读取应通过 `app-only` 工具（`serverTools`）提供，实测对模型隐藏且免授权可调。
+3. **消息直发与剪贴板受限**：`ui/message` 确认即直接发入对话（非仅回填草稿），T07 必须保留明确二次确认；`navigator.clipboard.writeText` 受 Permissions Policy 拦截，T08 降级复制区须提供可选中只读文本框 / 手动 `Cmd+C` 兜底。
+4. **无全屏模式**：`availableDisplayModes` 仅 `["inline"]`，T03/T08 应按宿主能力隐藏全屏按钮；后续可评估 `com.google.antigravity/ui` 的 `aux_pane` / `global` 入口作为大图编辑体验增强。
+5. **草稿与保存**：每次重新挂载都会分配新的 `https://<随机子域>.scf.usercontent.goog` 源且未观察到 `ui/resource-teardown`，不能依赖 teardown 回调或外层 iframe `localStorage` 持久化；草稿恢复需靠服务端或嵌套同源页面主动落盘。
+6. **HTTP 重启恢复**：Antigravity 2.43.0 在服务端重启导致旧 `mcp-session-id` 失效时不会自动重新 `initialize`；T11 本地 `ses-mcp` stdio 启动器在收到 404/`-32001` 时代理重建会话非常关键。
+7. **首轮冷启动等待**：`stdio` 与 `HTTP` 均通过 65 秒单次工具等待，便携版 60 秒冷启动目标在该等待下界内可行；源码版 300 秒上限仍待后续专项验证。

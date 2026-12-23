@@ -15,3 +15,30 @@
 {"ts":"2026-12-23T11:53:53.788Z","event":"tools/call","transport":"http","name":"probe_get_report","starts":0,"frameCount":1,"toolCallCount":4}
 {"ts":"2026-12-23T11:57:12.959Z","event":"tools/call","transport":"http","name":"probe_delay","requestedDelayMs":65000,"reportedDuration":"1m5s","outcome":"通过","starts":0}
 {"ts":"2026-12-23T11:58:23.000Z","event":"session/reconnect-after-restart","transport":"http","outcome":"拒绝","error":"server name ses-mcp-probe_probe_http failed to load: standalone SSE stream: failed to connect (session ID: <redacted>): session not found","note":"new server instance received 0 initialize requests"}
+{"ts":"2026-12-23T12:16:58.121Z","event":"probe_record","transport":"stdio","capability":"hostContext","outcome":"通过","evidence":{"displayMode":"inline","availableDisplayModes":["inline"],"theme":"dark","platform":"web","locale":"zh-CN","maxHeight":800,"styleVarCount":31,"localStorage":"可用","sessionStorage":"可用","origin":"https://<redacted-per-mount>.scf.usercontent.goog"}}
+{"ts":"2026-12-23T12:16:58.121Z","event":"probe_record","transport":"stdio","capability":"resources/read:ses://probe/status","outcome":"不支持","evidence":"-32002 Resource not found: ses://probe/status"}
+{"ts":"2026-12-23T12:16:58.121Z","event":"probe_record","transport":"stdio","capability":"resources/read:ses://probe/preview","outcome":"不支持","evidence":"-32002 Resource not found: ses://probe/preview"}
+{"ts":"2026-12-23T12:16:58.121Z","event":"probe_record","transport":"stdio","capability":"resources/read:ses://probe/missing","outcome":"不支持","evidence":"-32002 Resource not found: ses://probe/missing"}
+{"ts":"2026-12-23T12:16:58.122Z","event":"probe_record","transport":"stdio","capability":"tools/call:app-only","outcome":"通过","evidence":"{\"ok\":true,\"pong\":true,\"starts\":0}"}
+{"ts":"2026-12-23T12:16:58.124Z","event":"probe_record","transport":"stdio","capability":"displayMode:fullscreen","outcome":"不支持","evidence":"actual=inline"}
+{"ts":"2026-12-23T12:16:58.183Z","event":"probe_record","transport":"stdio","capability":"embed:synthetic-localhost","outcome":"通过","evidence":"boot+GET(200)+PUT(200,rev=2)+SSE(event)"}
+{"ts":"2026-12-23T12:17:00.057Z","event":"probe_record","transport":"stdio","capability":"iframe:synthetic-localhost","outcome":"通过","evidence":"onload fired: http://localhost:15173/probe-embed?auto=1"}
+{"ts":"2026-12-23T12:17:01.074Z","event":"probe_record","transport":"stdio","capability":"embed:synthetic-127.0.0.1","outcome":"通过","evidence":"boot+GET(200)+PUT(200,rev=5)+SSE(event)"}
+{"ts":"2026-12-23T12:17:02.054Z","event":"probe_record","transport":"stdio","capability":"iframe:synthetic-127.0.0.1","outcome":"通过","evidence":"onload fired: http://127.0.0.1:15173/probe-embed?auto=1"}
+{"ts":"2026-12-23T12:17:04.054Z","event":"probe_record","transport":"stdio","capability":"iframe:ses-localhost-5173","outcome":"通过","evidence":"onload fired: http://localhost:5173"}
+{"ts":"2026-12-23T12:17:06.056Z","event":"probe_record","transport":"stdio","capability":"iframe:ses-127.0.0.1-5173","outcome":"通过","evidence":"onload fired: http://127.0.0.1:5173"}
+{"ts":"2026-12-23T12:20:38.000Z","event":"probe_record","transport":"stdio","capability":"ui/message","outcome":"通过","evidence":"返回={}，直接作为用户消息发入当前对话（非仅回填）"}
+{"ts":"2026-12-23T12:20:40.000Z","event":"probe_record","transport":"stdio","capability":"clipboard:write","outcome":"拒绝","evidence":"Failed to execute 'writeText' on 'Clipboard': The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details."}
+{"ts":"2026-12-23T12:16:58.475Z","event":"probe_record","transport":"http","capability":"hostContext","outcome":"通过","evidence":{"displayMode":"inline","availableDisplayModes":["inline"],"theme":"dark","platform":"web","locale":"zh-CN","maxHeight":800,"styleVarCount":31,"localStorage":"可用","sessionStorage":"可用","origin":"https://<redacted-per-mount>.scf.usercontent.goog"}}
+{"ts":"2026-12-23T12:16:58.475Z","event":"probe_record","transport":"http","capability":"resources/read:ses://probe/status","outcome":"不支持","evidence":"-32002 Resource not found: ses://probe/status"}
+{"ts":"2026-12-23T12:16:58.473Z","event":"probe_record","transport":"http","capability":"resources/read:ses://probe/preview","outcome":"不支持","evidence":"-32002 Resource not found: ses://probe/preview"}
+{"ts":"2026-12-23T12:16:58.477Z","event":"probe_record","transport":"http","capability":"tools/call:app-only","outcome":"通过","evidence":"{\"ok\":true,\"pong\":true,\"starts\":0}"}
+{"ts":"2026-12-23T12:16:58.479Z","event":"probe_record","transport":"http","capability":"displayMode:fullscreen","outcome":"不支持","evidence":"actual=inline"}
+{"ts":"2026-12-23T12:20:48.408Z","event":"probe_record","transport":"http","capability":"displayMode:inline","outcome":"通过","evidence":"actual=inline"}
+{"ts":"2026-12-23T12:16:58.486Z","event":"probe_record","transport":"http","capability":"embed:synthetic-localhost","outcome":"通过","evidence":"boot+GET(200)+PUT(200,rev=3)+SSE(event)"}
+{"ts":"2026-12-23T12:16:59.388Z","event":"probe_record","transport":"http","capability":"iframe:synthetic-localhost","outcome":"通过","evidence":"onload fired: http://localhost:15173/probe-embed?auto=1"}
+{"ts":"2026-12-23T12:17:00.210Z","event":"probe_record","transport":"http","capability":"embed:synthetic-127.0.0.1","outcome":"通过","evidence":"boot+GET(200)+PUT(200,rev=4)+SSE(event)"}
+{"ts":"2026-12-23T12:17:01.100Z","event":"probe_record","transport":"http","capability":"iframe:synthetic-127.0.0.1","outcome":"通过","evidence":"onload fired: http://127.0.0.1:15173/probe-embed?auto=1"}
+{"ts":"2026-12-23T12:17:02.953Z","event":"probe_record","transport":"http","capability":"iframe:ses-localhost-5173","outcome":"通过","evidence":"onload fired: http://localhost:5173"}
+{"ts":"2026-12-23T12:17:04.770Z","event":"probe_record","transport":"http","capability":"iframe:ses-127.0.0.1-5173","outcome":"通过","evidence":"onload fired: http://127.0.0.1:5173"}
+{"ts":"2026-12-23T12:20:49.281Z","event":"probe_record","transport":"http","capability":"ui/open-link:http://127.0.0.1:5173","outcome":"通过","evidence":"{}"}
