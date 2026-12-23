@@ -6,6 +6,7 @@ SES 标准化文件编辑系统 0.4.0 预览版。
 - **新建文档**。选定标准类别后可直接选择对应模板。切换模板时会保留手动填写的内容。[#155](https://github.com/funtasy2333/SEP/pull/155)
 - **文档检查**。术语使用统计现已涵盖标题、表题和附录。修复多层破折号列项拆分后误报缺少引出语的问题，并修正从检查结果跳转到列项时的位置。[#152](https://github.com/funtasy2333/SEP/pull/152) [#156](https://github.com/funtasy2333/SEP/pull/156)
 - **Word 导出**。修复公式后方的表格跨页时未生成续表，以及目次页码域更新异常的问题。[#151](https://github.com/funtasy2333/SEP/pull/151)
+- **终结线排版**。Word 导出和 HTML 打印版中的终结线由 1.5 磅调为 1.25 磅，与前文末行的间距统一为 25 磅。[#159](https://github.com/funtasy2333/SEP/pull/159)
 - **依赖更新**。升级多项第三方依赖，减少已知安全风险。详见[依赖复查记录](https://github.com/funtasy2333/SEP/blob/v0.4.0-preview/docs/qa/issue-149-dependencies.md)。[#153](https://github.com/funtasy2333/SEP/pull/153)
 
 ## 应用内升级与退出
