@@ -23,7 +23,7 @@ import {
   type PMJsonNode,
 } from '@ses/shared';
 import request from 'supertest';
-import { ExportService } from '../export/export.service';
+import type { DocumentEntity } from '../document/document.entity';
 import { ConvertService } from '../convert/convert.service';
 import { validateContent } from '../editor-schema/editor-schema';
 import { readZipEntries } from '../export/__fixtures__/read-zip';
@@ -280,13 +280,13 @@ describe('MCP 工具：validate_document 与 export_document', () => {
     content: Record<string, unknown> | null = chapterDoc([
       paragraph('p1', '一段正文。'),
     ]),
-    overrides: { meta?: Record<string, unknown> } = {},
+    overrides: { meta?: DocumentEntity['meta'] } = {},
   ): Promise<number> {
     const created = await t.documents.create({
       title: '导出测试标准',
       meta,
       stage: 'working_draft',
-      content: content as never,
+      content,
       ...overrides,
     });
     return created.id;

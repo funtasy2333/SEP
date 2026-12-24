@@ -13,6 +13,10 @@ declare module '@client/editor-schema' {
     readonly name: string;
     readonly spec: { readonly content?: string };
     validContent(content: EditorFragment): boolean;
+    create(
+      attrs?: Readonly<Record<string, unknown>> | null,
+      content?: EditorFragment | EditorNode | readonly EditorNode[] | null,
+    ): EditorNode;
   }
 
   export interface EditorNode {

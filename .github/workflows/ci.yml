@@ -52,6 +52,8 @@ jobs:
         run: pnpm --filter @ses/client exec vue-tsc -b --noEmit
       - name: Typecheck server
         run: pnpm --filter @ses/server exec tsc --noEmit -p tsconfig.build.json
+      - name: Typecheck server (full)
+        run: pnpm --filter @ses/server exec tsc --noEmit -p tsconfig.json
 
       # REQUIRE_XML_VALIDATION=1：缺少校验工具时测试失败，而不是悄悄跳过。
       - name: Test shared

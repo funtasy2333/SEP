@@ -318,7 +318,7 @@ export class ExportService {
     purpose: CheckPurpose,
   ): Promise<InspectedDocument> {
     const doc = await this.documentService.findOne(id);
-    if (isEmptyContent(doc.content)) {
+    if (doc.content === null || isEmptyContent(doc.content)) {
       throw unprocessable(`文档内容为空，无法${purpose.action}`);
     }
     // 实体上的 meta 类型是 shared DocumentMeta 的子集（standardType 为 string），数据形状一致。

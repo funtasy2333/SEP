@@ -729,7 +729,8 @@ describe('SES 文档包 HTTP 服务端验收', () => {
       const sharedOnA = await versionRepoA.findOneByOrFail({
         uid: SHARED_VERSION_UID.toUpperCase(),
       });
-      await versionRepoA.update(sharedOnA.id, {
+      await versionRepoA.save({
+        ...sharedOnA,
         stage: 'review_draft',
         content: contentWithLegacyNode('A 侧共享 uid 的独立内容'),
         baseContent: contentWithLegacyNode('A 侧共享 uid 的独立 base'),

@@ -44,7 +44,7 @@ export class VersionEntity {
   baseContent: Record<string, unknown> | null;
 
   @Column({ type: 'text', nullable: true })
-  xml: string;
+  xml: string | null;
 
   @Column({ type: 'text', nullable: true })
   note: string | null;
