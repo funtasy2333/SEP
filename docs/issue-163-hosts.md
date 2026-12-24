@@ -149,4 +149,6 @@ node spike/mcp-apps/codex.mjs --measure-timeout
 2. 卡片出现后点击「查看只读预览」。卡片中应显示 `通过 App 专用工具读取 · 版本 0`，以及普通文本 `T04-ANTIGRAVITY-ONLY · <script>这是普通正文</script>`。
 3. 记录按钮是否出现、是否有授权提示及预览结果。服务端核对本次连接是否来自 `antigravity-client`，以及点击是否发出 `tools/call(read_document_preview)`。
 
-本地已在受限 Chromium 沙箱，用只声明工具代理的模拟宿主和真实 SES HTTP 服务跑通该路径，文档修订号仍为 0。真实 Antigravity 复测待完成。
+本地已在受限 Chromium 沙箱，用只声明工具代理的模拟宿主和真实 SES HTTP 服务跑通该路径。
+
+**真实 Antigravity 复测通过。** 2026-12-24，macOS 27.2.1，本机安装的 Antigravity 版本为 `2.43.1`，SES 提交为 `d1dca89c`。日志记录 `antigravity-client` 声明 UI MIME，调用一次 `open_document_view` 并读取外壳。随后在 12:08:16 和 12:08:22 UTC 两次调用 `read_document_preview`，均收到 HTTP 200。截图确认卡片显示「通过 App 专用工具读取 · 版本 0」，合成正文中的 `<script>` 标签以原文显示。复查文档 API，修订号仍为 0。此次证据覆盖 HTTP 下的只读预览，授权提示和真实编辑器握手未在本次单独验证。
