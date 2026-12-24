@@ -19,13 +19,13 @@ export interface McpErrorBody {
 const HTTP_CONFLICT = 409;
 const HTTP_INTERNAL_ERROR = 500;
 /**
- * 503 是唯一保留原状态码与消息的 5xx：PDF 管线缺依赖时 `exportPdf` 抛出，消息只列出缺少的依赖名，
- * 对 AI 有用（可告诉用户安装什么，或改导出别的格式）且不含敏感信息。目前服务层没有别的 503 来源；
- * 将来若新增，消息必须同样不含路径、堆栈等内部信息。
+ * 503 是唯一保留原状态码与消息的 5xx，用于 PDF 导出不可用、编辑器地址配置无效、
+ * 文档缺少稳定标识等情况。消息会直接返回给客户端，只能包含可公开的排查提示，
+ * 不得包含配置原值、凭据、文件路径或堆栈等敏感信息。
  */
 const HTTP_SERVICE_UNAVAILABLE = 503;
 
-/** 非 HTTP 异常（含 5xx）统一返回的消息：不泄露堆栈、SQL 或文件路径。 */
+/** 非 HTTP 异常及 503 以外的 5xx 统一返回此消息，避免泄露堆栈、SQL 或文件路径。 */
 export const INTERNAL_ERROR_MESSAGE = '服务端内部错误';
 
 /** 409 的消息后缀：写入基于过期的 revision，必须重新读取。 */
