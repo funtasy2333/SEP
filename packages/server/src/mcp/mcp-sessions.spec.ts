@@ -1,7 +1,8 @@
-import { TOOL_NAMES } from './mcp-tool-definitions';
+import { TOOL_DEFINITIONS, TOOL_NAMES } from './mcp-tool-definitions';
 import { Logger } from '@nestjs/common';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import type { ClientCapabilities } from '@modelcontextprotocol/sdk/types.js';
 import request from 'supertest';
 import {
   connectMcp,
@@ -13,6 +14,12 @@ const MCP_HEADERS = {
   Accept: 'application/json, text/event-stream',
   'Content-Type': 'application/json',
 };
+const UI_CAPABILITIES: ClientCapabilities = {
+  extensions: {
+    'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] },
+  },
+};
+const VIEW_URI = 'ui://ses/document-view';
 
 describe('MCP 会话', () => {
   let t: TestApp;
@@ -42,8 +49,11 @@ describe('MCP 会话', () => {
     });
   }
 
-  async function connect(name = 'ses-test-client'): Promise<McpTestClient> {
-    const client = await connectMcp(t, { name, version: '1' });
+  async function connect(
+    name = 'ses-test-client',
+    capabilities?: ClientCapabilities,
+  ): Promise<McpTestClient> {
+    const client = await connectMcp(t, { name, version: '1' }, capabilities);
     clients.push(client);
     return client;
   }
@@ -261,6 +271,59 @@ describe('MCP 会话', () => {
       expect((await b.client.listTools()).tools).toHaveLength(
         TOOL_NAMES.length,
       );
+    });
+  });
+
+  describe('MCP Apps 协商', () => {
+    it('only the view tool attaches a local shell on the UI session', async () => {
+      jest.replaceProperty(process, 'env', {
+        ...process.env,
+        SES_MCP_APPS: '1',
+      });
+      await start({});
+      const [{ client: ui }, { client: legacy }] = await Promise.all([
+        connect('same-host', UI_CAPABILITIES),
+        connect('same-host'),
+      ]);
+      const [{ tools: uiTools }, { tools: legacyTools }] = await Promise.all([
+        ui.listTools(),
+        legacy.listTools(),
+      ]);
+      expect(legacyTools).toEqual(TOOL_DEFINITIONS);
+      expect(legacy.getServerCapabilities()).toEqual({ tools: {} });
+      expect(
+        uiTools.find((tool) => tool.name === 'open_document_view'),
+      ).toMatchObject({
+        _meta: { ui: { resourceUri: VIEW_URI, visibility: ['model'] } },
+      });
+      expect(ui.getServerCapabilities()).toMatchObject({
+        resources: {},
+        extensions: UI_CAPABILITIES.extensions,
+      });
+      expect((await ui.listResources()).resources).toEqual([
+        expect.objectContaining({
+          uri: VIEW_URI,
+          mimeType: 'text/html;profile=mcp-app',
+        }),
+      ]);
+      expect((await ui.listResourceTemplates()).resourceTemplates).toEqual([]);
+      expect(
+        (await ui.readResource({ uri: VIEW_URI })).contents[0],
+      ).toMatchObject({ uri: VIEW_URI });
+      await expect(
+        ui.readResource({ uri: 'ses://document-preview/1' }),
+      ).rejects.toMatchObject({ code: -32002 });
+    });
+
+    it('disables UI discovery with SES_MCP_APPS=0 even for UI hosts', async () => {
+      jest.replaceProperty(process, 'env', {
+        ...process.env,
+        SES_MCP_APPS: '0',
+      });
+      await start({});
+      const { client } = await connect('ui-host', UI_CAPABILITIES);
+      expect(client.getServerCapabilities()).toEqual({ tools: {} });
+      expect((await client.listTools()).tools).toEqual(TOOL_DEFINITIONS);
     });
   });
 

@@ -17,6 +17,10 @@ export const MCP_SERVER_INFO = {
 
 /** 编辑器的默认地址（Vite 开发服务器）；部署时用环境变量 SES_EDITOR_BASE_URL 覆盖。 */
 export const DEFAULT_EDITOR_BASE_URL = 'http://localhost:5173';
+export const MCP_EDITOR_ORIGINS = [
+  DEFAULT_EDITOR_BASE_URL,
+  'http://127.0.0.1:5173',
+] as const;
 
 /**
  * `initialize` 响应里的 instructions：客户端通常把它放进模型的系统提示。

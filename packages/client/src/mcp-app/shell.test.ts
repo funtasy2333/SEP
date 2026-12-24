@@ -1,0 +1,151 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type {
+  McpUiHostCapabilities,
+  McpUiHostContext,
+  McpUiToolResultNotification,
+} from '@modelcontextprotocol/ext-apps'
+import { mountShell } from './shell'
+
+const host = vi.hoisted(() => ({
+  capabilities: {} as McpUiHostCapabilities,
+  context: {} as McpUiHostContext,
+  firstResult: undefined as McpUiToolResultNotification['params'] | undefined,
+  sendResult: (_result: McpUiToolResultNotification['params']) => {},
+  changeContext: (_context: McpUiHostContext) => {},
+  openLink: vi.fn(),
+  requestDisplayMode: vi.fn(),
+}))
+
+vi.mock('@modelcontextprotocol/ext-apps', () => ({
+  App: class {
+    ontoolresult?: (result: McpUiToolResultNotification['params']) => void
+    onhostcontextchanged?: (context: McpUiHostContext) => void
+
+    async connect() {
+      expect(this.ontoolresult).toBeTypeOf('function')
+      expect(this.onhostcontextchanged).toBeTypeOf('function')
+      host.sendResult = this.ontoolresult!
+      host.changeContext = this.onhostcontextchanged!
+      if (host.firstResult) host.sendResult(host.firstResult)
+    }
+
+    getHostContext = () => host.context
+    getHostCapabilities = () => host.capabilities
+    openLink = host.openLink
+    requestDisplayMode = host.requestDisplayMode
+  },
+}))
+
+const editorUrl = 'http://localhost:5173/editor/10'
+const view = { documentId: 10, uid: 'document-test', title: '标准草案', revision: 2, editorUrl }
+const heading = () => document.querySelector('h1')!
+const input = () => document.querySelector('input')!
+const status = () => document.querySelector('[role="status"]')!
+const button = (id: string) => document.querySelector<HTMLButtonElement>(`#${id}`)!
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  host.capabilities = {}
+  host.context = {}
+  host.firstResult = undefined
+  document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('style')
+})
+
+describe('SES 文档外壳', () => {
+  it('registers handlers before initialization and renders the first result as text', async () => {
+    const title = '<b>标准草案</b>'
+    host.firstResult = { content: [], structuredContent: { ...view, title } }
+    host.capabilities = { openLinks: {} }
+    await mountShell()
+
+    expect(heading().textContent).toBe(title)
+    expect(heading().children).toHaveLength(0)
+    expect(input().readOnly).toBe(true)
+    expect(input().value).toBe(editorUrl)
+    expect(button('open').disabled).toBe(false)
+    expect(document.querySelector('iframe')).toBeNull()
+    expect(host.openLink).not.toHaveBeenCalled()
+  })
+
+  it('applies the initial theme and dimensions and handles context updates', async () => {
+    host.context = { theme: 'dark', containerDimensions: { maxHeight: 360, width: 300 } }
+    await mountShell()
+    const root = document.documentElement
+    expect(root.dataset.theme).toBe('dark')
+    expect(root.style.getPropertyValue('--container-width')).toBe('300px')
+    expect(root.style.getPropertyValue('--container-height')).toBe('360px')
+
+    host.changeContext({ theme: 'light', containerDimensions: { maxWidth: 280 } })
+    expect(root.dataset.theme).toBe('light')
+    expect(root.style.getPropertyValue('--container-width')).toBe('280px')
+    expect(root.style.getPropertyValue('--container-height')).toBe('')
+  })
+
+  it('keeps the address selectable when the host has neither external links nor fullscreen', async () => {
+    host.firstResult = { content: [], structuredContent: view }
+    await mountShell()
+
+    expect(input().value).toBe(editorUrl)
+    expect(button('open').disabled).toBe(true)
+    expect(button('fullscreen').hidden).toBe(true)
+  })
+
+  it('ignores incomplete, error and unsafe tool results', async () => {
+    await mountShell()
+    host.sendResult({ content: [], structuredContent: { editorUrl } })
+    host.sendResult({ content: [], structuredContent: { ...view, editorUrl: 'javascript:void(0)' } })
+    host.sendResult({ content: [], structuredContent: { ...view, editorUrl: 'https://user:pass@example.com' } })
+    host.sendResult({ content: [], isError: true, structuredContent: view })
+    expect(heading().textContent).toBe('SES 文档')
+    expect(input().value).toBe('')
+  })
+
+  it('selects the address when the host blocks clipboard access', async () => {
+    host.firstResult = { content: [], structuredContent: view }
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'))
+    await mountShell()
+    button('copy').click()
+
+    await vi.waitFor(() => expect(status().textContent).toContain('请手动复制'))
+    expect(write).toHaveBeenCalledExactlyOnceWith(editorUrl)
+    expect(document.activeElement).toBe(input())
+    expect(input().selectionEnd).toBe(editorUrl.length)
+    write.mockRestore()
+  })
+
+  it.each(['denial', 'error'])('selects the address on external link %s', async (failure) => {
+    host.firstResult = { content: [], structuredContent: view }
+    host.capabilities = { openLinks: {} }
+    if (failure === 'denial') host.openLink.mockResolvedValue({ isError: true })
+    else host.openLink.mockRejectedValue(new Error('denied'))
+    await mountShell()
+    button('open').click()
+
+    await vi.waitFor(() => expect(status().textContent).toContain('请复制地址'))
+    expect(host.openLink).toHaveBeenCalledExactlyOnceWith({ url: editorUrl })
+    expect(document.activeElement).toBe(input())
+    expect(input().selectionEnd).toBe(editorUrl.length)
+    expect(button('open').disabled).toBe(false)
+  })
+
+  it('offers fullscreen according to the host and follows the returned mode', async () => {
+    host.context = { availableDisplayModes: ['inline', 'fullscreen'], displayMode: 'inline' }
+    host.requestDisplayMode.mockResolvedValueOnce({ mode: 'fullscreen' }).mockResolvedValueOnce({ mode: 'fullscreen' })
+    await mountShell()
+
+    const control = button('fullscreen')
+    expect(control.hidden).toBe(false)
+    control.click()
+    await vi.waitFor(() => expect(control.textContent).toBe('退出全屏'))
+    expect(host.requestDisplayMode).toHaveBeenNthCalledWith(1, { mode: 'fullscreen' })
+    control.click()
+    await vi.waitFor(() => expect(status().textContent).toContain('未切换'))
+    expect(host.requestDisplayMode).toHaveBeenNthCalledWith(2, { mode: 'inline' })
+    expect(control.textContent).toBe('退出全屏')
+
+    host.changeContext({ availableDisplayModes: ['inline'], displayMode: 'inline' })
+    expect(control.hidden).toBe(true)
+  })
+})
