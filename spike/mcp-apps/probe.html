@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SES · Codex 兼容性探针</title>
+  <style>
+    :root {
+      font: 14px system-ui;
+      color-scheme: light dark;
+      --accent: #076856;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --accent: #71d7c0;
+      }
+    }
+    body {
+      margin: 16px auto;
+      padding: 0 10px;
+      max-width: 760px;
+    }
+    h1 {
+      font-size: 19px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 14px;
+      margin: 16px 0 6px;
+    }
+    button {
+      font: inherit;
+      border: 1px solid #87939888;
+      border-radius: 7px;
+      background: transparent;
+      color: inherit;
+      padding: 6px 10px;
+      margin: 2px;
+      cursor: pointer;
+    }
+    button:hover {
+      color: var(--accent);
+      border-color: currentColor;
+    }
+    small {
+      display: block;
+      margin: 5px 0;
+      opacity: 0.82;
+    }
+    iframe {
+      border: 0;
+      width: 100%;
+      height: 145px;
+    }
+    pre {
+      font: 13px/1.6 monospace;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #host {
+      color: var(--accent);
+      margin: 8px 0;
+    }
+  </style>
+  <h1>SES · Codex 兼容性探针</h1>
+  <div id="host">等待宿主握手…</div>
+  <small>仅使用合成数据。✓ 表示收到响应，实际界面行为请另行核对。</small>
+  <h2>宿主 API</h2>
+  <button id="read">读取 JSON</button>
+  <button id="tool">调用仅限 App 的工具</button>
+  <button id="copy">复制示例文字</button>
+  <button id="full">请求全屏</button>
+  <button id="link">打开本地测试页</button>
+  <h2>本机页面</h2>
+  <small>先单独运行 fixture.mjs。仅测试 5173，切勿同时运行正式 SES。</small>
+  <button id="local">localhost</button>
+  <button id="loop">127.0.0.1</button>
+  <div id="nested"></div>
+  <h2>对话输入</h2>
+  <button id="message">测试添加到对话</button>
+  <div id="ask" hidden>
+    <p>宿主可能立即发送「SES 探针测试，请仅回复 OK」。请仅在测试对话中确认。</p>
+    <button id="confirm">确认提交一次</button><button id="cancel">取消</button>
+  </div>
+  <pre id="log" aria-live="polite"></pre>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const log = (s) => {
+      $('log').textContent = (s + '\n' + $('log').textContent).slice(0, 1500)
+    }
+    let seq = 0,
+      frame,
+      origin,
+      timer
+    const pending = new Map()
+    const send = (data) => parent.postMessage({ jsonrpc: '2.0', ...data }, '*')
+    function request(method, params = {}) {
+      return new Promise((resolve, reject) => {
+        const id = ++seq
+        const timeout = setTimeout(() => {
+          pending.delete(id)
+          reject(new Error('超时'))
+        }, 10000)
+        pending.set(id, (msg) => {
+          clearTimeout(timeout)
+          if (msg.error || msg.result?.isError) reject(new Error('被拒绝或出错'))
+          else resolve(msg.result)
+        })
+        send({ id, method, params })
+      })
+    }
+    addEventListener('message', (e) => {
+      const msg = e.data
+      if (!msg || typeof msg !== 'object') return
+      if (frame && e.source === frame.contentWindow && e.origin === origin && msg.probe === 'ses163') {
+        if (msg.event === 'ready') {
+          clearTimeout(timer)
+          log(new URL(origin).hostname + ' ✓')
+        }
+        if (msg.event === 'menu') log('右键 ✓')
+        if (msg.event === 'selection') log('选区 ✓')
+        return
+      }
+      if (e.source !== parent || msg.jsonrpc !== '2.0') return
+      if (msg.method === 'ui/resource-teardown') {
+        clearTimeout(timer)
+        frame?.remove()
+        send({ id: msg.id, result: {} })
+      } else if (msg.method === 'ui/notifications/tool-result') log('工具结果 ✓')
+      else if (!msg.method && pending.has(msg.id)) {
+        pending.get(msg.id)(msg)
+        pending.delete(msg.id)
+      }
+    })
+    async function check(label, method, params, verify = () => true) {
+      try {
+        const response = await request(method, params)
+        log(label + (verify(response) ? ' ✓' : ' 响应不符合预期'))
+      } catch (e) {
+        log(label + ' ' + e.message)
+      }
+    }
+    function embed(host) {
+      clearTimeout(timer)
+      origin = 'http://' + host + ':5173'
+      frame = document.createElement('iframe')
+      frame.title = 'SES 选区测试'
+      frame.sandbox = 'allow-scripts allow-same-origin'
+      frame.src = origin + '/__ses_probe__'
+      $('nested').replaceChildren(frame)
+      timer = setTimeout(() => log(host + ' 5 秒内未握手，请核对测试页和宿主权限'), 5000)
+    }
+    $('local').onclick = () => embed('localhost')
+    $('loop').onclick = () => embed('127.0.0.1')
+    $('read').onclick = () =>
+      check(
+        'JSON',
+        'resources/read',
+        { uri: 'ses://probe/status' },
+        (r) => JSON.parse(r.contents[0].text).demo === true,
+      )
+    $('tool').onclick = () =>
+      check(
+        'App 工具',
+        'tools/call',
+        { name: 'ses_probe_app', arguments: {} },
+        (r) => r.structuredContent?.demo,
+      )
+    $('copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText('SES 探针测试')
+        log('复制 ✓')
+      } catch {
+        log('无法写入剪贴板，请手动复制')
+      }
+    }
+    $('full').onclick = () =>
+      check('全屏', 'ui/request-display-mode', { mode: 'fullscreen' }, (r) => r?.mode === 'fullscreen')
+    $('link').onclick = () =>
+      check('外链', 'ui/open-link', { url: 'http://127.0.0.1:5173/__ses_probe__' })
+    $('message').onclick = () => {
+      $('ask').hidden = false
+    }
+    $('cancel').onclick = () => {
+      $('ask').hidden = true
+    }
+    $('confirm').onclick = () => {
+      if ($('ask').hidden) return
+      $('ask').hidden = true
+      check('消息', 'ui/message', {
+        role: 'user',
+        content: [{ type: 'text', text: 'SES 探针测试，请仅回复 OK' }],
+      })
+    }
+    request('ui/initialize', {
+      appInfo: { name: 'ses-probe', version: '1.0.0' },
+      appCapabilities: {},
+      protocolVersion: '2026-01-26',
+    })
+      .then((r) => {
+        $('host').textContent = r.hostInfo.name + ' ' + r.hostInfo.version + ' · ' + r.protocolVersion
+        send({ method: 'ui/notifications/initialized', params: {} })
+        log('宿主声明 ' + Object.keys(r.hostCapabilities || {}).join(', '))
+      })
+      .catch(() => {
+        $('host').textContent = '握手失败或超时'
+      })
+  </script>
+</html>
