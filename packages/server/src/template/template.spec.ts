@@ -145,7 +145,7 @@ describe('TemplateModule API & single-step revert', () => {
       id: number;
       revision: number;
       hasPreviousContent: boolean;
-      content: { content: Array<{ type: string; attrs?: { nodeId?: string }; content?: unknown[] }> };
+      content: { content: Array<{ type: string; attrs?: Record<string, unknown>; content?: unknown[] }> };
     };
     expect(created.revision).toBe(0);
     expect(created.hasPreviousContent).toBe(false);

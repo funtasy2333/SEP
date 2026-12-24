@@ -16,6 +16,7 @@ import {
   normalizeContent,
   normalizeContentDetailed,
 } from '../editor-schema/editor-schema';
+import { readZipEntries } from '../export/__fixtures__/read-zip';
 import {
   canonical,
   chapter,
@@ -278,6 +279,7 @@ describe('MCP 工具', () => {
       meta: { titleCn: '更新' },
     });
     const after = await t.documents.findOne(id);
+    if (!after.content) throw new Error('expected document content');
     expect((after.content.content as any[])[0].attrs).toMatchObject({
       nodeId: 'cover',
       titleCn: '更新',
@@ -1953,7 +1955,6 @@ describe('MCP 工具', () => {
             res.on('end', () => cb(null, Buffer.concat(chunks)));
           })
           .expect(200);
-        const { readZipEntries } = await import('../export/__fixtures__/read-zip');
         const entriesWithLayout = readZipEntries(docxRes.body as Buffer);
         const xmlWithLayout = entriesWithLayout.get('word/document.xml')!.toString('utf8');
         expect(xmlWithLayout).toContain('MCP 专属声明');

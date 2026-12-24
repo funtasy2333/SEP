@@ -46,8 +46,17 @@ describe('PDF 对外出口暂时关闭', () => {
   });
 
   it('MCP 使用同一出口并返回暂时关闭的说明', async () => {
-    const mcp = new McpToolsService(documents as unknown as DocumentService, {} as never, exporter);
-    const result = await mcp.call('export_document', { documentId: 1, format: 'pdf' }, { clientName: undefined, host: 'localhost' });
+    const mcp = new McpToolsService(
+      documents as unknown as DocumentService,
+      {} as never,
+      exporter,
+      app.get(TemplateService),
+    );
+    const result = await mcp.call(
+      'export_document',
+      { documentId: 1, format: 'pdf' },
+      { clientName: undefined, allowMetadataWrite: false, host: 'localhost' },
+    );
     expect(result.isError).toBe(true);
     const text = result.content.find(item => item.type === 'text');
     const body = JSON.parse(text && text.type === 'text' ? text.text : '{}');

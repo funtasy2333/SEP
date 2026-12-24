@@ -6,7 +6,17 @@ import {
   UpdateDateColumn,
   OneToMany,
 } from 'typeorm';
+import type { DocumentMeta } from '@ses/shared';
 import { VersionEntity } from '../version/version.entity';
+
+/**
+ * 实体上持久化的文档元数据：覆盖 shared {@link DocumentMeta} 的全部已知字段
+ * （`standardType` 保持为 `string` 以兼容既有库记录与宽松测试入参），并允许原样保留扩展字段。
+ */
+export type DocumentEntityMeta = Omit<DocumentMeta, 'standardType'> & {
+  standardType: string;
+  [key: string]: unknown;
+};
 
 @Entity('documents')
 export class DocumentEntity {
@@ -21,22 +31,13 @@ export class DocumentEntity {
   title: string;
 
   @Column({ type: 'simple-json' })
-  meta: {
-    standardNo?: string;
-    icsCode?: string;
-    ccsCode?: string;
-    titleCn: string;
-    titleEn?: string;
-    publishDate?: string;
-    implementDate?: string;
-    standardType: string;
-  };
+  meta: DocumentEntityMeta;
 
   @Column({ default: 'working_draft' })
   stage: string;
 
   @Column({ type: 'simple-json', nullable: true })
-  content: Record<string, unknown>;
+  content: Record<string, unknown> | null;
 
   /**
    * 修订号（乐观锁）：每次成功写入加 1，新文档与旧库已有文档均为 0。

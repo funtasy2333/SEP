@@ -5,8 +5,15 @@ import { DocumentEntity } from './document.entity';
 import { VersionEntity } from '../version/version.entity';
 import request from 'supertest';
 
-interface DocumentBody extends DocumentEntity {
+interface DocumentBody
+  extends Omit<
+    DocumentEntity,
+    'deletedAt' | 'archivedAt' | 'createdAt' | 'updatedAt'
+  > {
   deletedAt?: string | null;
+  archivedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 interface TrashItem {
