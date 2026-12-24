@@ -39,6 +39,7 @@ describe('MCP App resources', () => {
             frameDomains: ['http://localhost:5173', 'http://127.0.0.1:5173'],
             connectDomains: ['http://localhost:5173', 'http://127.0.0.1:5173'],
           },
+          permissions: { clipboardWrite: {} },
         },
       },
     });

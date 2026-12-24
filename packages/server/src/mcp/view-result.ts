@@ -85,5 +85,9 @@ export function documentViewResult(
       text: '目标节点不存在或 ID 重复，将从文档顶部打开。',
     });
   }
+  result.content.push({
+    type: 'text',
+    text: `[在 SES 工作台打开](<${view.editorUrl}>)`,
+  });
   return result;
 }

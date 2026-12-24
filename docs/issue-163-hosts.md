@@ -118,10 +118,11 @@ node spike/mcp-apps/codex.mjs --measure-timeout
 | --- | --- | --- |
 | Codex 后端，省略 UI MIME | 通过 | SES 收到的 `initialize` 无对应 MIME。`open_document_view` 可调用，清单无 UI 绑定，文本与结构化结果一致，文档版本为 0 |
 | Codex 后端，显式声明 UI MIME | 通过 | SES 收到 MIME 声明。工具绑定 `ui://ses/document-view`，主动 `resources/read` 返回 145,581 字节 HTML，`frameDomains` 包含两个 5173 回环来源 |
-| 隔离工作台链接 | 端点通过 | 浏览器入口和文档 API 均返回 HTTP 200，文档 ID 为 1 |
+| 隔离工作台链接 | 通过 | Chrome 直接打开地址后显示目标文档、工具栏和正文，文档 ID 为 1 |
 | Codex Desktop 能力声明、自动读取和渲染 | 通过 | 桌面会话的 `initialize` 声明了 UI MIME，调用后宿主读取外壳。截图显示正确的文档标题、地址、复制按钮和全屏入口。全屏切换未实测 |
-| Codex Desktop「在 SES 中打开」 | 未通过 | 用户点击后未看到工作台打开。卡片截图显示手动复制提示。`ui/open-link` 在卡片与宿主间传递，SES 服务端记录无法区分宿主拒绝、超时或接受后未打开 |
+| Codex Desktop「在 SES 中打开」 | 未通过 | 新版卡片显示「已请求打开工作台」，表明 `ui/open-link` 返回了无错误的响应。用户未看到工作台打开，无法把后续页面请求归因于该按钮 |
+| Codex Desktop 卡片「复制地址」 | 未通过 | 用户报告未能复制。旧版截图显示手动复制提示，无法确认剪贴板权限或键盘复制结果 |
 
-外壳已补上打开请求的即时状态、5 秒超时和请求被接受后仍可复制的提示。使用生成的 145,685 字节外壳，在 Chromium 受限沙箱中验证了接受、拒绝和超时三种反馈。桌面端重测待完成。
+外壳的打开请求有即时状态和 5 秒超时。受限 Chromium 沙箱验证了接受、拒绝和超时三种反馈。新增标准剪贴板写入权限声明，点击复制时先选中地址并保留键盘复制提示。`open_document_view` 额外返回工作台 Markdown 链接，引导助手在对话正文展示。Codex 卡片内的打开和复制仍待复测。
 
 桌面复现使用临时 HTTP 服务 `ses_t03_codex`。新开本地对话，仅调用一次 `open_document_view({"documentId":1})`。卡片出现后核对标题、可选中的地址、宿主允许的全屏入口，并点击「在 SES 中打开」核对浏览器是否显示测试文档。保留脱敏的界面证据和 MCP 方法记录。T03 的真实 SES 接入仅覆盖 HTTP。

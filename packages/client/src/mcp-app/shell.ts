@@ -91,11 +91,14 @@ export async function mountShell(): Promise<void> {
   app.onhostcontextchanged = updateHostContext
 
   copy.onclick = async () => {
+    const manualCopy = '地址已选中，可按 ⌘C（Mac）或 Ctrl+C 手动复制。'
+    selectAddress(manualCopy)
+    if (!navigator.clipboard) return
     try {
       await navigator.clipboard.writeText(urlInput.value)
-      status.textContent = '已复制地址。'
+      if (status.textContent === manualCopy) status.textContent = '已复制地址。'
     } catch {
-      selectAddress('地址已选中，请手动复制。')
+      // 保留用户操作时的选区，宿主可能禁用剪贴板写入。
     }
   }
 
@@ -108,7 +111,7 @@ export async function mountShell(): Promise<void> {
       if (response.isError) {
         selectAddress('宿主未能打开工作台，请复制地址到浏览器。')
       } else {
-        status.textContent = '已请求打开工作台。若未打开，请复制地址到浏览器。'
+        status.textContent = '已请求打开工作台。若未打开，请使用对话中的工作台链接。'
       }
     } catch {
       selectAddress('未能确认工作台已打开，请复制地址到浏览器。')

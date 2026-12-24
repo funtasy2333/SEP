@@ -74,6 +74,7 @@ export async function readViewResource(
               frameDomains: [...MCP_EDITOR_ORIGINS],
               connectDomains: [...MCP_EDITOR_ORIGINS],
             },
+          permissions: { clipboardWrite: {} },
           },
         },
       },

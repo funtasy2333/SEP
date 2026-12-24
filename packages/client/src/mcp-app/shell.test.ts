@@ -108,10 +108,23 @@ describe('SES 文档外壳', () => {
     await mountShell()
     button('copy').click()
 
-    await vi.waitFor(() => expect(status().textContent).toContain('请手动复制'))
     expect(write).toHaveBeenCalledExactlyOnceWith(editorUrl)
     expect(document.activeElement).toBe(input())
     expect(input().selectionEnd).toBe(editorUrl.length)
+    await Promise.resolve()
+    expect(status().textContent).toContain('手动复制')
+    write.mockRestore()
+  })
+
+  it('selects the address immediately and reports a successful clipboard write', async () => {
+    host.firstResult = { content: [], structuredContent: view }
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined)
+    await mountShell()
+    button('copy').click()
+
+    expect(input().selectionEnd).toBe(editorUrl.length)
+    expect(write).toHaveBeenCalledExactlyOnceWith(editorUrl)
+    await vi.waitFor(() => expect(status().textContent).toBe('已复制地址。'))
     write.mockRestore()
   })
 
@@ -127,7 +140,7 @@ describe('SES 文档外壳', () => {
     expect(open.disabled).toBe(true)
     expect(host.openLink).toHaveBeenCalledExactlyOnceWith({ url: editorUrl }, { timeout: 5000 })
 
-    await vi.waitFor(() => expect(status().textContent).toContain('若未打开，请复制地址'))
+    await vi.waitFor(() => expect(status().textContent).toContain('若未打开，请使用对话中的工作台链接'))
     expect(input().value).toBe(editorUrl)
     expect(open.disabled).toBe(false)
   })
