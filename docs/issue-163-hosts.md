@@ -109,3 +109,34 @@ node spike/mcp-apps/codex.mjs --measure-timeout
 5. **草稿与保存**：每次重新挂载都会分配新的 `https://<随机子域>.scf.usercontent.goog` 源且未观察到 `ui/resource-teardown`，不能依赖 teardown 回调或外层 iframe `localStorage` 持久化；草稿恢复需靠服务端或嵌套同源页面主动落盘。
 6. **HTTP 重启恢复**：Antigravity 2.43.0 在服务端重启导致旧 `mcp-session-id` 失效时不会自动重新 `initialize`；T11 本地 `ses-mcp` stdio 启动器在收到 404/`-32001` 时代理重建会话非常关键。
 7. **首轮冷启动等待**：`stdio` 与 `HTTP` 均通过 65 秒单次工具等待，便携版 60 秒冷启动目标在该等待下界内可行；源码版 300 秒上限仍待后续专项验证。
+
+## 6. Codex macOS · T03 实测进度
+
+2026-12-24，macOS 27.2.1，Codex Desktop 应用版本 `26.1218.51550`，随应用安装的 Codex app-server `0.180.0-alpha.5.1`，SES 提交 `9059c18e`。使用隔离 SQLite 和合成文档 `SES T03 Codex 桌面测试稿`，通过 Streamable HTTP 接入。测试实例使用独立的回环端口。
+
+| 环节 | 结果 | 证据 |
+| --- | --- | --- |
+| Codex 后端，省略 UI MIME | 通过 | SES 收到的 `initialize` 无对应 MIME。`open_document_view` 可调用，清单无 UI 绑定，文本与结构化结果一致，文档版本为 0 |
+| Codex 后端，显式声明 UI MIME | 通过 | SES 收到 MIME 声明。工具绑定 `ui://ses/document-view`，主动 `resources/read` 返回 145,581 字节 HTML，`frameDomains` 包含两个 5173 回环来源 |
+| 隔离工作台链接 | 通过 | Chrome 直接打开地址后显示目标文档、工具栏和正文，文档 ID 为 1 |
+| Codex Desktop 能力声明、自动读取和渲染 | 通过 | 桌面会话的 `initialize` 声明了 UI MIME，调用后宿主读取外壳。截图显示正确的文档标题、地址、复制按钮和全屏入口。全屏切换未实测 |
+| Codex Desktop「在 SES 中打开」 | 未通过 | 新版卡片显示「已请求打开工作台」，表明 `ui/open-link` 返回了无错误的响应。用户未看到工作台打开，无法把后续页面请求归因于该按钮 |
+| Codex Desktop 卡片「复制地址」 | 未通过 | 用户报告未能复制。旧版截图显示手动复制提示，无法确认剪贴板权限或键盘复制结果 |
+
+外壳的打开请求有即时状态和 5 秒超时。受限 Chromium 沙箱验证了接受、拒绝和超时三种反馈。新增标准剪贴板写入权限声明，点击复制时先选中地址并保留键盘复制提示。`open_document_view` 额外返回工作台 Markdown 链接，引导助手在对话正文展示。Codex 卡片内的打开和复制仍待复测。
+
+使用提交 `00fc1c5d` 复测后，用户确认 Codex 卡片仍无法打开工作台。截图显示新版的「已请求打开工作台。若未打开，请使用对话中的工作台链接」，与 `ui/open-link` 收到无错误应答一致。03:03 UTC 的工具调用和外壳读取均返回 HTTP 200，开始独立导航验证前未观察到 `/editor/1` 的页面请求。随后直接在同一 Codex Desktop 的内置浏览器打开 `http://127.0.0.1:13163/editor/1`，确认显示测试稿标题和正文。该证据将问题缩小到卡片触发的宿主导航路径，具体宿主原因尚未确认。对话正文链接和新版卡片的实际剪贴板写入仍未单独验收。
+
+桌面复现使用临时 HTTP 服务 `ses_t03_codex`。新开本地对话，仅调用一次 `open_document_view({"documentId":1})`。卡片出现后核对标题、可选中的地址、宿主允许的全屏入口，并点击「在 SES 中打开」核对浏览器是否显示测试文档。保留脱敏的界面证据和 MCP 方法记录。T03 的真实 SES 接入仅覆盖 HTTP。
+
+## 7. Antigravity macOS · T03 实测
+
+2026-12-24，Antigravity Desktop `2.43.0`，macOS `27.2.1`，SES 提交 `00fc1c5d`。用户通过 Streamable HTTP 连接隔离测试实例，并提供桌面截图和交互结果。
+
+| 环节 | 结果 | 证据 |
+| --- | --- | --- |
+| 能力协商与卡片渲染 | 通过 | SES 收到 `antigravity-client` 的 UI MIME 声明，`open_document_view` 和外壳读取均返回 HTTP 200。截图显示测试稿标题与地址 |
+| 卡片「在 SES 中打开」 | 通过（用户实测） | 用户确认工作台正常打开。服务端同期记录了 `/editor/1` 的 HTTP 304 缓存校验 |
+| 卡片「复制地址」 | 通过（用户实测） | 用户报告复制正常，截图显示「已复制地址」。本次资源声明了 `clipboardWrite`。本次实测未单独留存粘贴内容，也未单独隔离权限声明的影响 |
+| 卡片全屏入口 | 按能力隐藏 | 截图中无全屏按钮。该现象与第 5 节同版本探针的 `availableDisplayModes=["inline"]` 一致，外壳只在宿主声明支持 `fullscreen` 时显示入口 |
+| 对话正文工作台链接 | 已显示 | 截图显示可点击链接，独立点击结果未单独核对 |

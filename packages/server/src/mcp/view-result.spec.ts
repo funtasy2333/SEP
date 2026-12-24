@@ -66,7 +66,10 @@ describe('open_document_view', () => {
       });
       expect(JSON.stringify(result)).not.toMatch(/viewToken|内部正文/);
       if (args.nodeId) expect(content[1]?.text).toContain('顶部');
-      else expect(content).toHaveLength(1);
+      expect(content).toHaveLength(args.nodeId ? 3 : 2);
+      expect(content.at(-1)?.text).toBe(
+        `[在 SES 工作台打开](<http://localhost:5173/editor/${id}>)`,
+      );
     }
     subscription.unsubscribe();
     const after = await t.documents.findOne(id);
@@ -148,6 +151,7 @@ describe('open_document_view', () => {
     const { id } = await create();
     for (const base of [
       'https://ses.example.org/office',
+      'https://ses.example.org/office(beta)',
       'http://localhost:5174',
       'https://localhost:5173',
       'http://localhost.example.org:5173',

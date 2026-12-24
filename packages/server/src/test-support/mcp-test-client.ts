@@ -1,6 +1,7 @@
 // 工具结果正文是运行时解析出来的 JSON（形状因工具而异），用例按需逐字段断言，不为每种形状单独声明类型。
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { ClientCapabilities } from '@modelcontextprotocol/sdk/types.js';
 import type { TestApp } from './test-app';
 
 /** 测试用的 MCP 客户端：SDK 的 Client + Streamable HTTP，连接 test-app 监听的真实端口。 */
@@ -21,9 +22,10 @@ export const TEST_CLIENT_INFO = { name: 'ses-test-client', version: '1.2.3' };
 export async function connectMcp(
   t: Pick<TestApp, 'url'>,
   clientInfo: { name: string; version: string } = TEST_CLIENT_INFO,
+  capabilities: ClientCapabilities = {},
 ): Promise<McpTestClient> {
   const transport = new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`));
-  const client = new Client(clientInfo);
+  const client = new Client(clientInfo, { capabilities });
   await client.connect(transport);
   return {
     client,

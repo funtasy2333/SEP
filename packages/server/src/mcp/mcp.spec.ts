@@ -409,6 +409,9 @@ describe('MCP 工具', () => {
         expect(instructions).toContain(keyword);
       }
       expect(instructions).toMatch(/明确要求打开.*新建.*导入.*批量修改成功.*收尾.*一次 open_document_view/);
+      expect(instructions).toContain(
+        '在对话正文附上可点击的 editorUrl 工作台 Markdown 链接',
+      );
       expect(instructions).toMatch(/主文档.*未指定.*最后成功.*其余.*链接/);
     });
 

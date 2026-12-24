@@ -2,13 +2,10 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { ViewResult } from '@ses/shared';
 import type { DocumentEntity } from '../document/document.entity';
-import { DEFAULT_EDITOR_BASE_URL } from './mcp.constants';
+import { DEFAULT_EDITOR_BASE_URL, MCP_EDITOR_ORIGINS } from './mcp.constants';
 import { jsonResult } from './mcp-errors';
 
-const EMBED_ORIGINS = new Set([
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-]);
+const EMBED_ORIGINS = new Set<string>(MCP_EDITOR_ORIGINS);
 
 /** 创建工具也使用此前缀，必须在落库前校验，错误中不回显配置。 */
 export function editorBaseUrl(): string {
@@ -88,5 +85,9 @@ export function documentViewResult(
       text: '目标节点不存在或 ID 重复，将从文档顶部打开。',
     });
   }
+  result.content.push({
+    type: 'text',
+    text: `[在 SES 工作台打开](<${view.editorUrl}>)`,
+  });
   return result;
 }

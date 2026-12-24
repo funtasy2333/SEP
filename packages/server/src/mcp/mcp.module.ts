@@ -5,6 +5,7 @@ import { ExportModule } from '../export/export.module';
 import { TemplateModule } from '../template/template.module';
 import {
   DEFAULT_MCP_SESSION_OPTIONS,
+  MCP_APPS_ENABLED,
   MCP_SESSION_OPTIONS,
   McpSessionService,
 } from './mcp-sessions.service';
@@ -19,6 +20,10 @@ import { McpController } from './mcp.controller';
     McpSessionService,
     McpToolsService,
     { provide: MCP_SESSION_OPTIONS, useValue: DEFAULT_MCP_SESSION_OPTIONS },
+    {
+      provide: MCP_APPS_ENABLED,
+      useFactory: () => process.env.SES_MCP_APPS?.trim() !== '0',
+    },
   ],
 })
 export class McpModule {}

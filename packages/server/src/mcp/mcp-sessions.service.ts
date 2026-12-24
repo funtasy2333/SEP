@@ -11,20 +11,32 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import {
   CallToolRequestSchema,
   isInitializeRequest,
+  ListResourcesRequestSchema,
+  ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+  type ClientCapabilities,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Request, Response } from 'express';
 import { normalizeClientName } from './mcp-client-name';
-import { TOOL_DEFINITIONS } from './mcp-tool-definitions';
 import { McpToolsService } from './mcp-tools.service';
 import {
   MCP_INSTRUCTIONS,
   MCP_SERVER_INFO,
   METADATA_WRITE_ENV,
 } from './mcp.constants';
+import {
+  listViewResources,
+  readViewResource,
+  supportsView,
+  toolsForClient,
+  UI_EXTENSION,
+  VIEW_MIME_TYPE,
+} from './view-resources';
 
 /** 注入令牌：会话管理参数。测试可替换时钟、超时与上限。 */
 export const MCP_SESSION_OPTIONS = 'MCP_SESSION_OPTIONS';
+export const MCP_APPS_ENABLED = 'MCP_APPS_ENABLED';
 
 export interface McpSessionOptions {
   /** 会话空闲（没有任何请求）满该时长即失效。 */
@@ -81,11 +93,10 @@ function requestHost(extra: {
   return typeof host === 'string' ? host : undefined;
 }
 
-/** 请求体（单个消息或批）里是否有 initialize 请求。 */
-function containsInitializeRequest(body: unknown): boolean {
-  return Array.isArray(body)
-    ? body.some((message) => isInitializeRequest(message))
-    : isInitializeRequest(body);
+/** 从 initialize 取出能力，以便在 SDK 返回握手响应前配置该会话。 */
+function initializeCapabilities(body: unknown): ClientCapabilities | undefined {
+  const messages: unknown[] = Array.isArray(body) ? body : [body];
+  return messages.find(isInitializeRequest)?.params.capabilities;
 }
 
 /**
@@ -111,6 +122,7 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly tools: McpToolsService,
     @Inject(MCP_SESSION_OPTIONS) private readonly options: McpSessionOptions,
+    @Inject(MCP_APPS_ENABLED) private readonly appsEnabled: boolean,
   ) {}
 
   onModuleInit(): void {
@@ -157,8 +169,10 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
     }
     const sessionId = req.header('mcp-session-id');
     if (!sessionId) {
-      if (req.method === 'POST' && containsInitializeRequest(req.body)) {
-        await this.startSession(req, res);
+      const caps =
+        req.method === 'POST' ? initializeCapabilities(req.body) : undefined;
+      if (caps) {
+        await this.startSession(req, res, caps);
       } else {
         sendRpcError(
           res,
@@ -178,8 +192,12 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
     await session.transport.handleRequest(req, res, req.body);
   }
 
-  private async startSession(req: Request, res: Response): Promise<void> {
-    const session = this.createSession();
+  private async startSession(
+    req: Request,
+    res: Response,
+    caps: ClientCapabilities,
+  ): Promise<void> {
+    const session = this.createSession(caps);
     try {
       await session.server.connect(session.transport);
       await session.transport.handleRequest(req, res, req.body);
@@ -196,9 +214,16 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private createSession(): McpSession {
+  private createSession(caps: ClientCapabilities): McpSession {
+    const hasView = this.appsEnabled && supportsView(caps);
     const server = new Server(MCP_SERVER_INFO, {
-      capabilities: { tools: {} },
+      capabilities: hasView
+        ? {
+            tools: {},
+            resources: {},
+            extensions: { [UI_EXTENSION]: { mimeTypes: [VIEW_MIME_TYPE] } },
+          }
+        : { tools: {} },
       instructions: MCP_INSTRUCTIONS,
     });
     const transport = new StreamableHTTPServerTransport({
@@ -214,8 +239,19 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
     };
 
     server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: [...TOOL_DEFINITIONS],
+      tools: toolsForClient(caps, this.appsEnabled),
     }));
+    if (hasView) {
+      server.setRequestHandler(ListResourcesRequestSchema, () => ({
+        resources: listViewResources(),
+      }));
+      server.setRequestHandler(ListResourceTemplatesRequestSchema, () => ({
+        resourceTemplates: [],
+      }));
+      server.setRequestHandler(ReadResourceRequestSchema, ({ params }, extra) =>
+        readViewResource(params.uri, extra.sessionId ?? ''),
+      );
+    }
     server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
       this.tools.call(request.params.name, request.params.arguments, {
         clientName: server.getClientVersion()?.name,
