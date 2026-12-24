@@ -1,4 +1,5 @@
 export * from './types';
+export * from './mcp-view';
 export * from './formulaTextStyle';
 export * from './exportAvailability';
 export * from './coverDesignation';

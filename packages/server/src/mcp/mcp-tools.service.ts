@@ -42,7 +42,7 @@ import { ExportService } from '../export/export.service';
 import { TemplateService, parseTemplateIdentifier } from '../template/template.service';
 import { isAllowedHost } from './mcp-access';
 import { normalizeClientName } from './mcp-client-name';
-import { DEFAULT_EDITOR_BASE_URL } from './mcp.constants';
+import { documentViewResult, editorBaseUrl } from './view-result';
 import { errorResult, jsonResult, toErrorBody } from './mcp-errors';
 import {
   OutputFileException,
@@ -131,12 +131,6 @@ function exportCheckResult(
       };
 }
 
-/** 编辑器的地址：环境变量为空白时按未设置处理，去掉末尾的斜杠。 */
-function editorBaseUrl(): string {
-  const configured = process.env.SES_EDITOR_BASE_URL?.trim();
-  return (configured || DEFAULT_EDITOR_BASE_URL).replace(/\/+$/, '');
-}
-
 /**
  * MCP 工具的实现。每个工具只做三件事：校验参数、调用现有服务（与 REST 接口同一条路径，
  * 校验、乐观锁、事务、版本记录、变更事件都不绕开）、把结果包装成 MCP 工具结果。
@@ -148,6 +142,7 @@ export class McpToolsService {
   private readonly handlers: Record<McpToolName, ToolHandler> = {
     list_documents: (args) => this.listDocuments(args),
     create_document: (args) => this.createDocument(args),
+    open_document_view: (args) => this.openDocumentView(args),
     get_document_metadata: (args) => this.getDocumentMetadata(args),
     update_document_metadata: (args, context) =>
       this.updateDocumentMetadata(args, context),
@@ -282,6 +277,7 @@ export class McpToolsService {
       draft = createNewDocument(form);
     }
 
+    const baseUrl = editorBaseUrl();
     const created = await this.documents.create({
       title: draft.title,
       stage: draft.stage,
@@ -295,8 +291,16 @@ export class McpToolsService {
       documentId: created.id,
       revision: created.revision,
       title: created.title,
-      editorUrl: `${editorBaseUrl()}/editor/${created.id}`,
+      editorUrl: `${baseUrl}/editor/${created.id}`,
     });
+  }
+
+  private async openDocumentView(args: ToolArgs): Promise<CallToolResult> {
+    assertOnlyKeys(args, ['documentId', 'nodeId']);
+    const id = parseDocumentId(args.documentId);
+    const nodeId = optionalNonEmptyString(args, 'nodeId', '节点 id');
+    // DocumentOpsService.prepare 可能补写节点 ID，打开视图只读取当前实体。
+    return documentViewResult(await this.documents.findOne(id), nodeId);
   }
 
   private metadataResult(
@@ -720,6 +724,7 @@ export class McpToolsService {
           })
         : undefined;
 
+    const baseUrl = editorBaseUrl();
     const created = await this.templates.create(
       {
         ...rest,
@@ -750,7 +755,7 @@ export class McpToolsService {
       uid: created.uid,
       revision: finalRevision,
       name: created.name,
-      editorUrl: `${editorBaseUrl()}/templates/${created.id}`,
+      editorUrl: `${baseUrl}/templates/${created.id}`,
     });
   }
 
