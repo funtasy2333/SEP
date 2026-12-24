@@ -15,6 +15,8 @@ const host = vi.hoisted(() => ({
   changeContext: (_context: McpUiHostContext) => {},
   openLink: vi.fn(),
   requestDisplayMode: vi.fn(),
+  callServerTool: vi.fn(),
+  readServerResource: vi.fn(),
 }))
 
 vi.mock('@modelcontextprotocol/ext-apps', () => ({
@@ -34,6 +36,8 @@ vi.mock('@modelcontextprotocol/ext-apps', () => ({
     getHostCapabilities = () => host.capabilities
     openLink = host.openLink
     requestDisplayMode = host.requestDisplayMode
+    callServerTool = host.callServerTool
+    readServerResource = host.readServerResource
   },
 }))
 
@@ -54,6 +58,27 @@ beforeEach(() => {
 })
 
 describe('SES 文档外壳', () => {
+  it('uses the app-only preview when the host has tools but no resource proxy', async () => {
+    const text = '<script>这是正文，不是脚本</script>'
+    host.capabilities = { serverTools: {} }
+    host.firstResult = { content: [], structuredContent: view }
+    host.callServerTool.mockResolvedValue({ structuredContent: {
+      documentId: view.documentId, uid: view.uid, revision: 2,
+      blocks: [{ nodeId: 'p-1', clauseLabel: '2.1', text }],
+    } })
+    await mountShell()
+    button('preview').click()
+    const section = document.querySelector('#preview-section')!
+    await vi.waitFor(() => expect(section.textContent).toContain(text))
+
+    expect(section.querySelector('script')).toBeNull()
+    expect(section.textContent).toContain('通过 App 专用工具读取')
+    expect(host.callServerTool).toHaveBeenCalledExactlyOnceWith({
+      name: 'read_document_preview', arguments: { documentId: view.documentId, uid: view.uid },
+    }, { timeout: 5000 })
+    expect(host.readServerResource).not.toHaveBeenCalled()
+  })
+
   it('registers handlers before initialization and renders the first result as text', async () => {
     const title = '<b>标准草案</b>'
     host.firstResult = { content: [], structuredContent: { ...view, title } }

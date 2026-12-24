@@ -312,7 +312,7 @@ describe('MCP 会话', () => {
       ).toMatchObject({ uri: VIEW_URI });
       await expect(
         ui.readResource({ uri: 'ses://document-preview/1' }),
-      ).rejects.toMatchObject({ code: -32002 });
+      ).rejects.toMatchObject({ code: -32602 });
     });
 
     it('disables UI discovery with SES_MCP_APPS=0 even for UI hosts', async () => {

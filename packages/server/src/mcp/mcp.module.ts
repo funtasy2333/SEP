@@ -8,18 +8,29 @@ import {
   MCP_APPS_ENABLED,
   MCP_SESSION_OPTIONS,
   McpSessionService,
+  type McpSessionOptions,
 } from './mcp-sessions.service';
 import { McpToolsService } from './mcp-tools.service';
 import { McpController } from './mcp.controller';
+import { ViewResourcesService } from './view-resources';
+import { ViewTicketController } from './view-ticket.controller';
+import { ViewTicketsService } from './view-tickets.service';
 
 /** MCP 服务（WP9.3）：`/mcp` 端点、会话管理与工具。写入全部经 DocumentOpsService / DocumentService，导出与校验经 ExportService。 */
 @Module({
   imports: [DocumentModule, DocumentOpsModule, ExportModule, TemplateModule],
-  controllers: [McpController],
+  controllers: [McpController, ViewTicketController],
   providers: [
     McpSessionService,
     McpToolsService,
+    ViewResourcesService,
     { provide: MCP_SESSION_OPTIONS, useValue: DEFAULT_MCP_SESSION_OPTIONS },
+    {
+      provide: ViewTicketsService,
+      useFactory: (options: McpSessionOptions) =>
+        new ViewTicketsService(options.now),
+      inject: [MCP_SESSION_OPTIONS],
+    },
     {
       provide: MCP_APPS_ENABLED,
       useFactory: () => process.env.SES_MCP_APPS?.trim() !== '0',

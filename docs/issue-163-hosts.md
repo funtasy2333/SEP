@@ -140,3 +140,13 @@ node spike/mcp-apps/codex.mjs --measure-timeout
 | 卡片「复制地址」 | 通过（用户实测） | 用户报告复制正常，截图显示「已复制地址」。本次资源声明了 `clipboardWrite`。本次实测未单独留存粘贴内容，也未单独隔离权限声明的影响 |
 | 卡片全屏入口 | 按能力隐藏 | 截图中无全屏按钮。该现象与第 5 节同版本探针的 `availableDisplayModes=["inline"]` 一致，外壳只在宿主声明支持 `fullscreen` 时显示入口 |
 | 对话正文工作台链接 | 已显示 | 截图显示可点击链接，独立点击结果未单独核对 |
+
+## 8. Antigravity macOS · T04 只读预览复测
+
+使用隔离的 SES 实例和合成测试稿。本次临时实例的 Streamable HTTP 地址为 `http://127.0.0.1:13173/mcp`，测试文档 ID 为 `1`。
+
+1. 在 Antigravity 临时添加 MCP 服务 `ses_t04_preview`，填入上面的 HTTP 地址。新开会话，发送「请只调用一次 `ses_t04_preview` 的 `open_document_view`，参数 `documentId=1`，并展示卡片」。
+2. 卡片出现后点击「查看只读预览」。卡片中应显示 `通过 App 专用工具读取 · 版本 0`，以及普通文本 `T04-ANTIGRAVITY-ONLY · <script>这是普通正文</script>`。
+3. 记录按钮是否出现、是否有授权提示及预览结果。服务端核对本次连接是否来自 `antigravity-client`，以及点击是否发出 `tools/call(read_document_preview)`。
+
+本地已在受限 Chromium 沙箱，用只声明工具代理的模拟宿主和真实 SES HTTP 服务跑通该路径，文档修订号仍为 0。真实 Antigravity 复测待完成。
