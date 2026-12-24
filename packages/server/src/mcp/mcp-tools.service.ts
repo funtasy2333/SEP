@@ -194,7 +194,7 @@ export class McpToolsService {
       return await this.handlers[name as McpToolName](args, context);
     } catch (error) {
       const body = toErrorBody(error);
-      // toErrorBody 已把非 503 的 5xx 统一成 500；503（PDF 管线缺依赖）是预期的状况，不当作内部错误记日志。
+      // toErrorBody 保留可向客户端说明的 503，仅将归为 500 的异常记作内部错误。
       if (body.status === 500) {
         const type =
           error instanceof Error ? error.constructor.name : typeof error;
