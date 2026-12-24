@@ -406,6 +406,8 @@ describe('MCP 工具', () => {
       ]) {
         expect(instructions).toContain(keyword);
       }
+      expect(instructions).toMatch(/明确要求打开.*新建.*导入.*批量修改成功.*收尾.*一次 open_document_view/);
+      expect(instructions).toMatch(/主文档.*未指定.*最后成功.*其余.*链接/);
     });
 
     it('export_document 的描述与 outputPath 参数说明：只能写到允许目录、只给文件名即可、savedTo 是实际路径', async () => {
@@ -432,11 +434,12 @@ describe('MCP 工具', () => {
       expect(outputPath.description).not.toContain('这个绝对路径');
     });
 
-    it('listTools：恰好 16 个工具，名称不带前缀', async () => {
+    it('listTools：恰好 17 个工具，名称不带前缀', async () => {
       const { tools } = await mcp.client.listTools();
       expect(tools.map((tool) => tool.name)).toEqual([
         'list_documents',
         'create_document',
+        'open_document_view',
         'get_document_metadata',
         'update_document_metadata',
         'get_outline',
@@ -466,6 +469,7 @@ describe('MCP 工具', () => {
       }
       for (const name of [
         'list_documents',
+        'open_document_view',
         'get_document_metadata',
         'validate_document',
         'get_authoring_reference',
@@ -544,6 +548,13 @@ describe('MCP 工具', () => {
         expect((tool.inputSchema as any).additionalProperties).toBe(false);
       }
       expect(schema('list_documents').properties).toEqual({});
+      expect(schema('open_document_view')).toMatchObject({
+        required: ['documentId'],
+        properties: {
+          documentId: { type: 'integer', minimum: 1 },
+          nodeId: { type: 'string', minLength: 1 },
+        },
+      });
       expect(schema('get_authoring_reference').properties).toEqual({});
 
       const create = schema('create_document');
@@ -996,6 +1007,20 @@ describe('MCP 工具', () => {
   });
 
   // ---------------------------------------------------------------------------
+  it('编辑器地址含凭据时在创建前拒绝，不回显凭据或留下新文档、模板', async () => {
+    process.env.SES_EDITOR_BASE_URL = 'https://user:secret@ses.example.com';
+    const templates = await t.templates.list();
+    for (const result of [
+      await mcp.call('create_document', { titleCn: '测试', standardType: 'national' }),
+      await mcp.call('create_template', { name: '测试', baseType: 'group' }),
+    ]) {
+      expect(result.body).toMatchObject({ code: 'invalid-editor-base-url' });
+      expect(JSON.stringify(result)).not.toContain('secret');
+    }
+    expect(await t.documents.findSummaries()).toEqual([]);
+    expect(await t.templates.list()).toEqual(templates);
+  });
+
   describe('list_documents', () => {
     it('没有文档时返回空列表', async () => {
       const result = await mcp.call('list_documents');
