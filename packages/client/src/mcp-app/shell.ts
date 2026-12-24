@@ -102,11 +102,16 @@ export async function mountShell(): Promise<void> {
   open.onclick = async () => {
     if (open.disabled) return
     open.disabled = true
+    status.textContent = '正在请求宿主打开 SES 工作台…'
     try {
-      const response = await app.openLink({ url: urlInput.value })
-      if (response.isError) selectAddress('宿主未打开链接，请复制地址到浏览器。')
+      const response = await app.openLink({ url: urlInput.value }, { timeout: 5000 })
+      if (response.isError) {
+        selectAddress('宿主未能打开工作台，请复制地址到浏览器。')
+      } else {
+        status.textContent = '已请求打开工作台。若未打开，请复制地址到浏览器。'
+      }
     } catch {
-      selectAddress('宿主未打开链接，请复制地址到浏览器。')
+      selectAddress('未能确认工作台已打开，请复制地址到浏览器。')
     } finally {
       updateOpenButton()
     }

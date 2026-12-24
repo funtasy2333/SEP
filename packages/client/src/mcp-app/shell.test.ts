@@ -115,6 +115,23 @@ describe('SES 文档外壳', () => {
     write.mockRestore()
   })
 
+  it('shows the open request state and keeps a fallback after host acknowledgement', async () => {
+    host.firstResult = { content: [], structuredContent: view }
+    host.capabilities = { openLinks: {} }
+    host.openLink.mockResolvedValue({})
+    await mountShell()
+
+    const open = button('open')
+    open.click()
+    expect(status().textContent).toContain('正在请求')
+    expect(open.disabled).toBe(true)
+    expect(host.openLink).toHaveBeenCalledExactlyOnceWith({ url: editorUrl }, { timeout: 5000 })
+
+    await vi.waitFor(() => expect(status().textContent).toContain('若未打开，请复制地址'))
+    expect(input().value).toBe(editorUrl)
+    expect(open.disabled).toBe(false)
+  })
+
   it.each(['denial', 'error'])('selects the address on external link %s', async (failure) => {
     host.firstResult = { content: [], structuredContent: view }
     host.capabilities = { openLinks: {} }
@@ -124,7 +141,7 @@ describe('SES 文档外壳', () => {
     button('open').click()
 
     await vi.waitFor(() => expect(status().textContent).toContain('请复制地址'))
-    expect(host.openLink).toHaveBeenCalledExactlyOnceWith({ url: editorUrl })
+    expect(host.openLink).toHaveBeenCalledExactlyOnceWith({ url: editorUrl }, { timeout: 5000 })
     expect(document.activeElement).toBe(input())
     expect(input().selectionEnd).toBe(editorUrl.length)
     expect(button('open').disabled).toBe(false)

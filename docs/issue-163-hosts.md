@@ -109,3 +109,19 @@ node spike/mcp-apps/codex.mjs --measure-timeout
 5. **草稿与保存**：每次重新挂载都会分配新的 `https://<随机子域>.scf.usercontent.goog` 源且未观察到 `ui/resource-teardown`，不能依赖 teardown 回调或外层 iframe `localStorage` 持久化；草稿恢复需靠服务端或嵌套同源页面主动落盘。
 6. **HTTP 重启恢复**：Antigravity 2.43.0 在服务端重启导致旧 `mcp-session-id` 失效时不会自动重新 `initialize`；T11 本地 `ses-mcp` stdio 启动器在收到 404/`-32001` 时代理重建会话非常关键。
 7. **首轮冷启动等待**：`stdio` 与 `HTTP` 均通过 65 秒单次工具等待，便携版 60 秒冷启动目标在该等待下界内可行；源码版 300 秒上限仍待后续专项验证。
+
+## 6. Codex macOS · T03 实测进度
+
+2026-12-24，macOS 27.2.1，Codex Desktop 应用版本 `26.1218.51550`，随应用安装的 Codex app-server `0.180.0-alpha.5.1`，SES 提交 `9059c18e`。使用隔离 SQLite 和合成文档 `SES T03 Codex 桌面测试稿`，通过 Streamable HTTP 接入。测试实例使用独立的回环端口。
+
+| 环节 | 结果 | 证据 |
+| --- | --- | --- |
+| Codex 后端，省略 UI MIME | 通过 | SES 收到的 `initialize` 无对应 MIME。`open_document_view` 可调用，清单无 UI 绑定，文本与结构化结果一致，文档版本为 0 |
+| Codex 后端，显式声明 UI MIME | 通过 | SES 收到 MIME 声明。工具绑定 `ui://ses/document-view`，主动 `resources/read` 返回 145,581 字节 HTML，`frameDomains` 包含两个 5173 回环来源 |
+| 隔离工作台链接 | 端点通过 | 浏览器入口和文档 API 均返回 HTTP 200，文档 ID 为 1 |
+| Codex Desktop 能力声明、自动读取和渲染 | 通过 | 桌面会话的 `initialize` 声明了 UI MIME，调用后宿主读取外壳。截图显示正确的文档标题、地址、复制按钮和全屏入口。全屏切换未实测 |
+| Codex Desktop「在 SES 中打开」 | 未通过 | 用户点击后未看到工作台打开。卡片截图显示手动复制提示。`ui/open-link` 在卡片与宿主间传递，SES 服务端记录无法区分宿主拒绝、超时或接受后未打开 |
+
+外壳已补上打开请求的即时状态、5 秒超时和请求被接受后仍可复制的提示。使用生成的 145,685 字节外壳，在 Chromium 受限沙箱中验证了接受、拒绝和超时三种反馈。桌面端重测待完成。
+
+桌面复现使用临时 HTTP 服务 `ses_t03_codex`。新开本地对话，仅调用一次 `open_document_view({"documentId":1})`。卡片出现后核对标题、可选中的地址、宿主允许的全屏入口，并点击「在 SES 中打开」核对浏览器是否显示测试文档。保留脱敏的界面证据和 MCP 方法记录。T03 的真实 SES 接入仅覆盖 HTTP。
