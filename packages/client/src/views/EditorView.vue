@@ -1,5 +1,5 @@
 <template>
-  <div class="editor-view" v-loading="loading">
+  <div class="editor-view" :class="{ 'is-embedded': embedded }" v-loading="loading">
     <!-- =====================  TOP NAV：文档级操作  ===================== -->
     <header class="ed-nav">
       <div class="nav-l">
@@ -31,6 +31,9 @@
       </nav>
 
       <div class="nav-r">
+        <button v-if="embedded && activeTab === 'edit'" type="button" class="nav-btn embed-save"
+          :disabled="!dirty || saving || writeLocked || !!saveConflict || documentUnavailable"
+          @click="handleSave()">保存</button>
         <span class="ses-save-pill" :class="{ 'is-saving': saving, 'is-conflict': saveConflict, 'is-dirty': !saving && !saveConflict && (dirty || settingsDirty) }">
           <span class="dot" />
           <template v-if="persistenceOperation === 'settings-save'">设置保存中…</template>
@@ -318,7 +321,7 @@
     <el-dialog
       v-model="conflictDialogVisible"
       :title="externalConflictTitle(saveConflict?.cause)"
-      width="520px"
+      :width="embedded ? 'min(520px, 94vw)' : '520px'"
       class="ses-conflict-dlg"
       append-to-body
       :close-on-click-modal="false"
@@ -455,6 +458,19 @@ const {
 } = documentPersistence
 
 if (embedded) {
+  const channel = getEmbedSession()!
+  function applyTheme({ data }: MessageEvent) {
+    if (data?.type === 'ses:theme' && (data.theme === 'dark' || data.theme === 'light')) {
+      document.documentElement.dataset.sesTheme = data.theme
+    }
+  }
+  channel.port.addEventListener('message', applyTheme)
+  onBeforeUnmount(() => channel.port.removeEventListener('message', applyTheme))
+  watch(() => store.currentDocument?.revision, revision => {
+    if (!loading.value && revision !== undefined && store.currentDocument?.uid === channel.ref.uid) {
+      channel.port.postMessage({ type: 'ses:revision', ...channel.ref, revision })
+    }
+  })
   watch([documentPersistence.bodyChangeVersion, () => store.currentDocument?.revision], () => {
     if (contentReady.value && !loading.value) getEmbedSession()?.port.postMessage({ type: 'ses:quote-invalidated' })
   }, { flush: 'sync' })
@@ -955,5 +971,28 @@ function setEditorContent(content: Record<string, unknown>) {
   .nav-r > .el-button { padding: 7px 9px; }
   .ses-save-pill { padding: 4px 7px; font-size: 9px; }
   .ed-tab { padding: 5px 10px; font-size: 11px; }
+}
+
+.embed-save { background: var(--ses-accent-soft); font-weight: 600; }
+@media (max-width: 800px) {
+  .is-embedded :deep(.editor-content-wrapper) { padding: 10px 6px 40px; min-width: 0; }
+  .is-embedded :deep(.editor-content) { padding: 28px clamp(12px, 4vw, 32px); overflow-x: auto; }
+  .is-embedded :deep(.outline-host), .is-embedded .version-sidebar {
+    position: absolute; inset-block: 0; z-index: 10; max-width: 100%;
+    background: var(--ses-surface); box-shadow: var(--ses-shadow-paper);
+  }
+  .is-embedded .version-sidebar { right: 0; width: min(380px, 100%); min-width: 0; }
+  .is-embedded .conflict-banner, .is-embedded .unavailable-banner { padding: 6px 8px; gap: 5px; }
+}
+@media (max-width: 530px) {
+  .is-embedded .ed-nav {
+    grid-template-areas: 'nav-tabs nav-tabs' 'nav-right nav-right';
+    grid-template-columns: 1fr 1fr; gap: 4px;
+  }
+  .is-embedded .nav-l { display: none; }
+  .is-embedded .nav-r { flex-wrap: wrap; justify-content: center; }
+  .is-embedded .nav-actions { max-width: 100%; overflow-x: auto; }
+  .is-embedded .nav-actions .nav-btn { min-width: 26px; padding: 0 4px; }
+  .is-embedded .nav-validation-run { white-space: nowrap; }
 }
 </style>

@@ -280,6 +280,160 @@ describe('授权内嵌工作台', () => {
   function present(port: ReturnType<typeof makePort>, value = quote) {
     port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:quote', quote: value } }))
   }
+  it('a late ready cannot replace a preview or discard a prompt', async () => {
+    await mountShell()
+    await flush()
+    sendHello()
+    await flush()
+    const lateReady = ports[0].onmessage!
+    host.readServerResource.mockImplementationOnce(({ uri }) => ({
+      contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ ...current, blocks: [{ text: '宜使用', nodeId: 'p1' }] }) }],
+    }))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(frame()).toBeNull()
+    expect(ports[0].close).toHaveBeenCalled()
+    const text = document.querySelector('#preview-blocks p')!.firstChild!
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(button('quote-preview').hidden).toBe(false)
+    button('quote-preview').click()
+    const instruction = document.querySelector<HTMLInputElement>('#quote-instruction')!
+    instruction.value = '改成应'
+    lateReady(new MessageEvent('message', { data: { type: 'ses:ready', ...current } }))
+    expect(frame()).toBeNull()
+    expect(instruction.value).toBe('改成应')
+    expect(document.querySelector('#quote-panel')!.hasAttribute('hidden')).toBe(false)
+    expect(button('retry-editor').hidden).toBe(false)
+    button('retry-editor').click()
+    await flush()
+    expect(frame()?.hidden).toBe(true)
+    expect(instruction.value).toBe('改成应')
+  })
+
+  it('checks only visible preview versions after sending and stops polling after one minute', async () => {
+    host.capabilities.message = { text: {} }
+    host.sendMessage.mockResolvedValue({})
+    let revision = 3
+    let reads = 0
+    let checks = 0
+    host.readServerResource.mockImplementation(({ uri }) => {
+      const preview = uri.startsWith('ses://document-preview/')
+      if (preview) reads++
+      else checks++
+      const value = { ...current, revision, ...(preview && { blocks: [{ text: '宜使用', nodeId: 'p1' }] }) }
+      return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(value) }] }
+    })
+    await mountShell()
+    await vi.advanceTimersByTimeAsync(5000)
+    const range = document.createRange()
+    range.selectNodeContents(document.querySelector('#preview-blocks p')!.firstChild!)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    button('quote-preview').click()
+    document.querySelector<HTMLInputElement>('#quote-instruction')!.value = '修改'
+    button('send-quote').click()
+    await flush()
+    expect(host.sendMessage).toHaveBeenCalledTimes(1)
+    checks = 0
+    await vi.advanceTimersByTimeAsync(5000)
+    expect([reads, checks]).toEqual([1, 1])
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    revision++
+    await vi.advanceTimersByTimeAsync(15000)
+    expect([reads, checks]).toEqual([1, 1])
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    expect([reads, checks]).toEqual([2, 2])
+    await vi.advanceTimersByTimeAsync(45000)
+    const count = checks
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(checks).toBe(count)
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    expect(checks).toBe(count + 1)
+    expect(reads).toBe(2)
+    await host.teardown!()
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    expect(checks).toBe(count + 1)
+  })
+
+  it('shows original and live revisions, preserving an active frame on host replay', async () => {
+    const port = await openEditor()
+    port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:revision', ...ref, revision: 8 } }))
+    host.sendResult(host.firstResult!)
+    await flush()
+    expect(document.querySelector('#revision-label')?.textContent).toMatch(/最初版本 2.*当前版本 8/)
+    expect(port.close).not.toHaveBeenCalled()
+    expect(frame()?.hidden).toBe(false)
+  })
+
+  it.each([
+    [{ status: 404 }, '已删除'],
+    [{ status: 409, code: 'view-identity-mismatch' }, '重新打开'],
+    [{ status: 403 }, '拒绝访问'],
+    [{ status: 503, code: 'ses-offline' }, '手动启动'],
+  ])('handles app-only status failure %o without starting SES', async (error, message) => {
+    host.capabilities = { serverTools: {}, openLinks: {} }
+    host.callServerTool.mockResolvedValue({ isError: true, content: [{ type: 'text', text: JSON.stringify(error) }] })
+    await mountShell()
+    await flush()
+    expect(status().textContent).toContain(message)
+    expect(button('open').disabled).toBe(true)
+    expect(frame()).toBeNull()
+    expect(document.querySelector('button[id*="start"]')).toBeNull()
+    if (error.status === 404 || error.status === 409) {
+      expect(host.callServerTool).toHaveBeenCalledTimes(1)
+      expect(button('preview').hidden).toBe(true)
+    }
+  })
+
+  it('does not mount a second frame when the status check itself times out', async () => {
+    let finish!: () => void
+    host.readServerResource.mockImplementationOnce(({ uri }) => new Promise(resolve => {
+      finish = () => resolve({ contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(current) }] })
+    })).mockImplementationOnce(({ uri }) => ({
+      contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ ...current, blocks: [{ text: '完整预览' }] }) }],
+    }))
+    await mountShell()
+    await vi.advanceTimersByTimeAsync(5000)
+    finish()
+    await flush()
+    expect(frame()).toBeNull()
+    expect(document.querySelector('#preview-blocks')?.textContent).toBe('完整预览')
+    expect(button('retry-editor').hidden).toBe(false)
+  })
+
+  it('rejects a changed document during preview refresh and removes its stale address', async () => {
+    host.readServerResource.mockImplementation(({ uri }) => ({
+      contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ ...current, blocks: [{ text: '受限正文' }] }) }],
+    }))
+    await mountShell()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(document.querySelector('#preview-blocks')?.textContent).toBe('受限正文')
+    host.readServerResource.mockRejectedValueOnce({ code: -32000, data: { code: 'view-identity-mismatch' } })
+    button('preview').click()
+    await flush()
+    expect(status().textContent).toContain('重新打开')
+    expect(input().value).toBe('')
+    expect(document.querySelector('#preview-blocks')?.textContent).toBe('')
+  })
+
+  it('requires reopening legacy results without a uid', async () => {
+    host.firstResult = { content: [], structuredContent: { ...view, uid: undefined } }
+    await mountShell()
+    expect(status().textContent).toContain('重新打开')
+    expect(host.readServerResource).not.toHaveBeenCalled()
+    expect(input().value).toBe('')
+  })
+
   it('never sends on selection or cancel, separates the instruction and never duplicates a send', async () => {
     host.capabilities.message = { text: {} }
     host.sendMessage.mockResolvedValue({})

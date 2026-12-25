@@ -2,7 +2,27 @@ import { App, type McpUiDisplayMode, type McpUiHostContext } from '@modelcontext
 import { VIEW_PREVIEW_TOOL, VIEW_SESSION_TOOL, type Preview, type ViewResult } from '@ses/shared'
 import { embedTarget, sameDocument, startFrame, validRevision } from './frame'
 import { createQuotePanel } from './quote-panel'
+import { initialState, transition, type ViewEvent } from './state'
+import { previewQuote, previewRefresh, renderPreview } from './preview'
 import './shell.css'
+
+function failure(error: unknown): 'identity' | 'missing' | 'denied' | 'offline' | 'unknown' {
+  const e = error as { data?: { code?: string }; status?: number; code?: string | number } | null
+  if (e?.data?.code === 'view-identity-mismatch' || e?.code === 'view-identity-mismatch') return 'identity'
+  if (e?.code === -32002 || e?.status === 404) return 'missing'
+  if (e?.status === 403 || e?.code === 'access-denied') return 'denied'
+  if (e?.code === 'ses-offline') return 'offline'
+  return 'unknown'
+}
+
+function toolError(content: unknown[]) {
+  const item = content?.[0] as { text?: string } | undefined
+  if (typeof item?.text === 'string') {
+    try { return JSON.parse(item.text) } catch { /* 宿主可能只提供说明文本。 */ }
+  }
+  return new Error('Session unavailable')
+}
+
 
 function documentLink(value: unknown): URL | undefined {
   if (!value || typeof value !== 'object') return
@@ -49,6 +69,7 @@ export async function mountShell(): Promise<void> {
         <h1>SES 文档</h1>
         <div class="actions">
           <button type="button" id="fullscreen" hidden>全屏</button>
+          <button type="button" id="retry-editor" hidden>重试编辑器</button>
           <button type="button" id="preview" hidden>查看只读预览</button>
           <button type="button" id="open" disabled>在 SES 中打开</button>
         </div>
@@ -57,9 +78,11 @@ export async function mountShell(): Promise<void> {
         <input type="text" aria-label="SES 文档地址" readonly spellcheck="false">
         <button type="button" id="copy">复制地址</button>
       </div>
+      <small id="revision-label"></small>
       <p role="status">正在等待文档信息…</p>
       <section id="preview-section" aria-label="只读预览" hidden>
         <p id="preview-status" aria-live="polite"></p>
+        <button type="button" id="quote-preview" hidden>引用到对话</button>
         <div id="preview-blocks"></div>
         <button type="button" id="next-preview" hidden>下一页</button>
       </section>
@@ -79,30 +102,68 @@ export async function mountShell(): Promise<void> {
   const previewBlocks = document.querySelector<HTMLElement>('#preview-blocks')!
   const nextButton = document.querySelector<HTMLButtonElement>('#next-preview')!
 
+  const retry = document.querySelector<HTMLButtonElement>('#retry-editor')!
+  const quotePreview = document.querySelector<HTMLButtonElement>('#quote-preview')!
+  const revisions = document.querySelector<HTMLElement>('#revision-label')!
   const app = new App({ name: 'SES 文档视图', version: '1.0.0' })
   let mode: McpUiDisplayMode = 'inline'
   let availableModes: McpUiDisplayMode[] = []
   let currentView: ViewResult | undefined
-  let nextCursor: string | undefined
+  let page: Preview | undefined
+  let busy = false
+  let deadline: number | undefined
+  let state = { ...initialState, visible: document.visibilityState !== 'hidden' }
   let disposeFrame: (() => void) | undefined
 
   let editorPort: MessagePort | undefined
   let teardown: Promise<Record<string, never>> | undefined
   const lifetime = new AbortController()
 
-  const quotes = createQuotePanel(app, status, () => currentView, session, () => {})
+  const refresh = previewRefresh(() => state.mode === 'preview' && state.visible, () => loadPreview(undefined, true))
+  const quotes = createQuotePanel(app, status, () => currentView, session, () => {
+    if (state.mode === 'preview') refresh.start()
+  })
+
+  function change(event: ViewEvent) {
+    state = transition(state, event)
+    updateActions()
+  }
+
+  function showRevision(revision: number) {
+    if (currentView) revisions.textContent = '最初版本 ' + currentView.revision + ' · 当前版本 ' + revision
+  }
+
+  function sendTheme() {
+    if (root.dataset.theme) editorPort?.postMessage({ type: 'ses:theme', theme: root.dataset.theme })
+  }
 
   function bindEditor(port: MessagePort, revision: number) {
     editorPort = port
-    status.textContent = `当前版本 ${revision}`
+    change({ type: 'ready', attempt: state.attempt })
+    showRevision(revision)
+    status.textContent = ''
+    sendTheme()
     port.addEventListener('message', ({ data }) => {
       if (port !== editorPort || teardown) return
+      if (data?.type === 'ses:revision' && currentView && sameDocument(currentView, data) &&
+          validRevision(data.revision)) showRevision(data.revision)
       if (data?.type === 'ses:quote') quotes.present(data.quote)
       if (data?.type === 'ses:quote-invalidated') quotes.invalidate()
     })
   }
 
+  function stopPreview() {
+    refresh.stop()
+    page = undefined
+    busy = false
+    previewSection.hidden = nextButton.hidden = quotePreview.hidden = true
+    previewBlocks.replaceChildren()
+  }
+
   function clearView() {
+    window.clearTimeout(deadline)
+    stopPreview()
+    revisions.textContent = ''
     quotes.clear()
     editorPort = undefined
     disposeFrame?.()
@@ -110,14 +171,31 @@ export async function mountShell(): Promise<void> {
     currentView = undefined
     urlInput.value = ''
     address.hidden = true
-    previewSection.hidden = true
-    previewBlocks.replaceChildren()
     updateActions()
   }
 
-  function invalidateView() {
-    clearView()
-    status.textContent = '无法核实文档身份，请重新打开文档。'
+  function invalidateView(message = '无法核实文档身份，请重新打开文档。') {
+    if (!editorPort) {
+      clearView()
+      change({ type: 'error' })
+    } else {
+      // 链接复核失败不能销毁尚有本地修改的工作台。
+      address.hidden = true
+      urlInput.value = ''
+      updateActions()
+    }
+    status.textContent = message
+  }
+
+  function handleFailure(error: unknown) {
+    switch (failure(error)) {
+      case 'identity': invalidateView(); return true
+      case 'missing': invalidateView('文档不存在或已删除，请重新打开文档。'); return true
+      case 'denied': status.textContent = '宿主拒绝访问，请检查授权。'; break
+      case 'offline': status.textContent = 'SES 当前离线，请手动启动后重试。'; break
+      default: return false
+    }
+    return false
   }
 
   async function readResource(uri: string): Promise<unknown> {
@@ -136,48 +214,70 @@ export async function mountShell(): Promise<void> {
     const result = await app.callServerTool({
       name: VIEW_SESSION_TOOL, arguments: { documentId, uid, ...(nonce && { nonce }) },
     }, { timeout: 5000 })
-    if (result.isError) throw new Error('Session unavailable')
+    if (result.isError) throw toolError(result.content)
     return nonce ? result._meta?.viewTicket : result.structuredContent
   }
 
-  async function checkIdentity(view: ViewResult) {
+  async function checkIdentity(view: ViewResult, attempt = state.attempt) {
     try {
       const data = await session(view) as Partial<ViewResult> & { archivedAt?: unknown }
-      if (view !== currentView) return
+      if (view !== currentView || attempt !== state.attempt) return
       if (data && !sameDocument(view, data)) return invalidateView()
       if (data && validRevision(data.revision) &&
           (data.archivedAt === null || typeof data.archivedAt === 'string')) return data
-    } catch {
-      // 资源代理可能将换库与删除统一转换为读取失败，不能继续使用旧地址。
-    }
-    if (view === currentView) {
+      throw new Error('Invalid status')
+    } catch (error) {
+      if (view !== currentView || attempt !== state.attempt || handleFailure(error)) return
       urlInput.value = ''
       address.hidden = true
       updateActions()
-      status.textContent = '无法核实文档身份，可尝试只读预览。'
+      if (failure(error) === 'unknown') status.textContent = '无法核实文档身份，可尝试只读预览。'
     }
   }
 
+  function fallback(attempt: number, message?: string) {
+    if (attempt !== state.attempt || editorPort || state.mode === 'disposed') return
+    window.clearTimeout(deadline)
+    disposeFrame?.()
+    disposeFrame = undefined
+    change({ type: 'preview', attempt })
+    if (message) status.textContent = message
+    void loadPreview()
+  }
+
   async function embed(view: ViewResult, url: URL) {
+    stopPreview()
+    change({ type: 'connect' })
+    const { attempt } = state
     status.textContent = '正在核对文档身份…'
-    const data = await checkIdentity(view)
-    if (!data || view !== currentView) return
-    if (data.archivedAt !== null) {
-      status.textContent = '文档已归档，仅支持只读预览。'
-      return
-    }
+    deadline = window.setTimeout(() => fallback(attempt, '编辑器连接超时，已切换到只读预览。'), 5000)
+    const data = await checkIdentity(view, attempt)
+    if (view !== currentView || attempt !== state.attempt) return
+    if (!data) return fallback(attempt)
+    showRevision(data.revision!)
+    urlInput.value = view.editorUrl
+    address.hidden = false
+    if (data.archivedAt !== null) return fallback(attempt, '文档已归档，仅支持只读预览。')
     disposeFrame = startFrame(document.querySelector('main')!, url, view, {
       ticket: nonce => session(view, nonce),
-      waiting: () => { quotes.clear(); editorPort = undefined; status.textContent = '正在连接 SES 编辑器…' },
-      ready: bindEditor,
+      waiting: () => {
+        editorPort = undefined
+        if (state.mode === 'editor') change({ type: 'connect' })
+        status.textContent = '正在连接 SES 编辑器…'
+      },
+      ready: (port, revision) => {
+        window.clearTimeout(deadline)
+        bindEditor(port, revision)
+      },
       failed: reason => {
         if (reason === 'identity') return invalidateView()
-        status.textContent = reason === 'timeout' ? '编辑器连接超时，可查看只读预览。' : '编辑器授权失败，可查看只读预览。'
+        fallback(state.attempt, reason === 'timeout' ? '编辑器连接超时，已切换到只读预览。' : '编辑器授权失败，已切换到只读预览。')
       },
     })
   }
 
   function dispose() {
+    change({ type: 'dispose' })
     lifetime.abort()
     window.removeEventListener('pagehide', dispose)
     clearView()
@@ -212,7 +312,10 @@ export async function mountShell(): Promise<void> {
   }
 
   function updateHostContext(context: McpUiHostContext) {
-    if (context.theme) root.dataset.theme = context.theme
+    if (context.theme) {
+      root.dataset.theme = context.theme
+      sendTheme()
+    }
     if (context.displayMode) mode = context.displayMode
     if (context.availableDisplayModes) availableModes = context.availableDisplayModes
     if (context.containerDimensions) {
@@ -227,7 +330,10 @@ export async function mountShell(): Promise<void> {
 
   function updateActions() {
     open.disabled = !urlInput.value || !serverChannel() || !app.getHostCapabilities()?.openLinks
-    previewButton.hidden = !currentView || !serverChannel()
+    previewButton.hidden = !currentView || !serverChannel() || !!editorPort
+    previewButton.textContent = state.mode === 'preview' ? '刷新预览' : '查看只读预览'
+    previewButton.disabled = nextButton.disabled = retry.disabled = busy
+    retry.hidden = state.mode !== 'preview' || !currentView || !embedTarget(currentView)
   }
 
   function selectAddress(message: string) {
@@ -237,17 +343,22 @@ export async function mountShell(): Promise<void> {
   }
 
   app.ontoolresult = ({ isError, structuredContent }) => {
-    if (lifetime.signal.aborted || teardown) return
+    if (lifetime.signal.aborted || teardown || editorPort) return
     const url = !isError && documentLink(structuredContent)
-    if (!url) return
+    if (!url) {
+      if (!currentView) invalidateView(isError ? '无法打开文档，请检查权限或重新打开。' : '旧卡片缺少有效的文档身份，请重新打开文档。')
+      return
+    }
+    if (state.mode === 'preview' && currentView && sameDocument(currentView, structuredContent)) return
 
     clearView()
     currentView = { ...structuredContent as ViewResult }
+    change({ type: 'link' })
     heading.textContent = currentView.title.trim() || 'SES 文档'
     urlInput.value = url.href
     address.hidden = false
     status.textContent = ''
-    nextCursor = undefined
+    revisions.textContent = '最初版本 ' + currentView.revision
     nextButton.hidden = true
     previewButton.disabled = false
     updateActions()
@@ -289,62 +400,92 @@ export async function mountShell(): Promise<void> {
     }
   }
 
-  async function loadPreview(cursor?: string) {
+  async function loadPreview(cursor?: string, checkOnly = false) {
     const view = currentView
     const channel = serverChannel()
-    if (!view || !channel || previewButton.disabled) return
+    const { attempt } = state
+    if (!view || !channel || busy || state.mode !== 'preview' || !state.visible) return
+    const active = () => attempt === state.attempt && state.visible && view === currentView
     const { documentId, uid } = view
-    previewButton.disabled = true
-    nextButton.disabled = true
+    busy = true
+    updateActions()
     previewSection.hidden = false
-    previewStatus.textContent = '正在读取只读预览…'
 
     try {
+      if (checkOnly && page) {
+        const data = await session(view) as Partial<ViewResult>
+        if (!active()) return
+        if (!sameDocument(view, data)) return invalidateView()
+        if (!validRevision(data.revision)) throw new Error('Invalid status')
+        if (page.revision === data.revision) return
+        quotes.invalidate()
+      }
+      previewStatus.textContent = '正在读取只读预览…'
       let data: unknown
       if (channel === 'app-tool') {
         const result = await app.callServerTool({
           name: VIEW_PREVIEW_TOOL, arguments: { documentId, uid, ...(cursor && { cursor }) },
         }, { timeout: 5000 })
-        if (!result.isError) data = result.structuredContent
+        if (result.isError) throw toolError(result.content)
+        data = result.structuredContent
       } else {
         const base = `ses://document-preview/${documentId}/${encodeURIComponent(uid)}`
-        const uri = cursor ? `${base}?cursor=${encodeURIComponent(cursor)}` : base
-        data = await readResource(uri)
+        data = await readResource(cursor ? `${base}?cursor=${encodeURIComponent(cursor)}` : base)
       }
-      if (view !== currentView) return
-
-      const page = data as Partial<Preview> | undefined
-      if (!page || page.documentId !== documentId || page.uid !== uid ||
-          !validRevision(page.revision) ||
-          !Array.isArray(page.blocks) || (page.next !== undefined && typeof page.next !== 'string')) {
-        throw new Error('Invalid preview result')
-      }
-      const content = document.createDocumentFragment()
-      for (const block of page.blocks) {
-        if (!block || typeof block.text !== 'string') throw new Error('Invalid preview block')
-        const paragraph = document.createElement('p')
-        if (typeof block.nodeId === 'string') paragraph.dataset.nodeId = block.nodeId
-        if (typeof block.clauseLabel === 'string') paragraph.dataset.clauseLabel = block.clauseLabel
-        paragraph.textContent = block.text
-        content.append(paragraph)
-      }
-      previewBlocks.replaceChildren(content)
-      nextCursor = page.next
-      nextButton.hidden = !nextCursor
+      if (!active()) return
+      const result = data as Preview
+      if (!result || !validRevision(result.revision) || !Array.isArray(result.blocks) ||
+          (result.next !== undefined && typeof result.next !== 'string')) throw new Error('Invalid preview result')
+      if (!sameDocument(view, result)) return invalidateView()
+      renderPreview(previewBlocks, result)
+      if (page && page.revision !== result.revision) quotes.invalidate()
+      page = result
+      showRevision(page.revision)
+      nextButton.hidden = !page.next
+      quotePreview.hidden = true
       const source = channel === 'app-tool' ? '通过 App 专用工具读取' : '通过 MCP 资源读取'
-      previewStatus.textContent = `${source} · 版本 ${page.revision}${page.blocks.length ? '' : ' · 暂无正文'}`
-    } catch {
-      if (view === currentView) previewStatus.textContent = '无法读取只读预览，可重试或打开工作台。'
+      previewStatus.textContent = `只读预览 · ${source} · 版本 ${page.revision}${page.blocks.length ? '' : ' · 暂无正文'}`
+    } catch (error) {
+      if (active() && !handleFailure(error)) previewStatus.textContent = '无法刷新只读预览，可重试或打开工作台。'
     } finally {
-      if (view === currentView) {
-        previewButton.disabled = false
-        nextButton.disabled = false
+      if (attempt === state.attempt) {
+        busy = false
+        updateActions()
       }
     }
   }
 
-  previewButton.onclick = () => void loadPreview()
-  nextButton.onclick = () => { if (nextCursor) void loadPreview(nextCursor) }
+  retry.onclick = () => {
+    const url = currentView && embedTarget(currentView)
+    if (currentView && url && state.mode === 'preview') void embed(currentView, url)
+  }
+  previewButton.onclick = () => {
+    if (state.mode === 'preview') void loadPreview()
+    else fallback(state.attempt, '只读预览')
+  }
+  nextButton.onclick = () => { if (page?.next) void loadPreview(page.next) }
+
+  function selection() {
+    const selected = document.getSelection()
+    if (state.mode !== 'preview' || !page || !currentView || !selected?.rangeCount) return
+    return previewQuote(previewBlocks, page, currentView.title, selected.getRangeAt(0))
+  }
+  const listeners = { signal: lifetime.signal }
+  document.addEventListener('selectionchange', () => { quotePreview.hidden = !selection() }, listeners)
+  quotePreview.onmousedown = event => event.preventDefault()
+  quotePreview.onclick = () => quotes.present(selection())
+  previewBlocks.oncontextmenu = event => {
+    const quote = selection()
+    if (!quote) return
+    event.preventDefault()
+    quotes.present(quote)
+  }
+  document.addEventListener('visibilitychange', () => {
+    change({ type: 'visibility', visible: document.visibilityState !== 'hidden' })
+    if (state.visible) refresh.resume()
+    else refresh.pause()
+  }, listeners)
+  window.addEventListener('focus', () => refresh.resume(), listeners)
 
   fullscreen.onclick = async () => {
     if (fullscreen.hidden || fullscreen.disabled) return

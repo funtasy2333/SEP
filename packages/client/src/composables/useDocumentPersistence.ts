@@ -708,6 +708,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     if (changeSyncStopped) return
     const id = documentId.value
     changeSync = startDocumentChangeSync({
+      pauseWhenHidden: isEmbedded(),
       documentId: id,
       getLocalRevision: () => (store.currentDocument?.id === id ? store.currentDocument.revision : undefined),
       readRevision: async () => (await store.readDocument(id)).revision,

@@ -79,3 +79,19 @@ button:disabled { opacity: 0.6; }
 #quote-panel input, #quote-copy { display: block; width: 100%; margin: 6px 0 10px; font: inherit; }
 #quote-panel p:empty { display: none; }
 #send-quote { color: white; background: #325ba6; }
+
+#revision-label { display: block; margin-top: 6px; opacity: .8; }
+#revision-label:empty { display: none; }
+#quote-preview { position: sticky; top: 4px; background: #325ba6; color: white; }
+#preview-blocks p[data-clause-label]::before {
+  content: attr(data-clause-label);
+  margin-right: .7em;
+  color: var(--focus);
+  font-size: .9em;
+}
+@media (max-width: 600px) {
+  .shell { padding: 6px; }
+  header, .actions, .address { gap: 4px; }
+  button, input { padding: 4px 6px; font-size: 13px; }
+  .shell iframe { block-size: max(420px, calc(var(--container-height, 760px) - 136px)); }
+}
