@@ -75,34 +75,67 @@ button:disabled { opacity: .55; }
 #preview-blocks p[data-clause-label]::before {
   content: attr(data-clause-label); margin-right: .7em; color: var(--accent); font-size: .9em;
 }
-#quote-preview { position: sticky; top: 6px; }
+#quote-preview {
+  position: sticky; bottom: 12px; margin: 0 auto; padding: 8px 14px; border-radius: 12px;
+  box-shadow: 0 2px 4px #10132114, 0 6px 18px #10132126;
+}
 #quote-panel {
-  width: min(440px, calc(100vw - 28px));
+  width: min(440px, calc(100vw - 24px));
   max-height: calc(min(100dvh, var(--container-height, 100dvh)) - 24px);
-  padding: clamp(16px, 4vw, 22px);
-  overflow: auto;
+  padding: clamp(14px, 4vw, 20px);
+  overflow: auto; overscroll-behavior: contain;
 }
 #quote-panel::backdrop { background: rgb(16 19 30 / 32%); }
-#quote-panel h2 { margin: 0 0 14px; font-size: 17px; font-weight: 600; }
-.excerpt { background: var(--surface); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; }
-.excerpt strong { font-size: 12px; font-weight: 500; color: var(--muted); }
+#quote-heading {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 16px; font-weight: 600;
+}
+#quote-heading svg { width: 19px; height: 19px; color: var(--accent); }
+.excerpt {
+  background: var(--surface); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.quote-meta {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px 10px; font-size: 12px; color: var(--muted);
+}
+.quote-meta strong { font-weight: 500; font-variant-numeric: tabular-nums; }
+.quote-meta span { color: var(--accent); }
+.quote-meta .reference-only { color: light-dark(#925209, #ffc27a); }
 .excerpt blockquote {
-  margin: 6px 0 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--accent);
-  max-height: 6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  margin: 8px 0 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--accent);
+  max-height: min(6.4em, 24dvh); line-height: 1.6; overflow: auto; white-space: pre-wrap;
 }
 #quote-panel label { font-size: 13px; font-weight: 500; }
-#quote-panel textarea { display: block; width: 100%; margin: 8px 0 16px; resize: vertical; padding: 10px 12px; }
-#quote-panel .actions { justify-content: end; gap: 10px; }
-#quote-panel p { color: var(--muted); font-size: 13px; }
+#quote-panel textarea {
+  display: block; width: 100%; margin: 6px 0 0; resize: vertical; padding: 10px 12px; background: var(--paper);
+}
+#quote-panel textarea:focus-visible {
+  outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+#quote-panel textarea::placeholder { color: var(--muted); }
+#quote-panel #quote-copy { font: 12px/1.6 monospace; background: var(--surface); }
+#quote-panel .actions { justify-content: end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+#quote-panel button { padding-inline: 14px; }
+#quote-panel p { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
 #send-quote, #quote-preview { color: var(--paper); background: var(--ink); border-color: transparent; }
 #send-quote:enabled:hover, #quote-preview:hover { opacity: .9; }
 .attachment-note {
   position: absolute; z-index: 4; bottom: 16px; left: 50%; transform: translateX(-50%);
-  white-space: nowrap; padding: 4px 6px 4px 14px; border-radius: 12px; gap: 10px;
-  color: var(--paper); background: var(--ink); font-size: 13px; box-shadow: 0 4px 16px #10132126;
+  width: max-content; max-width: calc(100% - 16px); padding: 4px 6px 4px 14px; border-radius: 12px; gap: 8px;
+  color: var(--paper); background: var(--ink); font-size: 13px; box-shadow: 0 2px 4px #10132114, 0 6px 18px #10132126;
 }
-.attachment-note button { border: 0; text-decoration: underline; }
-.attachment-note button:hover { background: #8883; }
+#preview-section:not([hidden]) + .attachment-note {
+  position: sticky; bottom: 12px; left: auto; transform: none; margin: 0 auto 12px;
+}
+#preview-section:has(#quote-preview:not([hidden])) + .attachment-note { display: none; }
+.attachment-note span { display: flex; align-items: center; gap: 8px; }
+.attachment-note span::before {
+  content: ""; width: 5px; height: 10px; flex: none; border: solid currentColor;
+  border-width: 0 1.6px 1.6px 0; transform: translateY(-1px) rotate(45deg);
+}
+.attachment-note button { flex: none; border: 0; background: #8883; }
+.attachment-note button:enabled:hover { background: #8886; }
+.attachment-note button:focus-visible { outline-color: currentColor; outline-offset: -2px; }
 @media (max-width: 500px) {
   header { padding: 8px; gap: 6px; }
   header .actions { gap: 2px; }

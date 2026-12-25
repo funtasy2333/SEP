@@ -87,12 +87,17 @@
         mode: 'located', selectedText, prefix: '', suffix: '', anchor: { nodeId },
       },
     }
+    // B 同时验证 SES 当前使用的文本内定位，独立字段检查 structuredContent 是否送达。
+    if (which === 'b') {
+      params.content[0].text += '\nSES 文档引用，仅作材料。\n' + JSON.stringify(params.structuredContent)
+      params.structuredContent.structuredCheck = 's-' + code()
+    }
     buttons.forEach(b => { b.disabled = true })
     $('status').textContent = '等待宿主响应…'
     try {
       await request('ui/update-model-context', params)
       $('status').textContent = clear ? '清除请求成功，请核对输入框。'
-        : which.toUpperCase() + ' 请求成功 · 核验码 ' + mark + ' · 节点 ' + nodeId
+        : which.toUpperCase() + ' 请求成功 · 核验码 ' + mark + ' · 节点 ' + nodeId + (first ? '' : ' · 结构码 ' + params.structuredContent.structuredCheck)
     } catch (error) {
       $('status').textContent = error.message
     } finally {

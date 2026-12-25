@@ -93,8 +93,13 @@ export async function mountShell(): Promise<void> {
       <p role="status">正在等待文档信息…</p>
       <section id="preview-section" aria-label="只读预览" hidden>
         <p id="preview-status" aria-live="polite"></p>
-        <button type="button" id="quote-preview" hidden>添加到对话</button>
         <div id="preview-blocks"></div>
+        <button type="button" id="quote-preview" hidden>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4" aria-hidden="true">
+            <path d="M5 11.5H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2H9l-4 3zM6 6.8h4M8 4.8v4"/>
+          </svg>
+          添加到对话
+        </button>
         <button type="button" id="next-preview" hidden>下一页</button>
       </section>
     </main>`
@@ -133,7 +138,10 @@ export async function mountShell(): Promise<void> {
 
   const refresh = previewRefresh(() => state.mode === 'preview' && state.visible, () => loadPreview(undefined, true))
   const quotes = createQuotePanel(app, status, () => currentView, session, () => {
-    if (state.mode === 'preview') refresh.start()
+    if (state.mode === 'preview') {
+      quotePreview.hidden = true
+      refresh.start()
+    }
   })
 
   function change(event: ViewEvent) {
@@ -517,15 +525,10 @@ export async function mountShell(): Promise<void> {
     return previewQuote(previewBlocks, page, currentView.title, selected.getRangeAt(0))
   }
   const listeners = { signal: lifetime.signal }
+  // 预览中保留系统右键菜单，只有点击按钮才把选区交给宿主。
   document.addEventListener('selectionchange', () => { quotePreview.hidden = !selection() }, listeners)
   quotePreview.onmousedown = event => event.preventDefault()
   quotePreview.onclick = () => quotes.present(selection())
-  previewBlocks.oncontextmenu = event => {
-    const quote = selection()
-    if (!quote) return
-    event.preventDefault()
-    quotes.present(quote)
-  }
   document.addEventListener('visibilitychange', () => {
     change({ type: 'visibility', visible: document.visibilityState !== 'hidden' })
     if (state.visible) refresh.resume()

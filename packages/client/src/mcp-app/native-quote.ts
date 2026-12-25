@@ -2,6 +2,16 @@ import type { App } from '@modelcontextprotocol/ext-apps'
 import type { Quote, ViewResult } from '@ses/shared'
 import { sameDocument } from './frame'
 
+// Codex 桌面卡片的 ui/initialize 自报 chatgpt，与服务端看到的 codex-mcp-client 不同。
+// 只启用实测的宿主和能力组合。宿主名用于选择交互，文档身份仍需独立核对。
+function nativeFormat(app: App) {
+  const host = app.getHostVersion()?.name
+  const context = app.getHostCapabilities()?.updateModelContext
+  if (!context) return
+  if (host === 'chatgpt' && context.text && context.structuredContent) return 'text-and-structured'
+  if (host === 'Antigravity') return 'text'
+}
+
 // Antigravity 实测未读到仅放在 structuredContent 中的节点。首行用于原生标签，完整定位放在最后一行。
 function attachmentText(quote: Quote) {
   const snippet = (s: string) => Array.from(s.replace(/\s+/g, ' ').trim()).slice(0, 32).join('')
@@ -17,7 +27,7 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
   note.hidden = true
   note.setAttribute('role', 'status')
   note.innerHTML = '<span>已添加到输入框</span><button type="button">撤销</button>'
-  status.after(note)
+  document.querySelector('#preview-section')!.after(note)
   let timer: number | undefined
   let generation = 0
   let pending = false
@@ -59,8 +69,8 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
 
   function present(quote: Quote) {
     const view = current()
-    if (!view || app.getHostVersion()?.name !== 'Antigravity' ||
-        !app.getHostCapabilities()?.updateModelContext) return false
+    const format = nativeFormat(app)
+    if (!view || !format) return false
     const token = ++generation
     const active = () => token === generation && view === current()
     hide()
@@ -81,6 +91,7 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
       try {
         await app.updateModelContext({
           content: [{ type: 'text', text: attachmentText(quote) }],
+          ...(format === 'text-and-structured' && { structuredContent: quote }),
         }, { timeout: 5000 })
       } catch (error) {
         // 明确拒绝后可直接回退。超时、连接中断或上次引用还在时，先确认移除。

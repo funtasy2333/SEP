@@ -90,7 +90,12 @@ test('context changes require a click, replace previous data and can be cleared'
       const node = value.structuredContent.anchor.nodeId
       assert.match(node, /^p-\d{6}$/)
       assert.match(value.content[0].text, /核验码 \d{6}/)
-      assert.ok(!value.content[0].text.includes(node))
+      if (value === a) assert.ok(!value.content[0].text.includes(node))
+      else {
+        assert.equal(JSON.parse(value.content[0].text.split('\n').at(-1)).anchor.nodeId, node)
+        assert.match(value.structuredContent.structuredCheck, /^s-\d{6}$/)
+        assert.ok(!value.content[0].text.includes(value.structuredContent.structuredCheck))
+      }
     }
     assert.deepEqual(clear, { content: [] })
     assert.ok(await card.locator('body').evaluate(el => el.scrollWidth <= innerWidth))

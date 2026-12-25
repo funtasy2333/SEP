@@ -27,11 +27,19 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
   panel.setAttribute('aria-labelledby', 'quote-heading')
   panel.hidden = true
   panel.innerHTML = `
-    <h2 id="quote-heading">添加到对话</h2>
-    <div class="excerpt"><strong></strong><blockquote></blockquote></div>
+    <h2 id="quote-heading">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4" aria-hidden="true">
+        <path d="M5 11.5H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2H9l-4 3zM6 6.8h4M8 4.8v4"/>
+      </svg>
+      添加到对话
+    </h2>
+    <div class="excerpt">
+      <div class="quote-meta"><strong></strong><span></span></div>
+      <blockquote></blockquote>
+    </div>
     <label for="quote-instruction">修改要求</label>
-    <textarea id="quote-instruction" rows="3" maxlength="2000" placeholder="例如，将“宜”改为“应”"></textarea>
-    <p aria-live="polite"></p>
+    <textarea id="quote-instruction" aria-describedby="quote-feedback" rows="3" maxlength="2000" placeholder="例如，将“宜”改为“应”"></textarea>
+    <p id="quote-feedback" aria-live="polite"></p>
     <textarea id="quote-copy" aria-label="手动复制引用" rows="4" readonly hidden></textarea>
     <div class="actions">
       <button id="cancel-quote" type="button">取消</button>
@@ -44,6 +52,7 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
   const send = panel.querySelector<HTMLButtonElement>('#send-quote')!
   const cancel = panel.querySelector<HTMLButtonElement>('#cancel-quote')!
   const feedback = panel.querySelector('p')!
+  const locationLabel = panel.querySelector('.quote-meta span')!
   let selected: Quote | undefined
   let generation = 0
   let sending = false
@@ -56,6 +65,7 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
     panel.hidden = true
     input.value = copy.value = feedback.textContent = panel.querySelector('blockquote')!.textContent = ''
     copy.hidden = true
+    send.hidden = false
     cancel.disabled = input.disabled = send.disabled = false
   }
   cancel.onclick = closeDialog
@@ -75,7 +85,7 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
     feedback.textContent = reason + ' 可选中文本，按 ⌘C 或 Ctrl+C 复制。'
     copy.hidden = false
     copy.value = text
-    send.disabled = true
+    send.disabled = send.hidden = true
     input.disabled = true
     cancel.textContent = '关闭'
     copy.focus()
@@ -92,8 +102,9 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
     closeDialog()
     selected = value
     panel.hidden = false
-    panel.querySelector('strong')!.textContent = [value.clauseLabel, '版本 ' + value.revision,
-      value.mode === 'reference-only' ? '仅引用，无法唯一定位，请先确认修改位置' : '已定位'].filter(Boolean).join(' · ')
+    panel.querySelector('strong')!.textContent = [value.clauseLabel, '版本 ' + value.revision].filter(Boolean).join(' · ')
+    locationLabel.textContent = value.mode === 'reference-only' ? '仅引用，无法唯一定位，请先确认修改位置' : '已定位'
+    locationLabel.classList.toggle('reference-only', value.mode === 'reference-only')
     panel.querySelector('blockquote')!.textContent = value.selectedText
     send.textContent = app.getHostCapabilities()?.message ? '确认发送到对话' : '生成可复制引用'
     cancel.textContent = '取消'

@@ -439,9 +439,11 @@ describe('授权内嵌工作台', () => {
     expect(input().value).toBe('')
   })
 
-  it('adds the saved anchor to Antigravity text without sending a message, replaces and clears it', async () => {
-    host.name = 'Antigravity'
-    host.capabilities.updateModelContext = { text: {} }
+  const codexContext = { resource: {}, resourceLink: {}, image: {}, structuredContent: {}, text: {} }
+
+  it.each(['Antigravity', 'chatgpt'])('attaches, replaces and clears a saved quote on %s without sending', async name => {
+    host.name = name
+    host.capabilities.updateModelContext = name === 'Antigravity' ? { text: {} } : codexContext
     host.capabilities.message = { text: {} }
     host.updateModelContext.mockResolvedValue({})
     const port = await openEditor()
@@ -450,10 +452,16 @@ describe('授权内嵌工作台', () => {
     const payload = host.updateModelContext.mock.calls[0][0]
     expect(JSON.parse(payload.content[0].text.split('\n').at(-1))).toEqual(quote)
     expect(payload.content[0].text).toContain('《标准草案》')
+    if (name === 'Antigravity') expect(payload.structuredContent).toBeUndefined()
+    else expect(payload.structuredContent).toEqual(quote)
+    expect(document.querySelector('.attachment-note')!.hasAttribute('hidden')).toBe(false)
     expect(document.querySelector('#quote-panel')!.hasAttribute('hidden')).toBe(true)
     present(port, { ...quote, selectedText: '替换引用' })
     await flush()
     expect(host.updateModelContext.mock.calls[1][0].content[0].text).not.toContain(quote.selectedText)
+    if (name !== 'Antigravity') {
+      expect(host.updateModelContext.mock.calls[1][0].structuredContent).toEqual({ ...quote, selectedText: '替换引用' })
+    }
     button('remove-quote').click()
     await flush()
     expect(host.updateModelContext.mock.calls[2][0]).toEqual({ content: [] })
@@ -476,15 +484,15 @@ describe('授权内嵌工作台', () => {
     expect(host.sendMessage).not.toHaveBeenCalled()
   })
 
-  it.each(['Codex', 'Antigravity'])('uses a modal for an unverified or rejecting host %s', async name => {
+  it.each(['chatgpt', 'Antigravity', 'Other Codex'])('uses a modal for an unverified or rejecting host %s', async name => {
     host.name = name
-    host.capabilities.updateModelContext = { text: {} }
+    host.capabilities.updateModelContext = name === 'Antigravity' ? { text: {} } : codexContext
     host.capabilities.message = { text: {} }
     host.updateModelContext.mockRejectedValue({ code: -32601 })
     const port = await openEditor()
     present(port)
     await flush()
-    expect(host.updateModelContext).toHaveBeenCalledTimes(name === 'Codex' ? 0 : 1)
+    expect(host.updateModelContext).toHaveBeenCalledTimes(name === 'Other Codex' ? 0 : 1)
     const dialog = document.querySelector<HTMLDialogElement>('dialog#quote-panel')!
     expect(dialog.open).toBe(true)
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
@@ -492,9 +500,66 @@ describe('授权内嵌工作台', () => {
     expect(host.sendMessage).not.toHaveBeenCalled()
   })
 
-  it('keeps a copy if the attachment and subsequent removal cannot be confirmed', async () => {
-    host.name = 'Antigravity'
-    host.capabilities.updateModelContext = { text: {} }
+  it('only attaches the preview selection after an explicit click, and supports undo on Codex', async () => {
+    host.name = 'chatgpt'
+    host.capabilities.updateModelContext = codexContext
+    host.updateModelContext.mockResolvedValue({})
+    host.readServerResource.mockImplementation(({ uri }) => {
+      const blocks = [{ text: '设备应定期检查。', nodeId: 'p2' }]
+      return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ ...current, blocks }) }] }
+    })
+    await mountShell()
+    await vi.advanceTimersByTimeAsync(5000)
+    const blocks = document.querySelector('#preview-blocks')!
+    const range = document.createRange()
+    range.selectNodeContents(blocks.querySelector('p')!.firstChild!)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    blocks.dispatchEvent(new MouseEvent('contextmenu'))
+    await flush()
+    expect(host.updateModelContext).not.toHaveBeenCalled()
+    button('quote-preview').click()
+    await flush()
+    expect(host.updateModelContext.mock.calls[0][0].structuredContent).toMatchObject({
+      ...ref, selectedText: '设备应定期检查。', anchor: { nodeId: 'p2' },
+    })
+    expect(button('quote-preview').hidden).toBe(true)
+    document.querySelector<HTMLButtonElement>('.attachment-note button')!.click()
+    await flush()
+    expect(host.updateModelContext.mock.calls[1][0]).toEqual({ content: [] })
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, { text: {} }, { structuredContent: {} }])('uses a dialog for incomplete Codex capabilities %j', async capability => {
+    host.name = 'chatgpt'
+    host.capabilities.updateModelContext = capability
+    const port = await openEditor()
+    present(port)
+    await flush()
+    expect(host.updateModelContext).not.toHaveBeenCalled()
+    expect(document.querySelector<HTMLDialogElement>('#quote-panel')!.open).toBe(true)
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('drops the previous Codex attachment before offering a fallback for a rejected replacement', async () => {
+    host.name = 'chatgpt'
+    host.capabilities.updateModelContext = codexContext
+    host.updateModelContext.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: -32602 }).mockResolvedValue({})
+    const port = await openEditor()
+    present(port)
+    await flush()
+    present(port, { ...quote, selectedText: '第二段' })
+    await flush()
+    expect(host.updateModelContext.mock.calls.map(([p]) => p.content.length)).toEqual([1, 1, 0])
+    expect(document.querySelector<HTMLDialogElement>('#quote-panel')!.open).toBe(true)
+    expect(document.querySelector('blockquote')!.textContent).toBe('第二段')
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each(['Antigravity', 'chatgpt'])('keeps a copy if attachment and removal on %s cannot be confirmed', async name => {
+    host.name = name
+    host.capabilities.updateModelContext = name === 'Antigravity' ? { text: {} } : codexContext
     host.capabilities.message = { text: {} }
     host.updateModelContext.mockRejectedValue(new Error('timeout'))
     const port = await openEditor()
@@ -521,9 +586,9 @@ describe('授权内嵌工作台', () => {
     expect(frame()).toBeNull()
   })
 
-  it('does not attach a quote from a superseded revision', async () => {
-    host.name = 'Antigravity'
-    host.capabilities.updateModelContext = { text: {} }
+  it.each(['Antigravity', 'chatgpt'])('does not attach a superseded revision on %s', async name => {
+    host.name = name
+    host.capabilities.updateModelContext = name === 'Antigravity' ? { text: {} } : codexContext
     const port = await openEditor()
     present(port, { ...quote, revision: 2 })
     await flush()
