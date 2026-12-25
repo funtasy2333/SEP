@@ -45,6 +45,7 @@ export interface UseDocumentPersistenceOptions {
   setSuppressUpdate: (suppressed: boolean) => void
   hasUnappliedLandscapeEdits: () => boolean
   isImportingXml: () => boolean
+  prepareEmbed?: () => Promise<boolean>
   isExportBusy: () => boolean
   isVersionPanelOpen: () => boolean
   store?: ReturnType<typeof useDocumentStore>
@@ -73,6 +74,7 @@ export interface DocumentPersistence {
   isArchived: ComputedRef<boolean>
   documentUnavailable: ComputedRef<boolean>
   unavailableMessage: Ref<string>
+  bodyChangeVersion: Ref<number>
   dirty: Ref<boolean>
   contentReady: Ref<boolean>
   scheduleAutoSave: () => void
@@ -140,7 +142,8 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
   const committedArchive = ref<DocumentData | null>(null)
   const archiving = ref(false)
   const pendingArchiveRead = ref(false)
-  const writeLocked = computed(() => Boolean(archiveTime.value) || parkedArchiveDraft.value || archiving.value || pendingArchiveRead.value)
+  const storageLocked = ref(!!options.prepareEmbed)
+  const writeLocked = computed(() => storageLocked.value || Boolean(archiveTime.value) || parkedArchiveDraft.value || archiving.value || pendingArchiveRead.value)
   const isArchived = computed(() => Boolean(archiveTime.value))
   const documentUnavailable = computed(() => store.isDocumentUnavailable(documentId.value))
   const unavailableMessage = ref('文档已移入回收站或当前页面已失效。')
@@ -148,7 +151,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
   const dirty = ref(false)
   const contentReady = ref(false)
-  let bodyChangeVersion = 0
+  const bodyChangeVersion = ref(0)
   let bodySavePromise: Promise<boolean> | null = null
 
   watch(settingsDraft, () => {
@@ -157,7 +160,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
 
   function scheduleAutoSave() {
     if (!contentReady.value || writeLocked.value) return
-    bodyChangeVersion += 1
+    bodyChangeVersion.value += 1
     dirty.value = true
     queueAutoSave()
   }
@@ -191,8 +194,8 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       stage: string
       content: Record<string, unknown>
     })
-    settingsDraft.value = draft
     settingsBaseline.value = cloneDocumentSettingsDraft(draft)
+    settingsDraft.value = draft
     settingsSaveError.value = false
   }
 
@@ -307,7 +310,8 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       }
     }
 
-    const draftSnapshot = { ...draft, titleCn: title }
+    const submitted = cloneDocumentSettingsDraft(draft)
+    const draftSnapshot = { ...submitted, titleCn: title }
     const meta = documentMetaFromSettingsDraft(currentDocument.meta, draftSnapshot)
     const baseline = settingsBaseline.value
     const edited = {
@@ -318,7 +322,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     persistenceOperation.value = 'settings-save'
     saving.value = true
     settingsSaveError.value = false
-    const bodyVersionAtSave = bodyChangeVersion
+    const bodyVersionAtSave = bodyChangeVersion.value
     try {
       const content = synchronizeCoverMetadata(currentEditor.getJSON(), meta, edited)
       // Validate the candidate against the live production schema without changing editor state.
@@ -334,8 +338,13 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       if (writeLocked.value || documentUnavailable.value) return
       // Apply metadata after persistence succeeds because the request may have overlapped body edits.
       synchronizeEditorCover(meta, edited)
-      hydrateSettingsDraft(updated)
-      if (bodyChangeVersion === bodyVersionAtSave) dirty.value = false
+      if (settingsDraft.value && !sameDocumentSettingsDraft(settingsDraft.value, submitted)) {
+        // 请求在途时的输入属于下一份草稿，只推进已提交基准。
+        settingsBaseline.value = documentSettingsDraftFromDocument(updated)
+      } else {
+        hydrateSettingsDraft(updated)
+      }
+      if (bodyChangeVersion.value === bodyVersionAtSave) dirty.value = false
       else dirty.value = true
       lastSaved.value = new Date().toLocaleTimeString('zh-CN')
       ElMessage.success('文件设置已保存')
@@ -355,6 +364,8 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     window.addEventListener('beforeunload', guardUnsavedSettings)
     const id = documentId.value
     try {
+      if (options.prepareEmbed) storageLocked.value = !await options.prepareEmbed()
+      if (changeSyncStopped) return
       await store.fetchDocument(id)
       archiveTime.value = store.currentDocument?.archivedAt ?? null
       editor.value?.setEditable(!writeLocked.value, false)
@@ -532,12 +543,12 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       return Promise.resolve(false)
     }
     clearAutoSaveTimer()
-    const changeVersionAtStart = bodyChangeVersion
+    const changeVersionAtStart = bodyChangeVersion.value
     const promise = (async (): Promise<boolean> => {
       try {
         const content = synchronizeCoverMetadata(currentEditor.getJSON(), persistedMeta)
         await store.updateDocument(currentDocumentId, { content })
-        if (bodyChangeVersion === changeVersionAtStart) dirty.value = false
+        if (bodyChangeVersion.value === changeVersionAtStart) dirty.value = false
         lastSaved.value = new Date().toLocaleTimeString('zh-CN')
         return true
       } catch (error) {
@@ -550,7 +561,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
         saving.value = false
         // A failed snapshot stays dirty, but only edits made during this request
         // require another autosave. Otherwise wait for a new edit or manual save.
-        if (dirty.value && bodyChangeVersion !== changeVersionAtStart) queueAutoSave()
+        if (dirty.value && bodyChangeVersion.value !== changeVersionAtStart) queueAutoSave()
       }
     })()
     bodySavePromise = promise
@@ -988,6 +999,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     documentUnavailable,
     unavailableMessage,
     dirty,
+    bodyChangeVersion,
     contentReady,
     scheduleAutoSave,
     clearAutoSaveTimer,

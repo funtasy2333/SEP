@@ -215,8 +215,8 @@
     v-model="showLandscapeDialog"
     :table-json="landscapeDialogTableJson"
     :table-label="landscapeDialogTableLabel"
-    :before-apply="core.canApplyLandscapeDialog"
-    @apply="core.handleLandscapeDialogApply"
+    :before-apply="core.handleLandscapeDialogApply"
+    @draft="core.handleLandscapeDraft"
     @request-table-footnote="core.openTableFootnoteDialog"
   />
 </template>

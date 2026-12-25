@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import 'fake-indexeddb/auto'
 import { expect, it, vi } from 'vitest'
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 
@@ -10,7 +11,7 @@ it('mounts only after authorization, binds reads and writes, and keeps the edito
   vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://host.example/')
   const consume = vi.fn().mockResolvedValue(Response.json({ documentId: 17, uid: 'stable' }))
   vi.stubGlobal('fetch', consume)
-  const port = { onmessage: null as any, postMessage: vi.fn(), close: vi.fn() }
+  const port = Object.assign(new EventTarget(), { onmessage: null as any, postMessage: vi.fn(), close: vi.fn() })
   const observers: ResizeObserverCallback[] = []
   vi.stubGlobal('ResizeObserver', class {
     callback: ResizeObserverCallback

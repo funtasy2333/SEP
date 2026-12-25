@@ -20,6 +20,27 @@ function documentLink(value: unknown): URL | undefined {
       url.pathname.endsWith(`/editor/${view.documentId}`)) return url
 }
 
+function requestFlush(port: MessagePort, signal: AbortSignal): Promise<boolean> {
+  const requestId = crypto.randomUUID()
+  return new Promise(resolve => {
+    const timeout = window.setTimeout(cancel, 5000)
+    function finish(ok: boolean) {
+      window.clearTimeout(timeout)
+      port.removeEventListener('message', reply)
+      signal.removeEventListener('abort', cancel)
+      resolve(ok)
+    }
+    function cancel() { finish(false) }
+    function reply({ data }: MessageEvent) {
+      if (data?.type !== 'ses:flushed' || data.requestId !== requestId) return
+      finish(data.result === 'saved' || data.result === 'draft')
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    port.addEventListener('message', reply)
+    try { port.postMessage({ type: 'ses:flush', requestId }) } catch { cancel() }
+  })
+}
+
 export async function mountShell(): Promise<void> {
   document.body.innerHTML = `
     <main class="shell">
@@ -64,7 +85,12 @@ export async function mountShell(): Promise<void> {
   let nextCursor: string | undefined
   let disposeFrame: (() => void) | undefined
 
+  let editorPort: MessagePort | undefined
+  let teardown: Promise<Record<string, never>> | undefined
+  const lifetime = new AbortController()
+
   function clearView() {
+    editorPort = undefined
     disposeFrame?.()
     disposeFrame = undefined
     currentView = undefined
@@ -128,8 +154,8 @@ export async function mountShell(): Promise<void> {
     }
     disposeFrame = startFrame(document.querySelector('main')!, url, view, {
       ticket: nonce => session(view, nonce),
-      waiting: () => { status.textContent = '正在连接 SES 编辑器…' },
-      ready: (_port, revision) => { status.textContent = `当前版本 ${revision}` },
+      waiting: () => { editorPort = undefined; status.textContent = '正在连接 SES 编辑器…' },
+      ready: (port, revision) => { editorPort = port; status.textContent = `当前版本 ${revision}` },
       failed: reason => {
         if (reason === 'identity') return invalidateView()
         status.textContent = reason === 'timeout' ? '编辑器连接超时，可查看只读预览。' : '编辑器授权失败，可查看只读预览。'
@@ -137,7 +163,28 @@ export async function mountShell(): Promise<void> {
     })
   }
 
-  window.addEventListener('pagehide', clearView, { once: true })
+  function dispose() {
+    lifetime.abort()
+    window.removeEventListener('pagehide', dispose)
+    clearView()
+  }
+
+  async function closeAfterSave(): Promise<Record<string, never>> {
+    const port = editorPort
+    if (port) {
+      const saved = await requestFlush(port, lifetime.signal)
+      if (!saved || editorPort !== port) {
+        teardown = undefined
+        status.textContent = '未确认修改已保存，请保留卡片并立即保存或复制。'
+        throw new Error('SES 未确认保存')
+      }
+    }
+    dispose()
+    return {}
+  }
+
+  window.addEventListener('pagehide', dispose, { once: true })
+  app.onteardown = () => teardown ??= closeAfterSave()
 
   function serverChannel() {
     const capabilities = app.getHostCapabilities()
@@ -176,6 +223,7 @@ export async function mountShell(): Promise<void> {
   }
 
   app.ontoolresult = ({ isError, structuredContent }) => {
+    if (lifetime.signal.aborted || teardown) return
     const url = !isError && documentLink(structuredContent)
     if (!url) return
 

@@ -13,6 +13,7 @@ const host = vi.hoisted(() => ({
   firstResult: undefined as McpUiToolResultNotification['params'] | undefined,
   sendResult: (_result: McpUiToolResultNotification['params']) => {},
   changeContext: (_context: McpUiHostContext) => {},
+  teardown: undefined as undefined | (() => Promise<unknown>),
   openLink: vi.fn(),
   requestDisplayMode: vi.fn(),
   callServerTool: vi.fn(),
@@ -24,7 +25,9 @@ vi.mock('@modelcontextprotocol/ext-apps', () => ({
     ontoolresult?: (result: McpUiToolResultNotification['params']) => void
     onhostcontextchanged?: (context: McpUiHostContext) => void
 
+    onteardown?: () => Promise<unknown>
     async connect() {
+      host.teardown = this.onteardown
       expect(this.ontoolresult).toBeTypeOf('function')
       expect(this.onhostcontextchanged).toBeTypeOf('function')
       host.sendResult = this.ontoolresult!
@@ -225,7 +228,7 @@ const sendHello = (source = child, from = origin, challenge = nonce) =>
   }))
 
 function makePort() {
-  return { postMessage: vi.fn(), close: vi.fn(), onmessage: null as null | ((e: MessageEvent) => void) }
+  return Object.assign(new EventTarget(), { postMessage: vi.fn(), close: vi.fn(), onmessage: null as null | ((e: MessageEvent) => void) })
 }
 const ports: ReturnType<typeof makePort>[] = []
 const flush = async () => vi.advanceTimersByTimeAsync(0)
@@ -258,6 +261,49 @@ describe('授权内嵌工作台', () => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  async function openEditor() {
+    await mountShell()
+    await flush()
+    sendHello()
+    await flush()
+    const port = ports[0]
+    port.onmessage!(new MessageEvent('message', { data: { type: 'ses:ready', ...ref, revision: 3 } }))
+    return port
+  }
+
+  it.each(['saved', 'draft'])('waits for a matching %s acknowledgement before destroying the editor', async result => {
+    const port = await openEditor()
+    const done = host.teardown!()
+    const duplicate = host.teardown!()
+    expect(port.postMessage).toHaveBeenCalledTimes(2) // 一次发票、一次请求保存
+    const { type, requestId } = port.postMessage.mock.calls[1][0]
+    expect(type).toBe('ses:flush')
+    expect(requestId).toEqual(expect.any(String))
+    port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:flushed', requestId: 'stale', result } }))
+    await flush()
+    expect(port.close).not.toHaveBeenCalled()
+    expect(frame()).toBeTruthy()
+    port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:flushed', requestId, result } }))
+    await Promise.all([done, duplicate])
+    expect(port.close).toHaveBeenCalledTimes(1)
+    expect(frame()).toBeNull()
+    host.sendResult(host.firstResult!)
+    await flush()
+    expect(frame()).toBeNull()
+  })
+
+  it.each(['failed', 'timeout'])('keeps the live editor if a flush returns %s', async result => {
+    const port = await openEditor()
+    const failed = expect(host.teardown!()).rejects.toThrow()
+    const { requestId } = port.postMessage.mock.calls[1][0]
+    if (result === 'timeout') await vi.advanceTimersByTimeAsync(5000)
+    else port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:flushed', requestId, result } }))
+    await failed
+    expect(frame()?.hidden).toBe(false)
+    expect(port.close).not.toHaveBeenCalled()
+    expect(status().textContent).toContain('保存')
   })
 
   it('requires a trusted hello and sends credentials only over the transferred port', async () => {

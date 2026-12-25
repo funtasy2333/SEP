@@ -97,6 +97,16 @@
       </div>
     </header>
 
+    <section v-if="embedDrafts && (embedDrafts.notice.value || embedDrafts.recovered.value.length)" class="draft-recovery" aria-label="本地草稿">
+      <p role="alert" v-if="embedDrafts.notice.value">{{ embedDrafts.notice.value }}</p>
+      <div v-for="d in embedDrafts.recovered.value" :key="d.cardId + d.kind" :data-draft-kind="d.kind">
+        <span>{{ draftNames[d.kind] }}草稿 · 版本 {{ d.baseRevision }} · {{ new Date(d.updatedAt).toLocaleString() }}</span>
+        <span v-if="d.baseRevision !== store.currentDocument?.revision">版本不一致</span>
+        <button v-else-if="!writeLocked" type="button" data-restore @click="embedDrafts.recover(d)">恢复到编辑器</button>
+        <button type="button" @click="embedDrafts.download(d)">另存 JSON</button>
+        <button type="button" @click="embedDrafts.discard(d)">丢弃</button>
+      </div>
+    </section>
     <div v-if="isArchived" class="unavailable-banner" role="status">
       <span>已归档 · 只读 <template v-if="archiveTime">（{{ new Date(archiveTime).toLocaleString('zh-CN') }}）</template></span>
       <el-button v-if="!embedded" size="small" :disabled="archiving || pendingArchiveRead" @click="handleUnarchive">取消归档并编辑</el-button>
@@ -353,6 +363,7 @@ import StandardEditorCanvas from '@/components/editor/StandardEditorCanvas.vue'
 import VersionPanel from '@/components/version/VersionPanel.vue'
 import ValidationPanel from '@/components/editor/ValidationPanel.vue'
 import { useStandardEditorCore } from '@/composables/useStandardEditorCore'
+import { useEmbedDrafts, draftNames } from '@/composables/useEmbedDrafts'
 import { useDocumentPersistence, type DocumentPersistence } from '@/composables/useDocumentPersistence'
 import { useDocumentExport, type DocumentExport } from '@/composables/useDocumentExport'
 import { useDocumentImport, type DocumentImport } from '@/composables/useDocumentImport'
@@ -387,7 +398,9 @@ const editorCore = useStandardEditorCore({
 })
 const { editor, docRevision, hasUnappliedLandscapeEdits, setSuppressUpdate } = editorCore
 
+let embedDrafts: ReturnType<typeof useEmbedDrafts> | undefined
 const documentPersistence = useDocumentPersistence({
+  prepareEmbed: embedded ? () => embedDrafts!.prepare() : undefined,
   documentId,
   editor,
   setSuppressUpdate,
@@ -397,6 +410,7 @@ const documentPersistence = useDocumentPersistence({
   isVersionPanelOpen: () => showVersionPanel.value,
 })
 persistence = documentPersistence
+if (embedded) embedDrafts = useEmbedDrafts(editorCore, persistence)
 const {
   loading,
   documentLoaded,
@@ -781,6 +795,9 @@ function setEditorContent(content: Record<string, unknown>) {
 .slide-right-enter-active, .slide-right-leave-active { transition: all 0.3s ease; }
 .slide-right-enter-from,  .slide-right-leave-to     { transform: translateX(100%); opacity: 0; }
 
+.draft-recovery { flex: none; max-height: 25%; overflow: auto; padding: 6px 12px; background: var(--ses-accent-soft); font-size: 13px; }
+.draft-recovery div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.draft-recovery button { color: var(--ses-accent); cursor: pointer; padding: 5px; }
 /* === settings tab === */
 .settings-host { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 
