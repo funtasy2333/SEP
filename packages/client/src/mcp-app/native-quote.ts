@@ -9,6 +9,8 @@ function nativeFormat(app: App) {
   const context = app.getHostCapabilities()?.updateModelContext
   if (!context) return
   if (host === 'chatgpt' && context.text && context.structuredContent) return 'text-and-structured'
+  // WorkBuddy 实测会逐条追加；发送空数组虽返回成功，输入框中的标签仍在。
+  if (host === 'WorkBuddy' && context.text && context.structuredContent) return 'append'
   if (host === 'Antigravity') return 'text'
 }
 
@@ -31,7 +33,7 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
   let timer: number | undefined
   let generation = 0
   let pending = false
-  let mayBeAttached = false
+  let attachment: 'replace' | 'append' | undefined
   let queue = Promise.resolve()
 
   function hide() {
@@ -40,10 +42,10 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
   }
 
   async function clearHost() {
-    if (!mayBeAttached) return true
+    if (attachment !== 'replace') return true
     try {
       await app.updateModelContext({ content: [] }, { timeout: 4000 })
-      mayBeAttached = false
+      attachment = undefined
       remove.hidden = true
       return true
     } catch {
@@ -54,7 +56,11 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
 
   function clear() {
     hide()
-    if (!pending && !mayBeAttached) return queue
+    if (!pending && !attachment) return queue
+    if (attachment === 'append') {
+      attachment = undefined
+      status.textContent = '正文已变化，请在输入框中核对并移除旧引用。'
+    }
     pending = false
     generation++
     // 先等在途的附加请求结束，再发清除，防止旧引用在撤销后重新出现。
@@ -85,19 +91,28 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
         await clearHost()
         return
       }
-      const previous = mayBeAttached
-      mayBeAttached = true
-      remove.hidden = false
+      const previous = attachment
+      const append = format === 'append'
+      attachment = append ? 'append' : 'replace'
+      remove.hidden = append
       try {
         await app.updateModelContext({
           content: [{ type: 'text', text: attachmentText(quote) }],
-          ...(format === 'text-and-structured' && { structuredContent: quote }),
+          ...(format !== 'text' && { structuredContent: quote }),
         }, { timeout: 5000 })
       } catch (error) {
         // 明确拒绝后可直接回退。超时、连接中断或上次引用还在时，先确认移除。
         const code = (error as { code?: number } | null)?.code
-        if (!previous && (code === -32601 || code === -32602)) {
-          mayBeAttached = false
+        const rejected = code === -32601 || code === -32602
+        if (append) {
+          if (active()) {
+            if (rejected) attachment = previous
+            fallback(quote, !rejected || !!previous)
+          }
+          return
+        }
+        if (!previous && rejected) {
+          attachment = undefined
           remove.hidden = true
         }
         const cleared = await clearHost()
@@ -105,6 +120,8 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
         return
       }
       if (!active()) return
+      note.querySelector('button')!.hidden = append
+      note.querySelector('span')!.textContent = append ? '已追加引用，可在输入框移除' : '已添加到输入框'
       note.hidden = false
       timer = window.setTimeout(hide, 4500)
       attached()

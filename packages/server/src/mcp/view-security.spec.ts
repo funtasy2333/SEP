@@ -178,7 +178,7 @@ describe('T04 view security', () => {
     await consume(last).expect(403);
   });
 
-  it('requires a 5173 origin, JSON and a matching nonce', async () => {
+  it('requires a verified editor source, JSON and a matching nonce', async () => {
     const ticket = await issue(await create('正文'));
     await t.http.post('/api/mcp-view/consume').send(ticket).expect(403);
     await consume(ticket, 'http://localhost:3000').expect(403);
@@ -193,6 +193,55 @@ describe('T04 view security', () => {
     );
     expect(error.text).not.toContain(ticket.viewToken);
     await consume(await issue(ticket)).expect(200);
+  });
+
+  it('accepts a same-origin editor fetch without Origin only with matching browser metadata', async () => {
+    const ref = await create('正文');
+    const ticket = await issue(ref);
+    const headers = {
+      Host: '127.0.0.1:5173',
+      Referer:
+        editorOrigin + '/editor/' + ref.documentId + '?embed=mcp-app&node=p1',
+      'Sec-Fetch-Site': 'same-origin',
+      'Sec-Fetch-Mode': 'same-origin',
+    };
+    const post = (changes: Record<string, string> = {}) =>
+      t.http.post('/api/mcp-view/consume').set({ ...headers, ...changes });
+    for (const key of ['Referer', 'Sec-Fetch-Site', 'Sec-Fetch-Mode']) {
+      await post().unset(key).send(ticket).expect(403);
+    }
+    for (const changes of [
+      { Origin: 'null' },
+      { Origin: 'https://outside.invalid' },
+      { Origin: 'http://localhost:3000' },
+      { 'Sec-Fetch-Site': 'same-site' },
+      { 'Sec-Fetch-Site': 'cross-site' },
+      { 'Sec-Fetch-Mode': 'navigate' },
+      { 'Sec-Fetch-Mode': 'cors' },
+      { Referer: 'null' },
+      { Referer: 'http://localhost:5173/editor/1' },
+      { Referer: 'http://127.0.0.1:5173@outside.invalid/' },
+      { Referer: 'http://outside.invalid@127.0.0.1:5173/' },
+      { Referer: 'https://127.0.0.1:5173/' },
+      { Host: '127.0.0.1:3000', Referer: 'http://127.0.0.1:3000/editor/1' },
+    ] as Record<string, string>[]) {
+      await post(changes).send(ticket).expect(403);
+    }
+    await post().type('text/plain').send(JSON.stringify(ticket)).expect(415);
+    await post().send(ticket).expect(200, ref);
+    await post().send(ticket).expect(403);
+    const local = {
+      Host: 'localhost:5173',
+      Referer:
+        'http://localhost:5173/editor/' + ref.documentId + '?embed=mcp-app',
+    };
+    const fresh = await issue(ref);
+    await post(local)
+      .send({ ...fresh, nonce: nonce + '-wrong' })
+      .expect(403);
+    await post(local)
+      .send(await issue(ref))
+      .expect(200, ref);
   });
 
   it('does not echo malformed JSON sent to the ticket endpoint', async () => {

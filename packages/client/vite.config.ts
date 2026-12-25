@@ -15,6 +15,11 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // 兑换票据时服务端要核对编辑器的实际 Host。仅此路由保留浏览器请求的 5173 端口。
+      '^/api/mcp-view/consume$': {
+        target: 'http://127.0.0.1:3000',
+        changeOrigin: false,
+      },
       '/api': {
         // 用 127.0.0.1 而不是 localhost：服务端默认只监听 IPv4 回环（127.0.0.1），而在 macOS / Windows 上
         // localhost 可能先解析成 ::1，代理就连不上。

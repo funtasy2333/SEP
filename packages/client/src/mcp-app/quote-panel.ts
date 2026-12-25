@@ -33,14 +33,16 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
       </svg>
       添加到对话
     </h2>
-    <div class="excerpt">
-      <div class="quote-meta"><strong></strong><span></span></div>
-      <blockquote></blockquote>
+    <div class="quote-body">
+      <div class="excerpt">
+        <div class="quote-meta"><strong></strong><span></span></div>
+        <blockquote></blockquote>
+      </div>
+      <label for="quote-instruction">修改要求</label>
+      <textarea id="quote-instruction" aria-describedby="quote-feedback" rows="3" maxlength="2000" placeholder="例如，将“宜”改为“应”"></textarea>
+      <p id="quote-feedback" aria-live="polite"></p>
+      <textarea id="quote-copy" aria-label="手动复制引用" rows="4" readonly hidden></textarea>
     </div>
-    <label for="quote-instruction">修改要求</label>
-    <textarea id="quote-instruction" aria-describedby="quote-feedback" rows="3" maxlength="2000" placeholder="例如，将“宜”改为“应”"></textarea>
-    <p id="quote-feedback" aria-live="polite"></p>
-    <textarea id="quote-copy" aria-label="手动复制引用" rows="4" readonly hidden></textarea>
     <div class="actions">
       <button id="cancel-quote" type="button">取消</button>
       <button id="send-quote" type="button">发送到对话</button>
@@ -109,7 +111,7 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
     send.textContent = app.getHostCapabilities()?.message ? '确认发送到对话' : '生成可复制引用'
     cancel.textContent = '取消'
     panel.showModal()
-    if (uncertain) offerCopy(message(value, ''), '未确认引用已移除。请先检查输入框，避免重复引用。')
+    if (uncertain) offerCopy(message(value, ''), '请先检查输入框中是否已有引用，避免重复添加。')
     else input.focus()
   }
 

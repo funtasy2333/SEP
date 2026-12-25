@@ -116,6 +116,7 @@ export async function mountShell(): Promise<void> {
   const copy = document.querySelector<HTMLButtonElement>('#copy')!
   const open = document.querySelector<HTMLButtonElement>('#open')!
   const fullscreen = document.querySelector<HTMLButtonElement>('#fullscreen')!
+  const shell = document.querySelector('main')!
   const previewButton = document.querySelector<HTMLButtonElement>('#preview')!
   const previewSection = document.querySelector<HTMLElement>('#preview-section')!
   const previewStatus = document.querySelector<HTMLElement>('#preview-status')!
@@ -127,6 +128,7 @@ export async function mountShell(): Promise<void> {
   const revisions = document.querySelector<HTMLElement>('#revision-label')!
   const app = new App({ name: 'SES 文档视图', version: '1.0.0' })
   let mode: McpUiDisplayMode = 'inline'
+  let modeRevision = 0
   let availableModes: McpUiDisplayMode[] = []
   let currentView: ViewResult | undefined
   let page: Preview | undefined
@@ -345,8 +347,13 @@ export async function mountShell(): Promise<void> {
     if (capabilities?.serverTools) return 'app-tool'
   }
 
+  const modeFailure = '宿主未切换显示模式。'
   function updateFullscreen() {
-    fullscreen.hidden = !availableModes.includes(mode === 'fullscreen' ? 'inline' : 'fullscreen')
+    shell.toggleAttribute('data-fullscreen', mode === 'fullscreen')
+    // 该版本声明支持全屏，但实机请求仍返回 inline，视口不变。保留退出入口。
+    const host = app.getHostVersion()
+    const inlineOnly = host?.name === 'WorkBuddy' && host.version === '5.13.2' && mode === 'inline'
+    fullscreen.hidden = inlineOnly || !availableModes.includes(mode === 'fullscreen' ? 'inline' : 'fullscreen')
     fullscreen.textContent = mode === 'fullscreen' ? '退出全屏' : '全屏'
   }
 
@@ -363,7 +370,11 @@ export async function mountShell(): Promise<void> {
         if (value) root.style.setProperty(key, value)
       }
     }
-    if (context.displayMode) mode = context.displayMode
+    if (context.displayMode && context.displayMode !== mode) {
+      modeRevision++
+      mode = context.displayMode
+      if (status.textContent?.startsWith(modeFailure)) status.textContent = ''
+    }
     if (context.availableDisplayModes) availableModes = context.availableDisplayModes
     if (context.containerDimensions) {
       const size = context.containerDimensions
@@ -556,17 +567,22 @@ export async function mountShell(): Promise<void> {
   fullscreen.onclick = async () => {
     if (fullscreen.hidden || fullscreen.disabled) return
     const requested = mode === 'fullscreen' ? 'inline' : 'fullscreen'
+    const revision = modeRevision
+    const previousStatus = status.textContent
     fullscreen.disabled = true
     try {
-      const result = await app.requestDisplayMode({ mode: requested })
-      mode = result.mode
-      if (mode !== requested) status.textContent = '宿主未切换显示模式。'
-      else if (status.textContent === '宿主未切换显示模式。') status.textContent = ''
+      const result = await app.requestDisplayMode({ mode: requested }, { timeout: 5000 })
+      if (revision === modeRevision && result.mode) mode = result.mode
     } catch {
-      status.textContent = '宿主未切换显示模式。'
+      // 宿主可能先通知模式变化，再拒绝请求或超时。以已收到的模式通知为准。
     } finally {
       fullscreen.disabled = false
       updateFullscreen()
+      if (status.textContent === previousStatus) {
+        if (mode !== requested) {
+          status.textContent = modeFailure + (requested === 'fullscreen' && !open.disabled ? '可点「在 SES 中打开」。' : '')
+        } else if (previousStatus?.startsWith(modeFailure)) status.textContent = ''
+      }
     }
   }
 

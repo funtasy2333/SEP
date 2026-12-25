@@ -24,6 +24,12 @@ body { margin: 0; }
   border: 1px solid var(--border);
   border-radius: 12px;
 }
+/* 切换模式后，宿主可能仍保留内联卡片的尺寸上限。 */
+.shell[data-fullscreen] {
+  --container-width: 100%;
+  --container-height: 100dvh;
+  block-size: 100dvh;
+}
 header, .actions, button, .attachment-note {
   display: flex; align-items: center; gap: 6px;
 }
@@ -131,11 +137,14 @@ button:disabled { opacity: .55; }
   #fallback-actions:has(~ #preview-section:not([hidden])) { flex-direction: column; align-items: stretch; }
 }
 #quote-panel {
+  --inset: clamp(14px, 4vw, 20px);
   width: min(440px, calc(100vw - 24px));
   max-height: calc(min(100dvh, var(--container-height, 100dvh)) - 24px);
-  padding: clamp(14px, 4vw, 20px);
-  overflow: auto; overscroll-behavior: contain;
+  padding: var(--inset);
+  overflow: hidden;
 }
+#quote-panel[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.quote-body { overflow: auto; overscroll-behavior: contain; margin: -4px; padding: 4px; }
 #quote-panel::backdrop { background: rgb(16 19 30 / 32%); }
 #quote-heading {
   display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 16px; font-weight: 600;
@@ -168,6 +177,17 @@ button:disabled { opacity: .55; }
 #quote-panel .actions { justify-content: end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 #quote-panel button { padding-inline: 14px; }
 #quote-panel p { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+@media (max-height: 400px) {
+  #quote-panel { --inset: 10px; max-height: calc(min(100dvh, var(--container-height, 100dvh)) - 12px); }
+  #quote-heading { font-size: 14px; margin-bottom: 6px; }
+  .excerpt { padding: 6px 10px; margin-bottom: 6px; }
+  .excerpt blockquote { margin-top: 2px; max-height: 2lh; }
+  #quote-panel textarea { margin-top: 3px; padding: 4px 8px; }
+  #quote-instruction { height: calc(2lh + 10px); }
+  #quote-panel .actions { margin-top: 8px; }
+  #quote-panel button { padding: 4px 10px; }
+  #quote-panel p { margin-top: 4px; }
+}
 #send-quote, #quote-preview { color: var(--paper); background: var(--ink); border-color: transparent; }
 #send-quote:enabled:hover, #quote-preview:hover { opacity: .9; }
 .attachment-note {

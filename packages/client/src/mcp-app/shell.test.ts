@@ -15,6 +15,7 @@ const host = vi.hoisted(() => ({
   changeContext: (_context: McpUiHostContext) => {},
   teardown: undefined as undefined | (() => Promise<unknown>),
   name: 'Mock',
+  version: '1',
   updateModelContext: vi.fn(),
   sendMessage: vi.fn(),
   openLink: vi.fn(),
@@ -40,7 +41,7 @@ vi.mock('@modelcontextprotocol/ext-apps', () => ({
 
     getHostContext = () => host.context
     getHostCapabilities = () => host.capabilities
-    getHostVersion = () => ({ name: host.name, version: '1' })
+    getHostVersion = () => ({ name: host.name, version: host.version })
     updateModelContext = host.updateModelContext
     sendMessage = host.sendMessage
     openLink = host.openLink
@@ -60,6 +61,7 @@ const button = (id: string) => document.querySelector<HTMLButtonElement>(`#${id}
 beforeEach(() => {
   vi.resetAllMocks()
   host.name = 'Mock'
+  host.version = '1'
   host.capabilities = {}
   host.context = {}
   host.firstResult = undefined
@@ -211,14 +213,54 @@ describe('SES 文档外壳', () => {
     expect(control.hidden).toBe(false)
     control.click()
     await vi.waitFor(() => expect(control.textContent).toBe('退出全屏'))
-    expect(host.requestDisplayMode).toHaveBeenNthCalledWith(1, { mode: 'fullscreen' })
+    expect(host.requestDisplayMode).toHaveBeenNthCalledWith(1, { mode: 'fullscreen' }, { timeout: 5000 })
+    expect(document.querySelector('main')!.dataset.fullscreen).toBeDefined()
     control.click()
     await vi.waitFor(() => expect(status().textContent).toContain('未切换'))
-    expect(host.requestDisplayMode).toHaveBeenNthCalledWith(2, { mode: 'inline' })
+    expect(host.requestDisplayMode).toHaveBeenNthCalledWith(2, { mode: 'inline' }, { timeout: 5000 })
     expect(control.textContent).toBe('退出全屏')
 
     host.changeContext({ availableDisplayModes: ['inline'], displayMode: 'inline' })
     expect(control.hidden).toBe(true)
+    expect(document.querySelector('main')!.dataset.fullscreen).toBeUndefined()
+  })
+
+  it('hides the ineffective WorkBuddy 5.13.2 entry but allows exiting fullscreen', async () => {
+    host.name = 'WorkBuddy'
+    host.version = '5.13.2'
+    host.context = { availableDisplayModes: ['inline', 'fullscreen'], displayMode: 'inline' }
+    await mountShell()
+    expect(button('fullscreen').hidden).toBe(true)
+    host.changeContext({ displayMode: 'fullscreen' })
+    expect(button('fullscreen').hidden).toBe(false)
+    expect(button('fullscreen').textContent).toBe('退出全屏')
+    host.version = '5.14.0'
+    host.changeContext({ displayMode: 'inline' })
+    expect(button('fullscreen').hidden).toBe(false)
+  })
+
+  it('keeps an in-flight host mode change even if the request times out', async () => {
+    host.context = { availableDisplayModes: ['inline', 'fullscreen'], displayMode: 'inline' }
+    host.requestDisplayMode.mockRejectedValueOnce(new Error('timeout'))
+    await mountShell()
+    const control = button('fullscreen')
+    control.click()
+    host.changeContext({ displayMode: 'fullscreen' })
+    await vi.waitFor(() => expect(control.disabled).toBe(false))
+    expect(control.textContent).toBe('退出全屏')
+    expect(status().textContent).not.toContain('未切换')
+  })
+
+  it('explains rejected fullscreen without silently opening a new window', async () => {
+    host.context = { availableDisplayModes: ['inline', 'fullscreen'], displayMode: 'inline' }
+    host.capabilities = { openLinks: {}, serverResources: {} }
+    host.firstResult = { content: [], structuredContent: view }
+    host.requestDisplayMode.mockResolvedValueOnce({ mode: 'inline' })
+    await mountShell()
+    button('fullscreen').click()
+    await vi.waitFor(() => expect(status().textContent).toContain('在 SES 中打开'))
+    expect(host.openLink).not.toHaveBeenCalled()
+    expect(button('fullscreen').textContent).toBe('全屏')
   })
 })
 
@@ -469,6 +511,44 @@ describe('授权内嵌工作台', () => {
     expect(host.sendMessage).not.toHaveBeenCalled()
   })
 
+  it('appends WorkBuddy references without offering unsupported replacement or removal', async () => {
+    host.name = 'WorkBuddy'
+    host.capabilities.updateModelContext = codexContext
+    host.updateModelContext.mockResolvedValue({})
+    const port = await openEditor()
+    present(port)
+    await flush()
+    const second = { ...quote, selectedText: '另一处' }
+    present(port, second)
+    await flush()
+    const note = document.querySelector<HTMLElement>('.attachment-note')!
+    expect(note.hidden).toBe(false)
+    expect(note.textContent).toContain('输入框')
+    expect(note.querySelector('button')!.hidden).toBe(true)
+    expect(button('remove-quote').hidden).toBe(true)
+    expect(document.querySelector<HTMLDialogElement>('#quote-panel')!.open).toBe(false)
+    port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:quote-invalidated' } }))
+    await flush()
+    expect(status().textContent).toContain('旧引用')
+    expect(host.updateModelContext.mock.calls.map(([p]) => p.structuredContent)).toEqual([quote, second])
+    expect(host.updateModelContext.mock.calls.map(([p]) => JSON.parse(p.content[0].text.split('\n').at(-1)))).toEqual([quote, second])
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('offers copy only when a WorkBuddy append may already have succeeded', async () => {
+    host.name = 'WorkBuddy'
+    host.capabilities.updateModelContext = codexContext
+    host.capabilities.message = { text: {} }
+    host.updateModelContext.mockRejectedValue(new Error('timeout'))
+    const port = await openEditor()
+    present(port)
+    await flush()
+    expect(host.updateModelContext).toHaveBeenCalledTimes(1)
+    expect(button('send-quote').hidden).toBe(true)
+    expect(document.querySelector<HTMLTextAreaElement>('#quote-copy')!.value).toContain(JSON.stringify(quote))
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
   it('clears a stale native update even if it finishes after a body edit', async () => {
     host.name = 'Antigravity'
     host.capabilities.updateModelContext = { text: {} }
@@ -485,7 +565,7 @@ describe('授权内嵌工作台', () => {
     expect(host.sendMessage).not.toHaveBeenCalled()
   })
 
-  it.each(['chatgpt', 'Antigravity', 'Other Codex'])('uses a modal for an unverified or rejecting host %s', async name => {
+  it.each(['chatgpt', 'Antigravity', 'WorkBuddy', 'Other Codex'])('uses a modal for an unverified or rejecting host %s', async name => {
     host.name = name
     host.capabilities.updateModelContext = name === 'Antigravity' ? { text: {} } : codexContext
     host.capabilities.message = { text: {} }
@@ -501,8 +581,8 @@ describe('授权内嵌工作台', () => {
     expect(host.sendMessage).not.toHaveBeenCalled()
   })
 
-  it('only attaches the preview selection after an explicit click, and supports undo on Codex', async () => {
-    host.name = 'chatgpt'
+  it.each(['chatgpt', 'WorkBuddy'])('attaches preview only on click and respects the removal support of %s', async name => {
+    host.name = name
     host.capabilities.updateModelContext = codexContext
     host.updateModelContext.mockResolvedValue({})
     host.readServerResource.mockImplementation(({ uri }) => {
@@ -526,9 +606,13 @@ describe('授权内嵌工作台', () => {
       ...ref, selectedText: '设备应定期检查。', anchor: { nodeId: 'p2' },
     })
     expect(button('quote-preview').hidden).toBe(true)
-    document.querySelector<HTMLButtonElement>('.attachment-note button')!.click()
-    await flush()
-    expect(host.updateModelContext.mock.calls[1][0]).toEqual({ content: [] })
+    const undo = document.querySelector<HTMLButtonElement>('.attachment-note button')!
+    expect(undo.hidden).toBe(name === 'WorkBuddy')
+    if (name === 'chatgpt') {
+      undo.click()
+      await flush()
+      expect(host.updateModelContext.mock.calls[1][0]).toEqual({ content: [] })
+    }
     expect(host.sendMessage).not.toHaveBeenCalled()
   })
 
@@ -587,7 +671,7 @@ describe('授权内嵌工作台', () => {
     expect(frame()).toBeNull()
   })
 
-  it.each(['Antigravity', 'chatgpt'])('does not attach a superseded revision on %s', async name => {
+  it.each(['Antigravity', 'chatgpt', 'WorkBuddy'])('does not attach a superseded revision on %s', async name => {
     host.name = name
     host.capabilities.updateModelContext = name === 'Antigravity' ? { text: {} } : codexContext
     const port = await openEditor()
