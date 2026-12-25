@@ -42,7 +42,7 @@ function render(doc: IRDoc) {
 }
 
 describe('WP7.4 横排分节', () => {
-  it.each(['portrait', 'landscape'] as const)('%s 末图后只有一条居中的 41.4 mm × 1.25 pt 矢量终结线', (orientation) => {
+  it.each(['portrait', 'landscape'] as const)('%s 末图后只有一条居中的 41.4 mm × 1 pt 矢量终结线', (orientation) => {
     const pkg = render(docWith([{ ...landscapeFigure('fig1'), orientation }]))
     const xml = pkg.parts['word/document.xml']!
     const style = orientation === 'landscape' ? 'SesEndMarkLandscape' : 'SesEndMark'
@@ -52,11 +52,11 @@ describe('WP7.4 横排分节', () => {
     expect(last).not.toContain('<a:blip')
     expect(xml.match(/<wps:wsp>/g)).toHaveLength(1)
     expect(last).toContain('<wp:positionH relativeFrom="column"><wp:align>center</wp:align>')
-    expect(last).toContain('<wp:positionV relativeFrom="line"><wp:posOffset>325438</wp:posOffset>')
+    expect(last).toContain('<wp:positionV relativeFrom="line"><wp:posOffset>323850</wp:posOffset>')
     expect(last).toContain('<wp:extent cx="1490400" cy="0"/>')
     expect(last).toContain('<a:ext cx="1490400" cy="0"/>')
     expect(last).toContain('<a:prstGeom prst="line">')
-    expect(last).toContain('<a:ln w="15875" cap="flat"><a:solidFill><a:srgbClr val="000000"/>')
+    expect(last).toContain('<a:ln w="12700" cap="flat"><a:solidFill><a:srgbClr val="000000"/>')
     const ids = [...xml.matchAll(/<wp:docPr id="(\d+)"/g)].map(m => m[1])
     expect(new Set(ids).size).toBe(ids.length)
     expect(Object.keys(pkg.binaries)).toHaveLength(3) // 封面两图、正文一图
