@@ -4,6 +4,7 @@ import {
   toolsForClient,
   UI_EXTENSION,
   VIEW_MIME_TYPE,
+  VIEW_PREVIEW_TOOL,
   VIEW_RESOURCE_URI,
 } from './view-resources';
 
@@ -24,7 +25,9 @@ describe('MCP App resources', () => {
       visibility: ['model'],
     });
     for (const tool of tools.filter((item) => item !== uiTools[0])) {
-      expect(tool._meta?.ui).toEqual({ visibility: ['model'] });
+      expect(tool._meta?.ui).toEqual({
+        visibility: [tool.name === VIEW_PREVIEW_TOOL ? 'app' : 'model'],
+      });
     }
 
     const { contents } = await readViewResource(VIEW_RESOURCE_URI, 'test');

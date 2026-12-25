@@ -1,5 +1,5 @@
 import { App, type McpUiDisplayMode, type McpUiHostContext } from '@modelcontextprotocol/ext-apps'
-import type { ViewResult } from '@ses/shared'
+import { VIEW_PREVIEW_TOOL, type Preview, type ViewResult } from '@ses/shared'
 import './shell.css'
 
 function documentLink(value: unknown): URL | undefined {
@@ -25,6 +25,7 @@ export async function mountShell(): Promise<void> {
         <h1>SES 文档</h1>
         <div class="actions">
           <button type="button" id="fullscreen" hidden>全屏</button>
+          <button type="button" id="preview" hidden>查看只读预览</button>
           <button type="button" id="open" disabled>在 SES 中打开</button>
         </div>
       </header>
@@ -33,6 +34,11 @@ export async function mountShell(): Promise<void> {
         <button type="button" id="copy">复制地址</button>
       </div>
       <p role="status">正在等待文档信息…</p>
+      <section id="preview-section" aria-label="只读预览" hidden>
+        <p id="preview-status" aria-live="polite"></p>
+        <div id="preview-blocks"></div>
+        <button type="button" id="next-preview" hidden>下一页</button>
+      </section>
     </main>`
 
   const root = document.documentElement
@@ -43,10 +49,23 @@ export async function mountShell(): Promise<void> {
   const copy = document.querySelector<HTMLButtonElement>('#copy')!
   const open = document.querySelector<HTMLButtonElement>('#open')!
   const fullscreen = document.querySelector<HTMLButtonElement>('#fullscreen')!
+  const previewButton = document.querySelector<HTMLButtonElement>('#preview')!
+  const previewSection = document.querySelector<HTMLElement>('#preview-section')!
+  const previewStatus = document.querySelector<HTMLElement>('#preview-status')!
+  const previewBlocks = document.querySelector<HTMLElement>('#preview-blocks')!
+  const nextButton = document.querySelector<HTMLButtonElement>('#next-preview')!
 
   const app = new App({ name: 'SES 文档视图', version: '1.0.0' })
   let mode: McpUiDisplayMode = 'inline'
   let availableModes: McpUiDisplayMode[] = []
+  let currentView: ViewResult | undefined
+  let nextCursor: string | undefined
+
+  function previewChannel() {
+    const capabilities = app.getHostCapabilities()
+    if (capabilities?.serverResources) return 'resource'
+    if (capabilities?.serverTools) return 'app-tool'
+  }
 
   function updateFullscreen() {
     fullscreen.hidden = !availableModes.includes(mode === 'fullscreen' ? 'inline' : 'fullscreen')
@@ -67,8 +86,9 @@ export async function mountShell(): Promise<void> {
     updateFullscreen()
   }
 
-  function updateOpenButton() {
+  function updateActions() {
     open.disabled = !urlInput.value || !app.getHostCapabilities()?.openLinks
+    previewButton.hidden = !currentView || !previewChannel()
   }
 
   function selectAddress(message: string) {
@@ -81,12 +101,17 @@ export async function mountShell(): Promise<void> {
     const url = !isError && documentLink(structuredContent)
     if (!url) return
 
-    const { title } = structuredContent as Partial<ViewResult>
-    heading.textContent = title?.trim() || 'SES 文档'
+    currentView = { ...structuredContent as ViewResult }
+    heading.textContent = currentView.title.trim() || 'SES 文档'
     urlInput.value = url.href
     address.hidden = false
     status.textContent = ''
-    updateOpenButton()
+    previewSection.hidden = true
+    previewBlocks.replaceChildren()
+    nextCursor = undefined
+    nextButton.hidden = true
+    previewButton.disabled = false
+    updateActions()
   }
   app.onhostcontextchanged = updateHostContext
 
@@ -116,9 +141,68 @@ export async function mountShell(): Promise<void> {
     } catch {
       selectAddress('未能确认工作台已打开，请复制地址到浏览器。')
     } finally {
-      updateOpenButton()
+      updateActions()
     }
   }
+
+  async function loadPreview(cursor?: string) {
+    const view = currentView
+    const channel = previewChannel()
+    if (!view || !channel || previewButton.disabled) return
+    const { documentId, uid } = view
+    previewButton.disabled = true
+    nextButton.disabled = true
+    previewSection.hidden = false
+    previewStatus.textContent = '正在读取只读预览…'
+
+    try {
+      let data: unknown
+      if (channel === 'app-tool') {
+        const result = await app.callServerTool({
+          name: VIEW_PREVIEW_TOOL, arguments: { documentId, uid, ...(cursor && { cursor }) },
+        }, { timeout: 5000 })
+        if (!result.isError) data = result.structuredContent
+      } else {
+        const base = `ses://document-preview/${documentId}/${encodeURIComponent(uid)}`
+        const uri = cursor ? `${base}?cursor=${encodeURIComponent(cursor)}` : base
+        const { contents } = await app.readServerResource({ uri }, { timeout: 5000 })
+        const item = contents.find(item => item.uri === uri && item.mimeType === 'application/json')
+        if (item && 'text' in item) data = JSON.parse(item.text)
+      }
+      if (view !== currentView) return
+
+      const page = data as Partial<Preview> | undefined
+      if (!page || page.documentId !== documentId || page.uid !== uid ||
+          typeof page.revision !== 'number' || !Number.isSafeInteger(page.revision) || page.revision < 0 ||
+          !Array.isArray(page.blocks) || (page.next !== undefined && typeof page.next !== 'string')) {
+        throw new Error('Invalid preview result')
+      }
+      const content = document.createDocumentFragment()
+      for (const block of page.blocks) {
+        if (!block || typeof block.text !== 'string') throw new Error('Invalid preview block')
+        const paragraph = document.createElement('p')
+        if (typeof block.nodeId === 'string') paragraph.dataset.nodeId = block.nodeId
+        if (typeof block.clauseLabel === 'string') paragraph.dataset.clauseLabel = block.clauseLabel
+        paragraph.textContent = block.text
+        content.append(paragraph)
+      }
+      previewBlocks.replaceChildren(content)
+      nextCursor = page.next
+      nextButton.hidden = !nextCursor
+      const source = channel === 'app-tool' ? '通过 App 专用工具读取' : '通过 MCP 资源读取'
+      previewStatus.textContent = `${source} · 版本 ${page.revision}${page.blocks.length ? '' : ' · 暂无正文'}`
+    } catch {
+      if (view === currentView) previewStatus.textContent = '无法读取只读预览，可重试或打开工作台。'
+    } finally {
+      if (view === currentView) {
+        previewButton.disabled = false
+        nextButton.disabled = false
+      }
+    }
+  }
+
+  previewButton.onclick = () => void loadPreview()
+  nextButton.onclick = () => { if (nextCursor) void loadPreview(nextCursor) }
 
   fullscreen.onclick = async () => {
     if (fullscreen.hidden || fullscreen.disabled) return
@@ -139,7 +223,7 @@ export async function mountShell(): Promise<void> {
   try {
     await app.connect()
     updateHostContext(app.getHostContext() ?? {})
-    updateOpenButton()
+    updateActions()
   } catch {
     status.textContent = urlInput.value ? '请复制地址到浏览器。' : '无法连接宿主，请使用工具结果中的地址。'
   }

@@ -1,5 +1,6 @@
 import { RequestMethod } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { NextFunction, Request, Response } from 'express';
 import { hostCheckMiddleware } from './common/host-check';
 import { MCP_PATH } from './mcp/mcp.constants';
 import {
@@ -22,6 +23,14 @@ export const JSON_BODY_LIMIT = '25mb';
  */
 export function configureApp(app: NestExpressApplication): void {
   app.use(hostCheckMiddleware);
+  // 在 JSON 解析和守卫之前设置，让无效输入的握手响应也不可缓存。
+  app.use(
+    '/api/mcp-view/consume',
+    (_req: Request, res: Response, next: NextFunction) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    },
+  );
   app.useBodyParser('raw', {
     type: SES_PACKAGE_MIME,
     limit: SES_PACKAGE_BODY_LIMIT,

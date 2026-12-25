@@ -19,6 +19,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Request, Response } from 'express';
 import { normalizeClientName } from './mcp-client-name';
+import { errorResult } from './mcp-errors';
 import { McpToolsService } from './mcp-tools.service';
 import {
   MCP_INSTRUCTIONS,
@@ -27,12 +28,14 @@ import {
 } from './mcp.constants';
 import {
   listViewResources,
-  readViewResource,
   supportsView,
   toolsForClient,
   UI_EXTENSION,
   VIEW_MIME_TYPE,
+  VIEW_PREVIEW_TOOL,
+  ViewResourcesService,
 } from './view-resources';
+import { ViewTicketsService } from './view-tickets.service';
 
 /** 注入令牌：会话管理参数。测试可替换时钟、超时与上限。 */
 export const MCP_SESSION_OPTIONS = 'MCP_SESSION_OPTIONS';
@@ -67,6 +70,7 @@ interface McpSession {
   readonly server: Server;
   readonly transport: StreamableHTTPServerTransport;
   lastUsedAt: number;
+  initialized: boolean;
 }
 
 function sendRpcError(
@@ -99,6 +103,23 @@ function initializeCapabilities(body: unknown): ClientCapabilities | undefined {
   return messages.find(isInitializeRequest)?.params.capabilities;
 }
 
+function containsDynamicViewRequest(body: unknown): boolean {
+  const messages: unknown[] = Array.isArray(body) ? body : [body];
+  return messages.some((message) => {
+    if (!message || typeof message !== 'object' || !('method' in message))
+      return false;
+    if (message.method === 'resources/read') {
+      const parsed = ReadResourceRequestSchema.safeParse(message);
+      return parsed.success && parsed.data.params.uri.startsWith('ses://');
+    }
+    if (message.method === 'tools/call') {
+      const parsed = CallToolRequestSchema.safeParse(message);
+      return parsed.success && parsed.data.params.name === VIEW_PREVIEW_TOOL;
+    }
+    return false;
+  });
+}
+
 /**
  * MCP 会话管理（Streamable HTTP，有状态）。
  *
@@ -121,6 +142,8 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly tools: McpToolsService,
+    private readonly views: ViewResourcesService,
+    private readonly tickets: ViewTicketsService,
     @Inject(MCP_SESSION_OPTIONS) private readonly options: McpSessionOptions,
     @Inject(MCP_APPS_ENABLED) private readonly appsEnabled: boolean,
   ) {}
@@ -163,6 +186,9 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
 
   /** POST / GET / DELETE /mcp 的入口。 */
   async handleRequest(req: Request, res: Response): Promise<void> {
+    if (req.method === 'POST' && containsDynamicViewRequest(req.body)) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     if (this.destroyed) {
       sendRpcError(res, 503, INVALID_REQUEST_CODE, 'Server is shutting down');
       return;
@@ -236,7 +262,12 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
       server,
       transport,
       lastUsedAt: this.options.now(),
+      initialized: false,
     };
+    const active = () =>
+      session.initialized &&
+      session.id !== undefined &&
+      this.find(session.id) === session;
 
     server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: toolsForClient(caps, this.appsEnabled),
@@ -248,20 +279,26 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
       server.setRequestHandler(ListResourceTemplatesRequestSchema, () => ({
         resourceTemplates: [],
       }));
-      server.setRequestHandler(ReadResourceRequestSchema, ({ params }, extra) =>
-        readViewResource(params.uri, extra.sessionId ?? ''),
+      server.setRequestHandler(ReadResourceRequestSchema, ({ params }) =>
+        this.views.read(params.uri, session.id ?? '', active),
       );
     }
-    server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
-      this.tools.call(request.params.name, request.params.arguments, {
+    server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+      if (request.params.name === VIEW_PREVIEW_TOOL && hasView) {
+        if (!active())
+          return errorResult({ status: 403, message: 'MCP 会话尚未就绪' });
+        return this.views.callPreview(request.params.arguments);
+      }
+      return this.tools.call(request.params.name, request.params.arguments, {
         clientName: server.getClientVersion()?.name,
         host: requestHost(extra),
         allowMetadataWrite: ['1', 'true'].includes(
           process.env[METADATA_WRITE_ENV]?.trim().toLowerCase() ?? '',
         ),
-      }),
-    );
+      });
+    });
     server.oninitialized = () => {
+      session.initialized = true;
       const name = normalizeClientName(server.getClientVersion()?.name);
       this.logger.log(
         `MCP 客户端已连接：${name}（会话数 ${this.sessions.size}）`,
@@ -323,6 +360,7 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
   private forget(session: McpSession): void {
     if (session.id !== undefined && this.sessions.get(session.id) === session) {
       this.sessions.delete(session.id);
+      this.tickets.revokeSession(session.id);
     }
   }
 
