@@ -40,29 +40,24 @@ describe('T04 view security', () => {
     jest.restoreAllMocks();
   });
 
-  async function create(value: string | PMJsonNode, ...more: PMJsonNode[]) {
+  async function createDocument(content: PMJsonNode) {
     const created = await t.documents.create({
       title: '预览测试稿',
       meta: { titleCn: '预览测试稿', standardType: 'group' },
       stage: 'working_draft',
-      content: {
-        ...doc(
-          chapter(
-            'ch-1',
-            '范围',
-            clause(
-              'cl-1',
-              1,
-              '适用范围',
-              typeof value === 'string' ? para('p-1', value) : value,
-              ...more,
-            ),
-          ),
-        ),
-      },
+      content: { ...content },
     });
     if (!created.uid) throw new Error('Invalid test fixture');
     return { documentId: created.id, uid: created.uid };
+  }
+
+  function create(value: string | PMJsonNode, ...more: PMJsonNode[]) {
+    const first = typeof value === 'string' ? para('p-1', value) : value;
+    return createDocument(
+      doc(
+        chapter('ch-1', '范围', clause('cl-1', 1, '适用范围', first, ...more)),
+      ),
+    );
   }
 
   async function read(uri: string) {
@@ -226,6 +221,84 @@ describe('T04 view security', () => {
     });
     await expect(read(`${uri}?cursor=abc&unexpected=1`)).rejects.toMatchObject({
       code: -32602,
+    });
+  });
+
+  it('keeps image placeholders for persisted figures with or without captions', async () => {
+    const source = 'https://example.invalid/private-figure.png';
+    const figure = (id: string, caption?: string): PMJsonNode => ({
+      type: 'figure',
+      attrs: { nodeId: id },
+      content: [
+        { type: 'figureImage', attrs: { src: source } },
+        { type: 'figureCaption', content: caption ? [text(caption)] : [] },
+      ],
+    });
+    const ref = await create(
+      '正文',
+      figure('figure-1'),
+      figure('figure-2', '测量装置'),
+    );
+    const preview = await read(
+      `ses://document-preview/${ref.documentId}/${ref.uid}`,
+    );
+    expect(preview.blocks).toEqual(
+      expect.arrayContaining([
+        { nodeId: 'figure-1', clauseLabel: '1.1', text: '[图片]' },
+        { nodeId: 'figure-2', clauseLabel: '1.1', text: '[图片]' },
+        { nodeId: 'figure-2', clauseLabel: '1.1', text: '测量装置' },
+      ]),
+    );
+    expect(JSON.stringify(preview)).not.toContain(source);
+  });
+
+  it('maps persisted terminology entries and nested terms to their own clause labels', async () => {
+    const term = (
+      id: string,
+      level: number,
+      name: string,
+      definition: string,
+      ...nested: PMJsonNode[]
+    ): PMJsonNode => ({
+      type: 'termDef',
+      attrs: { nodeId: id, level },
+      content: [
+        { type: 'termName', content: [text(name)] },
+        { type: 'termDefinition', content: [text(definition)] },
+        ...nested,
+      ],
+    });
+    const terms = chapter(
+      'ch-3',
+      '术语和定义',
+      term(
+        'term-1',
+        1,
+        '试样',
+        '供检验的样品',
+        term('term-1-1', 2, '标准试样', '具有确定特性的试样'),
+      ),
+    );
+    terms.attrs = { ...terms.attrs, secType: 'terms' };
+    const ref = await createDocument(
+      doc(chapter('ch-1', '范围'), chapter('ch-2', '规范性引用文件'), terms),
+    );
+    const result = await mcp.client.callTool({
+      name: previewTool,
+      arguments: ref,
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      blocks: expect.arrayContaining([
+        { nodeId: 'term-1', clauseLabel: '3.1', text: '试样' },
+        { nodeId: 'term-1', clauseLabel: '3.1', text: '供检验的样品' },
+        { nodeId: 'term-1-1', clauseLabel: '3.1.1', text: '标准试样' },
+        {
+          nodeId: 'term-1-1',
+          clauseLabel: '3.1.1',
+          text: '具有确定特性的试样',
+        },
+      ]),
     });
   });
 

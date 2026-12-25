@@ -25,7 +25,7 @@ const containerLabels = new Map([
   ['introduction', '引言'],
   ['bibliography', '参考文献'],
 ]);
-const numberedScopes = new Set(['chapter', 'clause', 'appendix', 'termEntry']);
+const numberedScopes = new Set(['chapter', 'clause', 'appendix', 'termDef']);
 
 function storedId(node: PMJsonNode): string | undefined {
   const id = node.attrs?.nodeId;
@@ -48,6 +48,7 @@ function inlineText(value: unknown): string | undefined {
       return '\n';
     case 'image':
     case 'inlineImage':
+    case 'figureImage':
       return '[图片]';
     case 'formulaInline':
       return '[公式]';
