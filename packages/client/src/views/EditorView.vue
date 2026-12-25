@@ -128,6 +128,8 @@
 
     <!-- =====================  EDIT TAB  ===================== -->
     <template v-if="activeTab === 'edit'">
+      <McpQuoteMenu v-if="embedded && editor && contentReady" :editor="editor" :persistence="documentPersistence"
+        :landscape-dirty="() => editorCore.hasUnappliedLandscapeEdits()" />
       <StandardEditorToolbar :core="editorCore" :disabled="documentUnavailable || writeLocked" />
       <StandardEditorCanvas :core="editorCore" :disabled="documentUnavailable || writeLocked" :unavailable="documentUnavailable">
         <template #sidebar>
@@ -363,6 +365,7 @@ import StandardEditorCanvas from '@/components/editor/StandardEditorCanvas.vue'
 import VersionPanel from '@/components/version/VersionPanel.vue'
 import ValidationPanel from '@/components/editor/ValidationPanel.vue'
 import { useStandardEditorCore } from '@/composables/useStandardEditorCore'
+import McpQuoteMenu from '@/components/editor/McpQuoteMenu.vue'
 import { useEmbedDrafts, draftNames } from '@/composables/useEmbedDrafts'
 import { useDocumentPersistence, type DocumentPersistence } from '@/composables/useDocumentPersistence'
 import { useDocumentExport, type DocumentExport } from '@/composables/useDocumentExport'
@@ -452,6 +455,9 @@ const {
 } = documentPersistence
 
 if (embedded) {
+  watch([documentPersistence.bodyChangeVersion, () => store.currentDocument?.revision], () => {
+    if (contentReady.value && !loading.value) getEmbedSession()?.port.postMessage({ type: 'ses:quote-invalidated' })
+  }, { flush: 'sync' })
   let observer: ResizeObserver | undefined
   onBeforeUnmount(() => observer?.disconnect())
   watch(loading, busy => {

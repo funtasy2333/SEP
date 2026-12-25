@@ -73,3 +73,9 @@ button:disabled { opacity: 0.6; }
   border: 0;
   margin-block-start: 8px;
 }
+
+#quote-panel { padding: 12px; margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; }
+#quote-panel blockquote { margin: 8px 0; max-height: 6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#quote-panel input, #quote-copy { display: block; width: 100%; margin: 6px 0 10px; font: inherit; }
+#quote-panel p:empty { display: none; }
+#send-quote { color: white; background: #325ba6; }

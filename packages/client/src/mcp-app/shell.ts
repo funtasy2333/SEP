@@ -1,6 +1,7 @@
 import { App, type McpUiDisplayMode, type McpUiHostContext } from '@modelcontextprotocol/ext-apps'
 import { VIEW_PREVIEW_TOOL, VIEW_SESSION_TOOL, type Preview, type ViewResult } from '@ses/shared'
 import { embedTarget, sameDocument, startFrame, validRevision } from './frame'
+import { createQuotePanel } from './quote-panel'
 import './shell.css'
 
 function documentLink(value: unknown): URL | undefined {
@@ -89,7 +90,20 @@ export async function mountShell(): Promise<void> {
   let teardown: Promise<Record<string, never>> | undefined
   const lifetime = new AbortController()
 
+  const quotes = createQuotePanel(app, status, () => currentView, session, () => {})
+
+  function bindEditor(port: MessagePort, revision: number) {
+    editorPort = port
+    status.textContent = `当前版本 ${revision}`
+    port.addEventListener('message', ({ data }) => {
+      if (port !== editorPort || teardown) return
+      if (data?.type === 'ses:quote') quotes.present(data.quote)
+      if (data?.type === 'ses:quote-invalidated') quotes.invalidate()
+    })
+  }
+
   function clearView() {
+    quotes.clear()
     editorPort = undefined
     disposeFrame?.()
     disposeFrame = undefined
@@ -154,8 +168,8 @@ export async function mountShell(): Promise<void> {
     }
     disposeFrame = startFrame(document.querySelector('main')!, url, view, {
       ticket: nonce => session(view, nonce),
-      waiting: () => { editorPort = undefined; status.textContent = '正在连接 SES 编辑器…' },
-      ready: (port, revision) => { editorPort = port; status.textContent = `当前版本 ${revision}` },
+      waiting: () => { quotes.clear(); editorPort = undefined; status.textContent = '正在连接 SES 编辑器…' },
+      ready: bindEditor,
       failed: reason => {
         if (reason === 'identity') return invalidateView()
         status.textContent = reason === 'timeout' ? '编辑器连接超时，可查看只读预览。' : '编辑器授权失败，可查看只读预览。'

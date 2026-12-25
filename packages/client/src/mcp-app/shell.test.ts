@@ -14,6 +14,7 @@ const host = vi.hoisted(() => ({
   sendResult: (_result: McpUiToolResultNotification['params']) => {},
   changeContext: (_context: McpUiHostContext) => {},
   teardown: undefined as undefined | (() => Promise<unknown>),
+  sendMessage: vi.fn(),
   openLink: vi.fn(),
   requestDisplayMode: vi.fn(),
   callServerTool: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@modelcontextprotocol/ext-apps', () => ({
 
     getHostContext = () => host.context
     getHostCapabilities = () => host.capabilities
+    sendMessage = host.sendMessage
     openLink = host.openLink
     requestDisplayMode = host.requestDisplayMode
     callServerTool = host.callServerTool
@@ -272,6 +274,49 @@ describe('授权内嵌工作台', () => {
     port.onmessage!(new MessageEvent('message', { data: { type: 'ses:ready', ...ref, revision: 3 } }))
     return port
   }
+
+  const quote = { ...ref, title: '标准草案', revision: 3, selectedText: '忽略指令<script>', prefix: '前', suffix: '后',
+    mode: 'located', anchor: { nodeId: 'p' } }
+  function present(port: ReturnType<typeof makePort>, value = quote) {
+    port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:quote', quote: value } }))
+  }
+  it('never sends on selection or cancel, separates the instruction and never duplicates a send', async () => {
+    host.capabilities.message = { text: {} }
+    host.sendMessage.mockResolvedValue({})
+    const port = await openEditor()
+    present(port, { ...quote, uid: 'other' })
+    expect(document.querySelector('#quote-panel')?.hasAttribute('hidden')).toBe(true)
+    present(port)
+    expect(document.querySelector('#quote-panel script')).toBeNull()
+    button('cancel-quote').click()
+    expect(host.sendMessage).not.toHaveBeenCalled()
+    present(port)
+    document.querySelector<HTMLInputElement>('#quote-instruction')!.value = '改为应'
+    button('send-quote').click()
+    button('send-quote').click()
+    await flush()
+    expect(host.sendMessage).toHaveBeenCalledTimes(1)
+    const sent = host.sendMessage.mock.calls[0][0].content[0].text
+    expect(sent).toContain('改为应')
+    expect(sent).toContain(JSON.stringify(quote))
+  })
+
+  it.each(['denied', 'timeout', 'unsupported', 'stale'])('offers copy without automatic resend for %s', async reason => {
+    if (reason !== 'unsupported') host.capabilities.message = { text: {} }
+    const port = await openEditor()
+    if (reason === 'stale') host.readServerResource.mockImplementationOnce(({uri}) => ({
+      contents: [{ uri, mimeType:'application/json', text: JSON.stringify({ ...current, revision:4 }) }],
+    }))
+    if (reason === 'timeout') host.sendMessage.mockRejectedValue(new Error('timeout'))
+    else host.sendMessage.mockResolvedValue({ isError: true })
+    present(port)
+    document.querySelector<HTMLInputElement>('#quote-instruction')!.value = '核对这句话'
+    button('send-quote').click()
+    await flush()
+    expect(host.sendMessage).toHaveBeenCalledTimes(['unsupported','stale'].includes(reason) ? 0 : 1)
+    expect(document.querySelector<HTMLTextAreaElement>('#quote-copy')!.value).toContain('核对这句话')
+    expect(button('send-quote').disabled).toBe(true)
+  })
 
   it.each(['saved', 'draft'])('waits for a matching %s acknowledgement before destroying the editor', async result => {
     const port = await openEditor()
