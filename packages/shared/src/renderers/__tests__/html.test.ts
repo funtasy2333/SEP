@@ -267,7 +267,7 @@ describe('printCss', () => {
     expect(css).toContain('.ses-end-mark')
     expect(css).toMatch(/\.ses-end-mark \{[^}]*width: 41\.4mm/)
     expect(css).toMatch(/\.ses-end-mark \{[^}]*margin: 25pt auto 0/)
-    expect(css).toMatch(/\.ses-end-mark \{[^}]*border-top: 1\.25pt solid #000/)
+    expect(css).toMatch(/\.ses-end-mark \{[^}]*border-top: 1pt solid #000/)
     expect(css).toMatch(/\.ses-end-mark \{[^}]*break-before: avoid/)
   })
   it('对 standardNo 中的尖括号做 CSS 转义，防止突破 <style> 注入脚本', () => {
