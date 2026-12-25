@@ -7,7 +7,7 @@ const EMU_PER_PT = 12700
 const length = mmToEmu(END_MARK_LENGTH_MM)
 const stroke = Math.round(END_MARK_STROKE_PT * EMU_PER_PT)
 
-/** Word 段落边框没有 1.25 磅档位。用平头直线，端点即实际线段边界。 */
+/** 用平头矢量直线绘制终结线，端点即实际线段边界，横竖排线长一致且不受段落边框延伸影响。 */
 export function renderEndMark(ctx: RenderContext, landscape: boolean): string {
   // 锚点相对行顶定位。线条沿中心描边，偏移量计入半个线宽，保证上缘与行顶相距 25 磅。
   const offset = Math.round(END_MARK_GAP_PT * EMU_PER_PT + stroke / 2)
