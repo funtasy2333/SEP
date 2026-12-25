@@ -443,7 +443,7 @@ section.ses-cover { page: cover; break-after: page; }
 .ses-end-mark {
   width: 41.4mm;
   margin: 25pt auto 0;
-  border-top: 1.25pt solid #000;
+  border-top: 1pt solid #000;
   break-before: avoid;
 }
 .ses-formula-inline .katex { font-size: 1em; }</style>
