@@ -37,6 +37,29 @@ function storedId(node: PMJsonNode): string | undefined {
     : undefined;
 }
 
+function inlineText(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object' || !('type' in value)) return;
+  switch (value.type) {
+    case 'text':
+      return 'text' in value && typeof value.text === 'string'
+        ? value.text
+        : undefined;
+    case 'hardBreak':
+      return '\n';
+    case 'image':
+    case 'inlineImage':
+      return '[图片]';
+    case 'formulaInline':
+      return '[公式]';
+  }
+}
+
+function footnoteBody(content: unknown): string {
+  const runs: readonly unknown[] = Array.isArray(content) ? content : [];
+  const text = runs.map((run) => inlineText(run) ?? '[片段未显示]').join('');
+  return text.trim() ? text : '正文未显示';
+}
+
 function previewBlocks(content: DocumentEntity['content']): PreviewBlock[] {
   if (
     !content ||
@@ -46,15 +69,52 @@ function previewBlocks(content: DocumentEntity['content']): PreviewBlock[] {
     return [];
   const root = content as unknown as PMJsonNode;
   const counts = new Map<string, number>();
+  const sharedFootnotes = new Set<string>();
   const pending = [root];
   while (pending.length) {
     const node = pending.pop()!;
     const id = storedId(node);
-    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+    if (id) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+      if (node.type === 'sharedFootnoteDefinition') sharedFootnotes.add(id);
+    }
     for (const child of node.content ?? []) pending.push(child);
   }
   const { labels } = resolve(pmToIr(root).doc);
   const blocks: PreviewBlock[] = [];
+
+  function footnoteNumber(id: unknown): string | undefined {
+    if (
+      typeof id === 'string' &&
+      counts.get(id) === 1 &&
+      Object.hasOwn(labels, id)
+    ) {
+      return labels[id].label.replace(/\)$/, '');
+    }
+  }
+
+  function previewInline(node: PMJsonNode): string | undefined {
+    switch (node.type) {
+      case 'footnoteRef':
+      case 'sharedFootnoteDefinition': {
+        const kind = node.type === 'footnoteRef' ? '脚注' : '共享脚注';
+        const number = footnoteNumber(storedId(node));
+        return `[${kind}${number ? ` ${number}` : ''}：${footnoteBody(node.attrs?.content)}]`;
+      }
+      case 'sharedFootnoteRef': {
+        const target = node.attrs?.targetId;
+        const number =
+          typeof target === 'string' && sharedFootnotes.has(target)
+            ? footnoteNumber(target)
+            : undefined;
+        return number ? `[共享脚注 ${number}]` : '[共享脚注未显示]';
+      }
+      case 'tableFootnoteRef':
+        return '[表脚注]';
+      default:
+        return inlineText(node);
+    }
+  }
 
   function collect(node: PMJsonNode, parent: Omit<PreviewBlock, 'text'>) {
     if (['metadataBlock', 'formulaContent'].includes(node.type)) return;
@@ -82,12 +142,8 @@ function previewBlocks(content: DocumentEntity['content']): PreviewBlock[] {
 
     const textRuns: string[] = [];
     for (const child of node.content ?? []) {
-      if (child.type === 'text')
-        textRuns.push(typeof child.text === 'string' ? child.text : '');
-      else if (child.type === 'hardBreak') textRuns.push('\n');
-      else if (['image', 'inlineImage'].includes(child.type))
-        textRuns.push('[图片]');
-      else if (child.type === 'formulaInline') textRuns.push('[公式]');
+      const inline = previewInline(child);
+      if (inline !== undefined) textRuns.push(inline);
       else {
         append(textRuns.join(''));
         textRuns.length = 0;

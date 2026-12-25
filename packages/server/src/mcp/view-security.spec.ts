@@ -1,10 +1,16 @@
-import type { ViewTicket } from '@ses/shared';
+import type { PMJsonNode, ViewTicket } from '@ses/shared';
 import { DocumentEntity } from '../document/document.entity';
 import {
   connectMcp,
   type McpTestClient,
 } from '../test-support/mcp-test-client';
-import { chapter, clause, doc, para } from '../test-support/sample-documents';
+import {
+  chapter,
+  clause,
+  doc,
+  para,
+  text,
+} from '../test-support/sample-documents';
 import { createTestApp, type TestApp } from '../test-support/test-app';
 
 const ui = {
@@ -34,7 +40,7 @@ describe('T04 view security', () => {
     jest.restoreAllMocks();
   });
 
-  async function create(value: string) {
+  async function create(value: string | PMJsonNode, ...more: PMJsonNode[]) {
     const created = await t.documents.create({
       title: '预览测试稿',
       meta: { titleCn: '预览测试稿', standardType: 'group' },
@@ -44,7 +50,13 @@ describe('T04 view security', () => {
           chapter(
             'ch-1',
             '范围',
-            clause('cl-1', 1, '适用范围', para('p-1', value)),
+            clause(
+              'cl-1',
+              1,
+              '适用范围',
+              typeof value === 'string' ? para('p-1', value) : value,
+              ...more,
+            ),
           ),
         ),
       },
@@ -215,6 +227,75 @@ describe('T04 view security', () => {
     await expect(read(`${uri}?cursor=abc&unexpected=1`)).rejects.toMatchObject({
       code: -32602,
     });
+  });
+
+  it('keeps a footnoted qualification and shared footnote references in the preview', async () => {
+    const ref = await create(
+      {
+        type: 'stdParagraph',
+        attrs: { nodeId: 'p-1' },
+        content: [
+          text('应进行检验'),
+          {
+            type: 'footnoteRef',
+            attrs: {
+              nodeId: 'fn-1',
+              content: [
+                text('仅限室内条件。'),
+                { type: 'hardBreak' },
+                text('<script>原文</script>'),
+              ],
+            },
+          },
+          {
+            type: 'sharedFootnoteRef',
+            attrs: { targetId: 'fn-shared', refText: 'a' },
+          },
+          text('。'),
+          {
+            type: 'sharedFootnoteRef',
+            attrs: { targetId: 'missing-note', refText: 'b' },
+          },
+          { type: 'footnoteRef', attrs: { nodeId: 'fn-empty', content: [] } },
+        ],
+      },
+      {
+        type: 'stdParagraph',
+        attrs: { nodeId: 'p-2' },
+        content: [
+          {
+            type: 'sharedFootnoteDefinition',
+            attrs: {
+              nodeId: 'fn-shared',
+              content: [text('共享限定条件。')],
+            },
+          },
+        ],
+      },
+    );
+    const result = await mcp.client.callTool({
+      name: previewTool,
+      arguments: ref,
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual(
+      await read(`ses://document-preview/${ref.documentId}/${ref.uid}`),
+    );
+    expect(result.structuredContent).toMatchObject({
+      blocks: expect.arrayContaining([
+        {
+          nodeId: 'p-1',
+          clauseLabel: '1.1',
+          text: '应进行检验[脚注 1：仅限室内条件。\n<script>原文</script>][共享脚注 3]。[共享脚注未显示][脚注 2：正文未显示]',
+        },
+        {
+          nodeId: 'p-2',
+          clauseLabel: '1.1',
+          text: '[共享脚注 3：共享限定条件。]',
+        },
+      ]),
+    });
+    expect((await t.documents.findOne(ref.documentId)).revision).toBe(0);
   });
 
   it('restarts from page one when the revision advances and marks dynamic HTTP responses no-store', async () => {
