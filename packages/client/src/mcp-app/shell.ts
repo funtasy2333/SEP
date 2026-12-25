@@ -66,23 +66,34 @@ export async function mountShell(): Promise<void> {
   document.body.innerHTML = `
     <main class="shell">
       <header>
-        <h1>SES 文档</h1>
+        <svg class="doc-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h6"/>
+        </svg>
+        <div class="title"><h1>SES 文档</h1><small id="revision-label"></small></div>
         <div class="actions">
           <button type="button" id="fullscreen" hidden>全屏</button>
-          <button type="button" id="retry-editor" hidden>重试编辑器</button>
-          <button type="button" id="preview" hidden>查看只读预览</button>
-          <button type="button" id="open" disabled>在 SES 中打开</button>
+          <button type="button" id="open" disabled>在 SES 中打开<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12L12 4M5 4h7v7"/></svg></button>
+          <button id="more" type="button" aria-label="更多操作" aria-expanded="false" aria-controls="address-menu" hidden>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></svg>
+          </button>
+        </div>
+        <div class="address" id="address-menu" hidden>
+          <label for="doc-address">工作台地址</label>
+          <div class="actions">
+            <input type="text" id="doc-address" aria-label="SES 文档地址" readonly spellcheck="false">
+            <button type="button" id="copy">复制地址</button>
+          </div>
+          <button type="button" id="remove-quote" hidden>移除对话引用</button>
         </div>
       </header>
-      <div class="address" hidden>
-        <input type="text" aria-label="SES 文档地址" readonly spellcheck="false">
-        <button type="button" id="copy">复制地址</button>
+      <div class="actions" id="fallback-actions">
+        <button type="button" id="retry-editor" hidden>重试编辑器</button>
+        <button type="button" id="preview" hidden>查看只读预览</button>
       </div>
-      <small id="revision-label"></small>
       <p role="status">正在等待文档信息…</p>
       <section id="preview-section" aria-label="只读预览" hidden>
         <p id="preview-status" aria-live="polite"></p>
-        <button type="button" id="quote-preview" hidden>引用到对话</button>
+        <button type="button" id="quote-preview" hidden>添加到对话</button>
         <div id="preview-blocks"></div>
         <button type="button" id="next-preview" hidden>下一页</button>
       </section>
@@ -91,6 +102,7 @@ export async function mountShell(): Promise<void> {
   const root = document.documentElement
   const heading = document.querySelector('h1')!
   const address = document.querySelector<HTMLElement>('.address')!
+  const more = document.querySelector<HTMLButtonElement>('#more')!
   const urlInput = document.querySelector('input')!
   const status = document.querySelector<HTMLElement>('[role="status"]')!
   const copy = document.querySelector<HTMLButtonElement>('#copy')!
@@ -164,14 +176,15 @@ export async function mountShell(): Promise<void> {
     window.clearTimeout(deadline)
     stopPreview()
     revisions.textContent = ''
-    quotes.clear()
+    const cleanup = quotes.clear()
     editorPort = undefined
     disposeFrame?.()
     disposeFrame = undefined
     currentView = undefined
     urlInput.value = ''
-    address.hidden = true
+    toggleAddress(false)
     updateActions()
+    return cleanup
   }
 
   function invalidateView(message = '无法核实文档身份，请重新打开文档。') {
@@ -180,7 +193,8 @@ export async function mountShell(): Promise<void> {
       change({ type: 'error' })
     } else {
       // 链接复核失败不能销毁尚有本地修改的工作台。
-      address.hidden = true
+      quotes.invalidate()
+      toggleAddress(false)
       urlInput.value = ''
       updateActions()
     }
@@ -229,7 +243,7 @@ export async function mountShell(): Promise<void> {
     } catch (error) {
       if (view !== currentView || attempt !== state.attempt || handleFailure(error)) return
       urlInput.value = ''
-      address.hidden = true
+      toggleAddress(false)
       updateActions()
       if (failure(error) === 'unknown') status.textContent = '无法核实文档身份，可尝试只读预览。'
     }
@@ -256,13 +270,15 @@ export async function mountShell(): Promise<void> {
     if (!data) return fallback(attempt)
     showRevision(data.revision!)
     urlInput.value = view.editorUrl
-    address.hidden = false
     if (data.archivedAt !== null) return fallback(attempt, '文档已归档，仅支持只读预览。')
     disposeFrame = startFrame(document.querySelector('main')!, url, view, {
       ticket: nonce => session(view, nonce),
       waiting: () => {
         editorPort = undefined
-        if (state.mode === 'editor') change({ type: 'connect' })
+        if (state.mode === 'editor') {
+          quotes.invalidate()
+          change({ type: 'connect' })
+        }
         status.textContent = '正在连接 SES 编辑器…'
       },
       ready: (port, revision) => {
@@ -280,7 +296,7 @@ export async function mountShell(): Promise<void> {
     change({ type: 'dispose' })
     lifetime.abort()
     window.removeEventListener('pagehide', dispose)
-    clearView()
+    return clearView()
   }
 
   async function closeAfterSave(): Promise<Record<string, never>> {
@@ -293,7 +309,7 @@ export async function mountShell(): Promise<void> {
         throw new Error('SES 未确认保存')
       }
     }
-    dispose()
+    await dispose()
     return {}
   }
 
@@ -316,6 +332,14 @@ export async function mountShell(): Promise<void> {
       root.dataset.theme = context.theme
       sendTheme()
     }
+    const variables = context.styles?.variables
+    if (variables) {
+      for (const key of ['--color-background-primary', '--color-background-secondary', '--color-text-primary',
+        '--color-text-secondary', '--color-border-primary', '--font-sans', '--border-radius-md'] as const) {
+        const value = variables[key]
+        if (value) root.style.setProperty(key, value)
+      }
+    }
     if (context.displayMode) mode = context.displayMode
     if (context.availableDisplayModes) availableModes = context.availableDisplayModes
     if (context.containerDimensions) {
@@ -329,6 +353,7 @@ export async function mountShell(): Promise<void> {
   }
 
   function updateActions() {
+    more.hidden = !urlInput.value
     open.disabled = !urlInput.value || !serverChannel() || !app.getHostCapabilities()?.openLinks
     previewButton.hidden = !currentView || !serverChannel() || !!editorPort
     previewButton.textContent = state.mode === 'preview' ? '刷新预览' : '查看只读预览'
@@ -336,7 +361,29 @@ export async function mountShell(): Promise<void> {
     retry.hidden = state.mode !== 'preview' || !currentView || !embedTarget(currentView)
   }
 
+  function toggleAddress(show: boolean) {
+    address.hidden = !show
+    more.setAttribute('aria-expanded', String(show))
+  }
+  more.onclick = () => toggleAddress(address.hidden)
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !address.hidden) {
+      toggleAddress(false)
+      more.focus()
+    }
+  }, { signal: lifetime.signal })
+  function dismissAddress(event: Event) {
+    if (!address.hidden && event.target instanceof Node && !address.contains(event.target) && !more.contains(event.target)) {
+      toggleAddress(false)
+    }
+  }
+  document.addEventListener('pointerdown', dismissAddress, { signal: lifetime.signal })
+  document.addEventListener('focusin', dismissAddress, { signal: lifetime.signal })
+  window.addEventListener('blur', () => toggleAddress(false), { signal: lifetime.signal })
+  document.querySelector('#remove-quote')!.addEventListener('click', () => toggleAddress(false))
+
   function selectAddress(message: string) {
+    toggleAddress(true)
     urlInput.focus()
     urlInput.select()
     status.textContent = message
@@ -354,9 +401,8 @@ export async function mountShell(): Promise<void> {
     clearView()
     currentView = { ...structuredContent as ViewResult }
     change({ type: 'link' })
-    heading.textContent = currentView.title.trim() || 'SES 文档'
+    heading.title = heading.textContent = currentView.title.trim() || 'SES 文档'
     urlInput.value = url.href
-    address.hidden = false
     status.textContent = ''
     revisions.textContent = '最初版本 ' + currentView.revision
     nextButton.hidden = true

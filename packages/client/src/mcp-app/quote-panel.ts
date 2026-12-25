@@ -1,5 +1,6 @@
 import type { App } from '@modelcontextprotocol/ext-apps'
 import type { Quote, ViewResult } from '@ses/shared'
+import { createNativeQuote } from './native-quote'
 import { sameDocument, validRevision } from './frame'
 
 function validQuote(view: ViewResult, data: unknown): data is Quote {
@@ -21,21 +22,25 @@ function message(quote: Quote, instruction: string) {
 
 export function createQuotePanel(app: App, status: HTMLElement, current: () => ViewResult | undefined,
   verify: (view: ViewResult) => Promise<unknown>, sent: () => void) {
-  const panel = document.createElement('section')
+  const panel = document.createElement('dialog')
   panel.id = 'quote-panel'
+  panel.setAttribute('aria-labelledby', 'quote-heading')
   panel.hidden = true
   panel.innerHTML = `
-    <strong></strong><blockquote></blockquote>
-    <label>修改要求<input id="quote-instruction" type="text" maxlength="2000" placeholder="例如，将“宜”改为“应”"></label>
-    <div class="actions">
-      <button id="send-quote" type="button">确认发送到对话</button>
-      <button id="cancel-quote" type="button">取消</button>
-    </div>
+    <h2 id="quote-heading">添加到对话</h2>
+    <div class="excerpt"><strong></strong><blockquote></blockquote></div>
+    <label for="quote-instruction">修改要求</label>
+    <textarea id="quote-instruction" rows="3" maxlength="2000" placeholder="例如，将“宜”改为“应”"></textarea>
     <p aria-live="polite"></p>
-    <textarea id="quote-copy" aria-label="手动复制引用" rows="4" readonly hidden></textarea>`
+    <textarea id="quote-copy" aria-label="手动复制引用" rows="4" readonly hidden></textarea>
+    <div class="actions">
+      <button id="cancel-quote" type="button">取消</button>
+      <button id="send-quote" type="button">发送到对话</button>
+    </div>`
   status.after(panel)
-  const input = panel.querySelector('input')!
-  const copy = panel.querySelector('textarea')!
+  const input = panel.querySelector<HTMLTextAreaElement>('#quote-instruction')!
+  const copy = panel.querySelector<HTMLTextAreaElement>('#quote-copy')!
+  const native = createNativeQuote(app, status, current, verify, showDialog, sent)
   const send = panel.querySelector<HTMLButtonElement>('#send-quote')!
   const cancel = panel.querySelector<HTMLButtonElement>('#cancel-quote')!
   const feedback = panel.querySelector('p')!
@@ -43,16 +48,28 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
   let generation = 0
   let sending = false
 
-  function clear() {
+  function closeDialog() {
     generation++
     selected = undefined
     sending = false
+    if (panel.open) panel.close()
     panel.hidden = true
     input.value = copy.value = feedback.textContent = panel.querySelector('blockquote')!.textContent = ''
     copy.hidden = true
     cancel.disabled = input.disabled = send.disabled = false
   }
-  cancel.onclick = clear
+  cancel.onclick = closeDialog
+  panel.oncancel = event => {
+    event.preventDefault()
+    if (!sending) closeDialog()
+  }
+  panel.onkeydown = event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) send.click()
+  }
+  function clear() {
+    closeDialog()
+    return native.clear()
+  }
 
   function offerCopy(text: string, reason: string) {
     feedback.textContent = reason + ' 可选中文本，按 ⌘C 或 Ctrl+C 复制。'
@@ -68,7 +85,11 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
   function present(value: unknown) {
     const view = current()
     if (!view || sending || !validQuote(view, value)) return
-    clear()
+    if (!native.present(value)) showDialog(value)
+  }
+
+  function showDialog(value: Quote, uncertain = false) {
+    closeDialog()
     selected = value
     panel.hidden = false
     panel.querySelector('strong')!.textContent = [value.clauseLabel, '版本 ' + value.revision,
@@ -76,11 +97,13 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
     panel.querySelector('blockquote')!.textContent = value.selectedText
     send.textContent = app.getHostCapabilities()?.message ? '确认发送到对话' : '生成可复制引用'
     cancel.textContent = '取消'
-    input.focus()
-    panel.scrollIntoView({ block: 'nearest' })
+    panel.showModal()
+    if (uncertain) offerCopy(message(value, ''), '未确认引用已移除。请先检查输入框，避免重复引用。')
+    else input.focus()
   }
 
   function invalidate() {
+    void native.clear()
     if (!selected || sending) return
     generation++
     send.disabled = true
@@ -116,7 +139,7 @@ export function createQuotePanel(app: App, status: HTMLElement, current: () => V
       if (generation !== token) return 'cancelled'
       if (response.isError) offerCopy(text, '宿主拒绝了发送请求。')
       else {
-        clear()
+        closeDialog()
         status.textContent = '引用已交给宿主，请在对话中核对。'
         sent()
         return 'sent'

@@ -2,12 +2,12 @@
   <div class="editor-view" :class="{ 'is-embedded': embedded }" v-loading="loading">
     <!-- =====================  TOP NAV：文档级操作  ===================== -->
     <header class="ed-nav">
-      <div class="nav-l">
-        <a v-if="!embedded" class="ses-brand" @click.prevent="goHome" href="#" title="返回标准库">
+      <div v-if="!embedded" class="nav-l">
+        <a class="ses-brand" @click.prevent="goHome" href="#" title="返回标准库">
           <SesLogo />
           <span class="ses-brand-label">标准编辑器</span>
         </a>
-        <div v-if="!embedded" class="brand-sep" />
+        <div class="brand-sep" />
         <div
           class="doc-crumb"
           role="button"
@@ -133,7 +133,7 @@
     <template v-if="activeTab === 'edit'">
       <McpQuoteMenu v-if="embedded && editor && contentReady" :editor="editor" :persistence="documentPersistence"
         :landscape-dirty="() => editorCore.hasUnappliedLandscapeEdits()" />
-      <StandardEditorToolbar :core="editorCore" :disabled="documentUnavailable || writeLocked" />
+      <StandardEditorToolbar :compact="embedded" :core="editorCore" :disabled="documentUnavailable || writeLocked" />
       <StandardEditorCanvas :core="editorCore" :disabled="documentUnavailable || writeLocked" :unavailable="documentUnavailable">
         <template #sidebar>
           <transition name="slide-right">
@@ -973,7 +973,30 @@ function setEditorContent(content: Record<string, unknown>) {
   .ed-tab { padding: 5px 10px; font-size: 11px; }
 }
 
-.embed-save { background: var(--ses-accent-soft); font-weight: 600; }
+.is-embedded .ed-nav {
+  display: flex; flex-wrap: wrap; justify-content: space-between;
+  padding: 6px 10px; height: auto; min-height: 44px; gap: 6px;
+}
+.is-embedded .ed-tab { padding: 4px 10px; font-size: 12px; }
+.is-embedded .nav-r { gap: 6px; flex-wrap: wrap; }
+.is-embedded .nav-actions { padding-left: 6px; }
+.is-embedded .nav-actions .nav-btn { min-width: 28px; padding: 0 5px; height: 28px; }
+.is-embedded .ses-save-pill { font-size: 11px; padding: 4px 6px; color: var(--ses-ink-2); }
+.is-embedded .embed-save { background: var(--ses-accent-soft); color: var(--ses-accent); font-weight: 600; height: 28px; }
+.is-embedded .embed-save:disabled { background: transparent; color: var(--ses-ink-3); }
+.is-embedded :deep(.ed-toolbar) { padding: 4px 8px; min-height: 36px; gap: 2px; }
+.is-embedded :deep(.tbar-group) { height: 28px; }
+.is-embedded :deep(.ed-toolbar .tbar-btn) { padding: 0 5px; min-width: 24px; height: 26px; font-size: 12px; }
+.is-embedded :deep(.tbar-sep) { margin: 0 3px; }
+.is-embedded :deep(.tbar-search) { width: clamp(100px, calc(100vw - 480px), 145px); }
+.is-embedded :deep(.tbar-group[aria-label="插入内容要素"]) { order: 1; }
+.is-embedded :deep(.ed-toolbar > .tbar-sep:last-of-type) { display: none; }
+.is-embedded :deep(.editor-content::before) { display: none; }
+.is-embedded :deep(.editor-content) { border-radius: 8px; }
+.is-embedded .nav-validation-run { color: var(--ses-ink-2); font-size: 12px; font-weight: 500; }
+.is-embedded .embed-save:not(:disabled) { color: var(--ses-ink); }
+.is-embedded :deep(.ed-toolbar .tbar-label) { color: var(--ses-ink-3); }
+.is-embedded .conflict-banner { color: var(--ses-ink); }
 @media (max-width: 800px) {
   .is-embedded :deep(.editor-content-wrapper) { padding: 10px 6px 40px; min-width: 0; }
   .is-embedded :deep(.editor-content) { padding: 28px clamp(12px, 4vw, 32px); overflow-x: auto; }
@@ -984,15 +1007,22 @@ function setEditorContent(content: Record<string, unknown>) {
   .is-embedded .version-sidebar { right: 0; width: min(380px, 100%); min-width: 0; }
   .is-embedded .conflict-banner, .is-embedded .unavailable-banner { padding: 6px 8px; gap: 5px; }
 }
-@media (max-width: 530px) {
-  .is-embedded .ed-nav {
-    grid-template-areas: 'nav-tabs nav-tabs' 'nav-right nav-right';
-    grid-template-columns: 1fr 1fr; gap: 4px;
+@media (max-width: 580px) {
+  .is-embedded .ed-nav { padding: 5px 6px; gap: 4px; }
+  .is-embedded .nav-r { display: contents; }
+  .is-embedded .embed-save { margin-left: auto; }
+  .is-embedded .ses-save-pill { min-width: 90px; justify-content: center; }
+  .is-embedded .nav-actions {
+    order: 2; width: 100%; border-left: 0; padding-left: 0; gap: 6px;
+    justify-content: start;
   }
-  .is-embedded .nav-l { display: none; }
-  .is-embedded .nav-r { flex-wrap: wrap; justify-content: center; }
-  .is-embedded .nav-actions { max-width: 100%; overflow-x: auto; }
+  .is-embedded .nav-split { margin-left: auto; }
   .is-embedded .nav-actions .nav-btn { min-width: 26px; padding: 0 4px; }
   .is-embedded .nav-validation-run { white-space: nowrap; }
+  .is-embedded :deep(.ed-toolbar .tbar-label), .is-embedded :deep(.tbar-sep) { display: none; }
+  .is-embedded :deep(.ed-toolbar .tbar-btn) { padding: 0 4px; }
+  .is-embedded :deep(.ed-toolbar .tbar-group) { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+  .is-embedded :deep(.ed-toolbar .tbar-group > *) { flex-shrink: 0; }
+  .is-embedded :deep(.tbar-search) { flex: 1 0 108px; order: 2; }
 }
 </style>

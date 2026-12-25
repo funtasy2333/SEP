@@ -14,6 +14,8 @@ const host = vi.hoisted(() => ({
   sendResult: (_result: McpUiToolResultNotification['params']) => {},
   changeContext: (_context: McpUiHostContext) => {},
   teardown: undefined as undefined | (() => Promise<unknown>),
+  name: 'Mock',
+  updateModelContext: vi.fn(),
   sendMessage: vi.fn(),
   openLink: vi.fn(),
   requestDisplayMode: vi.fn(),
@@ -38,6 +40,8 @@ vi.mock('@modelcontextprotocol/ext-apps', () => ({
 
     getHostContext = () => host.context
     getHostCapabilities = () => host.capabilities
+    getHostVersion = () => ({ name: host.name, version: '1' })
+    updateModelContext = host.updateModelContext
     sendMessage = host.sendMessage
     openLink = host.openLink
     requestDisplayMode = host.requestDisplayMode
@@ -55,6 +59,7 @@ const button = (id: string) => document.querySelector<HTMLButtonElement>(`#${id}
 
 beforeEach(() => {
   vi.resetAllMocks()
+  host.name = 'Mock'
   host.capabilities = {}
   host.context = {}
   host.firstResult = undefined
@@ -432,6 +437,109 @@ describe('授权内嵌工作台', () => {
     expect(status().textContent).toContain('重新打开')
     expect(host.readServerResource).not.toHaveBeenCalled()
     expect(input().value).toBe('')
+  })
+
+  it('adds the saved anchor to Antigravity text without sending a message, replaces and clears it', async () => {
+    host.name = 'Antigravity'
+    host.capabilities.updateModelContext = { text: {} }
+    host.capabilities.message = { text: {} }
+    host.updateModelContext.mockResolvedValue({})
+    const port = await openEditor()
+    present(port)
+    await flush()
+    const payload = host.updateModelContext.mock.calls[0][0]
+    expect(JSON.parse(payload.content[0].text.split('\n').at(-1))).toEqual(quote)
+    expect(payload.content[0].text).toContain('《标准草案》')
+    expect(document.querySelector('#quote-panel')!.hasAttribute('hidden')).toBe(true)
+    present(port, { ...quote, selectedText: '替换引用' })
+    await flush()
+    expect(host.updateModelContext.mock.calls[1][0].content[0].text).not.toContain(quote.selectedText)
+    button('remove-quote').click()
+    await flush()
+    expect(host.updateModelContext.mock.calls[2][0]).toEqual({ content: [] })
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('clears a stale native update even if it finishes after a body edit', async () => {
+    host.name = 'Antigravity'
+    host.capabilities.updateModelContext = { text: {} }
+    let finish!: () => void
+    host.updateModelContext.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({}) }))
+      .mockResolvedValue({})
+    const port = await openEditor()
+    present(port)
+    await flush()
+    port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:quote-invalidated' } }))
+    finish()
+    await flush()
+    expect(host.updateModelContext.mock.calls.map(([data]) => data.content.length)).toEqual([1, 0])
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each(['Codex', 'Antigravity'])('uses a modal for an unverified or rejecting host %s', async name => {
+    host.name = name
+    host.capabilities.updateModelContext = { text: {} }
+    host.capabilities.message = { text: {} }
+    host.updateModelContext.mockRejectedValue({ code: -32601 })
+    const port = await openEditor()
+    present(port)
+    await flush()
+    expect(host.updateModelContext).toHaveBeenCalledTimes(name === 'Codex' ? 0 : 1)
+    const dialog = document.querySelector<HTMLDialogElement>('dialog#quote-panel')!
+    expect(dialog.open).toBe(true)
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+    expect(dialog.open).toBe(false)
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('keeps a copy if the attachment and subsequent removal cannot be confirmed', async () => {
+    host.name = 'Antigravity'
+    host.capabilities.updateModelContext = { text: {} }
+    host.capabilities.message = { text: {} }
+    host.updateModelContext.mockRejectedValue(new Error('timeout'))
+    const port = await openEditor()
+    present(port)
+    await flush()
+    expect(host.updateModelContext.mock.calls.map(([data]) => data.content.length)).toEqual([1, 0])
+    expect(document.querySelector<HTMLTextAreaElement>('#quote-copy')!.value).toContain(JSON.stringify(quote))
+    expect(button('send-quote').disabled).toBe(true)
+    expect(host.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('clears attached context when the editor is closed', async () => {
+    host.name = 'Antigravity'
+    host.capabilities.updateModelContext = { text: {} }
+    host.updateModelContext.mockResolvedValue({})
+    const port = await openEditor()
+    present(port)
+    await flush()
+    const done = host.teardown!()
+    const { requestId } = port.postMessage.mock.calls[1][0]
+    port.dispatchEvent(new MessageEvent('message', { data: { type: 'ses:flushed', requestId, result: 'saved' } }))
+    await done
+    expect(host.updateModelContext.mock.calls.map(([data]) => data.content.length)).toEqual([1, 0])
+    expect(frame()).toBeNull()
+  })
+
+  it('does not attach a quote from a superseded revision', async () => {
+    host.name = 'Antigravity'
+    host.capabilities.updateModelContext = { text: {} }
+    const port = await openEditor()
+    present(port, { ...quote, revision: 2 })
+    await flush()
+    expect(host.updateModelContext).not.toHaveBeenCalled()
+    expect(host.sendMessage).not.toHaveBeenCalled()
+    expect(status().textContent).toContain('版本')
+  })
+
+  it('keeps the address available in a dismissible menu without using toolbar space', async () => {
+    await openEditor()
+    expect(document.querySelector('.address')!.hasAttribute('hidden')).toBe(true)
+    button('more').click()
+    expect(button('more').getAttribute('aria-expanded')).toBe('true')
+    expect(input().value).toBe(editorUrl)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(button('more').getAttribute('aria-expanded')).toBe('false')
   })
 
   it('never sends on selection or cancel, separates the instruction and never duplicates a send', async () => {
