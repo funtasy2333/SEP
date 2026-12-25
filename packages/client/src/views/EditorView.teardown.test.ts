@@ -2,7 +2,7 @@
 import { nextTick } from 'vue'
 import { expect, it, vi } from 'vitest'
 import { restore } from '@/mcp-embed/drafts'
-import { mount, dispose, core, persistence, put, session, doc, edit, landscape } from './embeddedEditor.fixture'
+import { mount, dispose, core, persistence, get, put, session, doc, edit, landscape } from './embeddedEditor.fixture'
 
 it('recover after abrupt disposal without overwriting a newer server revision', async () => {
   await mount()
@@ -71,21 +71,46 @@ it('waits for in-flight save, retains newer edits and never saves settings durin
   expect(put.mock.calls[0]![1]).not.toHaveProperty('meta')
 })
 
-it('retains settings typed after a save request started', async () => {
+async function saveSettingsWhileEditing(title: string) {
   await mount()
-  persistence.settingsDraft.value!.titleCn = '已提交'
+  const saved = { ...doc(8), title: '已提交', meta: { ...doc(8).meta, titleCn: '已提交' } }
+  persistence.settingsDraft.value!.titleCn = saved.title
   let finish!: () => void
-  put.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({
-    data: { ...doc(8), title: '已提交', meta: { ...doc(8).meta, titleCn: '已提交' } },
-  }) }))
+  put.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ data: saved }) }))
   const saving = persistence.handleSettingsSave()
   await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1))
-  persistence.settingsDraft.value!.titleCn = '稍后输入'
+  persistence.settingsDraft.value!.titleCn = title
   finish()
   await saving
-  expect(persistence.settingsDraft.value!.titleCn).toBe('稍后输入')
+  expect(persistence.settingsDraft.value!.titleCn).toBe(title)
   expect(persistence.settingsDirty.value).toBe(true)
+  return saved
+}
+
+it.each(['稍后输入', doc(7).meta.titleCn])('retains settings changed to "%s" while saving', async title => {
+  await saveSettingsWhileEditing(title)
   await vi.waitFor(async () => expect(await restore(session.ref)).toMatchObject([
-    { kind: 'settings', baseRevision: 8, payload: { titleCn: '稍后输入' } },
+    { kind: 'settings', baseRevision: 8, payload: { titleCn: title } },
   ]))
+  flushCard()
+  await vi.waitFor(() => expect(session.port.postMessage).toHaveBeenCalledWith({
+    type: 'ses:flushed', requestId: 'abc', result: 'draft',
+  }))
+  expect(put).toHaveBeenCalledTimes(1)
+})
+
+it('recovers settings reverted to the old baseline even without a teardown notification', async () => {
+  const original = doc(7).meta.titleCn
+  const saved = await saveSettingsWhileEditing(original)
+  dispose()
+  get.mockResolvedValueOnce({ data: saved })
+  await mount(saved.revision)
+  expect(persistence.settingsDraft.value!.titleCn).toBe(saved.title)
+  const recover = document.querySelector<HTMLButtonElement>('[data-draft-kind="settings"] [data-restore]')
+  expect(recover).not.toBeNull()
+  recover!.click()
+  await nextTick()
+  expect(persistence.settingsDraft.value!.titleCn).toBe(original)
+  expect(persistence.settingsDirty.value).toBe(true)
+  expect(put).toHaveBeenCalledTimes(1)
 })

@@ -63,8 +63,9 @@ export function useEmbedDrafts(core: StandardEditorCore, p: DocumentPersistence)
     if (core.editor.value) record('body', core.editor.value.getJSON())
   }, { flush: 'sync' })
   watch(p.dirty, dirty => { if (!dirty) record('body', null) }, { flush: 'sync' })
-  watch(p.settingsDraft, draft => {
-    record('settings', p.settingsDirty.value && draft ? JSON.parse(JSON.stringify(draft)) : null)
+  // 在途保存期间若改回原值，保存成功后仅基准变化也会让设置重新变为未保存。
+  watch([p.settingsDraft, p.settingsDirty], ([draft, dirty]) => {
+    record('settings', dirty && draft ? JSON.parse(JSON.stringify(draft)) : null)
   }, { deep: true, flush: 'sync' })
   const unsubscribe = core.onLandscapeDraft(payload => record('landscape', payload))
 
