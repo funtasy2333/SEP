@@ -23,14 +23,14 @@ export function validRevision(revision: unknown): revision is number {
   return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
 }
 
-type FrameTimeout = 'no-hello' | 'opaque' | 'csp' | 'ticket' | 'ready'
+type FrameTimeout = 'no-hello' | 'opaque' | 'ticket' | 'ready'
 
 interface FrameEvents {
   initialTimeout: number
   ticket: (nonce: string) => Promise<unknown>
   waiting: () => void
   ready: (port: MessagePort, revision: number) => void
-  failed: (reason: FrameTimeout | 'identity' | 'authorization') => void
+  failed: (reason: FrameTimeout | 'csp' | 'identity' | 'authorization') => void
 }
 
 export function startFrame(container: HTMLElement, url: URL, view: ViewResult, events: FrameEvents) {
@@ -47,7 +47,8 @@ export function startFrame(container: HTMLElement, url: URL, view: ViewResult, e
   function blocked(event: SecurityPolicyViolationEvent) {
     if (event.disposition !== 'enforce' || event.effectiveDirective !== 'frame-src' ||
         !URL.canParse(event.blockedURI) || new URL(event.blockedURI).origin !== url.origin) return
-    if (awaiting === 'no-hello') awaiting = 'csp'
+    // 明确阻止时无需等待握手超时。迟到的事件不能卸载已连接或正在授权的编辑器。
+    if (awaiting === 'no-hello') fail('csp')
   }
 
   function reset() {

@@ -47,7 +47,7 @@ try {
       document.body.append(frame)
     }, { html, width })
     const card = page.frameLocator('iframe')
-    await card.getByText('宿主策略阻止嵌入编辑器').waitFor()
+    await card.getByText('宿主策略阻止嵌入编辑器').waitFor({ timeout: 3000 })
     const paragraph = card.getByText(width === 400 ? '后续段落40' : '设备宜在室内使用。', { exact: true })
     await paragraph.waitFor()
     await paragraph.scrollIntoViewIfNeeded()

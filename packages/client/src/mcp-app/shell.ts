@@ -305,7 +305,7 @@ export async function mountShell(): Promise<void> {
         const messages = {
           'no-hello': '编辑器未响应',
           opaque: '编辑器来源无法验证',
-          csp: '宿主策略阻止嵌入编辑器',
+          csp: '宿主策略阻止嵌入编辑器，请从对话中的工作台链接编辑。',
           ticket: '获取编辑授权超时',
           ready: '编辑器未完成初始化',
           authorization: '编辑器授权失败',

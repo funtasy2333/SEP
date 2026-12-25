@@ -831,10 +831,28 @@ describe('授权内嵌工作台', () => {
     }))
     if (stage === 'ticket') host.readServerResource.mockImplementationOnce(() => new Promise(() => {}))
     if (stage === 'ready' || stage === 'ticket') sendHello()
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(stage === 'csp' ? 0 : 5000)
+    if (stage === 'csp') expect(status().textContent).toContain('工作台链接')
     expect(status().textContent).toContain(reason)
     expect(frame()).toBeNull()
     if (stage !== 'ready') expect(postMessage).not.toHaveBeenCalled()
+  })
+
+  it('ignores report-only or unrelated frame violations and preserves the active editor', async () => {
+    await mountShell()
+    await flush()
+    const block = (disposition: string, blockedURI: string) => document.dispatchEvent(Object.assign(
+      new Event('securitypolicyviolation'), { disposition, effectiveDirective: 'frame-src', blockedURI },
+    ))
+    block('report', editorUrl)
+    block('enforce', 'https://example.org/')
+    sendHello()
+    await flush()
+    ports[0].onmessage!(new MessageEvent('message', { data: { type: 'ses:ready', ...ref, revision: 3 } }))
+    block('enforce', editorUrl)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(frame()?.hidden).toBe(false)
+    expect(ports[0].close).not.toHaveBeenCalled()
   })
 
   it('drops a ticket that arrives after the handshake deadline', async () => {
