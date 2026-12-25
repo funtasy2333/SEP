@@ -94,14 +94,17 @@ export async function mountShell(): Promise<void> {
       <section id="preview-section" aria-label="只读预览" hidden>
         <p id="preview-status" aria-live="polite"></p>
         <div id="preview-blocks"></div>
+        <button type="button" id="next-preview" hidden>下一页</button>
+      </section>
+      <div id="quote-bar">
+        <span class="quote-hint">选中文字，添加到对话</span>
         <button type="button" id="quote-preview" hidden>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4" aria-hidden="true">
             <path d="M5 11.5H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2H9l-4 3zM6 6.8h4M8 4.8v4"/>
           </svg>
           添加到对话
         </button>
-        <button type="button" id="next-preview" hidden>下一页</button>
-      </section>
+      </div>
     </main>`
 
   const root = document.documentElement
@@ -272,14 +275,18 @@ export async function mountShell(): Promise<void> {
     change({ type: 'connect' })
     const { attempt } = state
     status.textContent = '正在核对文档身份…'
-    deadline = window.setTimeout(() => fallback(attempt, '编辑器连接超时，已切换到只读预览。'), 5000)
+    const expires = Date.now() + 5000
+    deadline = window.setTimeout(() => fallback(attempt, '核对文档身份超时'), 5000)
     const data = await checkIdentity(view, attempt)
     if (view !== currentView || attempt !== state.attempt) return
     if (!data) return fallback(attempt)
     showRevision(data.revision!)
     urlInput.value = view.editorUrl
     if (data.archivedAt !== null) return fallback(attempt, '文档已归档，仅支持只读预览。')
+    // 首次连接的身份检查和内嵌握手共用五秒，避免外层定时器盖掉具体的失败原因。
+    window.clearTimeout(deadline)
     disposeFrame = startFrame(document.querySelector('main')!, url, view, {
+      initialTimeout: Math.max(0, expires - Date.now()),
       ticket: nonce => session(view, nonce),
       waiting: () => {
         editorPort = undefined
@@ -295,7 +302,15 @@ export async function mountShell(): Promise<void> {
       },
       failed: reason => {
         if (reason === 'identity') return invalidateView()
-        fallback(state.attempt, reason === 'timeout' ? '编辑器连接超时，已切换到只读预览。' : '编辑器授权失败，已切换到只读预览。')
+        const messages = {
+          'no-hello': '编辑器未响应',
+          opaque: '编辑器来源无法验证',
+          csp: '宿主策略阻止嵌入编辑器',
+          ticket: '获取编辑授权超时',
+          ready: '编辑器未完成初始化',
+          authorization: '编辑器授权失败',
+        }
+        fallback(state.attempt, messages[reason])
       },
     })
   }
@@ -492,13 +507,15 @@ export async function mountShell(): Promise<void> {
           (result.next !== undefined && typeof result.next !== 'string')) throw new Error('Invalid preview result')
       if (!sameDocument(view, result)) return invalidateView()
       renderPreview(previewBlocks, result)
+      if (cursor) previewBlocks.scrollTop = 0
       if (page && page.revision !== result.revision) quotes.invalidate()
       page = result
       showRevision(page.revision)
       nextButton.hidden = !page.next
       quotePreview.hidden = true
       const source = channel === 'app-tool' ? '通过 App 专用工具读取' : '通过 MCP 资源读取'
-      previewStatus.textContent = `只读预览 · ${source} · 版本 ${page.revision}${page.blocks.length ? '' : ' · 暂无正文'}`
+      previewStatus.title = source
+      previewStatus.textContent = page.blocks.length ? '只读预览' : '只读预览 · 暂无正文'
     } catch (error) {
       if (active() && !handleFailure(error)) previewStatus.textContent = '无法刷新只读预览，可重试或打开工作台。'
     } finally {
@@ -515,7 +532,7 @@ export async function mountShell(): Promise<void> {
   }
   previewButton.onclick = () => {
     if (state.mode === 'preview') void loadPreview()
-    else fallback(state.attempt, '只读预览')
+    else fallback(state.attempt, '已切换为预览')
   }
   nextButton.onclick = () => { if (page?.next) void loadPreview(page.next) }
 
@@ -543,7 +560,8 @@ export async function mountShell(): Promise<void> {
     try {
       const result = await app.requestDisplayMode({ mode: requested })
       mode = result.mode
-      status.textContent = mode === requested ? '' : '宿主未切换显示模式。'
+      if (mode !== requested) status.textContent = '宿主未切换显示模式。'
+      else if (status.textContent === '宿主未切换显示模式。') status.textContent = ''
     } catch {
       status.textContent = '宿主未切换显示模式。'
     } finally {

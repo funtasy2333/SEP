@@ -82,7 +82,8 @@ describe('SES 文档外壳', () => {
     await vi.waitFor(() => expect(section.textContent).toContain(text))
 
     expect(section.querySelector('script')).toBeNull()
-    expect(section.textContent).toContain('通过 App 专用工具读取')
+    expect(section.textContent).toContain('只读预览')
+    expect(document.querySelector('#preview-status')!.getAttribute('title')).toContain('通过 App 专用工具读取')
     expect(host.callServerTool).toHaveBeenCalledExactlyOnceWith({
       name: 'read_document_preview', arguments: { documentId: view.documentId, uid: view.uid },
     }, { timeout: 5000 })
@@ -813,6 +814,27 @@ describe('授权内嵌工作台', () => {
     ports[1].onmessage!(new MessageEvent('message', { data: { type: 'ses:error' } }))
     expect(frame()).toBeNull()
     expect(ports[1].close).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['no-hello', '编辑器未响应'],
+    ['opaque', '编辑器来源无法验证'],
+    ['csp', '宿主策略阻止嵌入编辑器'],
+    ['ticket', '获取编辑授权超时'],
+    ['ready', '编辑器未完成初始化'],
+  ])('distinguishes %s on fallback without exposing a ticket', async (stage, reason) => {
+    await mountShell()
+    await flush()
+    if (stage === 'opaque') sendHello(child, 'null')
+    if (stage === 'csp') document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), {
+      disposition: 'enforce', effectiveDirective: 'frame-src', blockedURI: editorUrl,
+    }))
+    if (stage === 'ticket') host.readServerResource.mockImplementationOnce(() => new Promise(() => {}))
+    if (stage === 'ready' || stage === 'ticket') sendHello()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(status().textContent).toContain(reason)
+    expect(frame()).toBeNull()
+    if (stage !== 'ready') expect(postMessage).not.toHaveBeenCalled()
   })
 
   it('drops a ticket that arrives after the handshake deadline', async () => {

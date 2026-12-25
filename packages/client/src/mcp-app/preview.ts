@@ -2,11 +2,20 @@ import type { Preview, Quote } from '@ses/shared'
 
 export function renderPreview(root: HTMLElement, page: Preview): void {
   const content = document.createDocumentFragment()
+  let previousLabel: string | undefined
   for (const block of page.blocks) {
     if (!block || typeof block.text !== 'string') throw new Error('Invalid preview block')
     const paragraph = document.createElement('p')
     if (typeof block.nodeId === 'string') paragraph.dataset.nodeId = block.nodeId
-    if (typeof block.clauseLabel === 'string') paragraph.dataset.clauseLabel = block.clauseLabel
+    const label = typeof block.clauseLabel === 'string' ? block.clauseLabel : undefined
+    if (label) paragraph.dataset.clauseLabel = label
+    // 预览没有标题类型。仅为每组首段补显示编号，保留每段的原文、选区偏移和定位信息。
+    if (label && label !== previousLabel) {
+      const text = block.text.trim()
+      if (!text.startsWith(label) || !/^(?:\s|$)/.test(text.slice(label.length))) paragraph.dataset.number = label
+      if (text.length <= 40 && !/[。！？；\n]/.test(text)) paragraph.className = 'preview-heading'
+    }
+    previousLabel = label
     paragraph.textContent = block.text
     content.append(paragraph)
   }

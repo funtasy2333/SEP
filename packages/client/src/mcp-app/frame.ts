@@ -23,11 +23,14 @@ export function validRevision(revision: unknown): revision is number {
   return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
 }
 
+type FrameTimeout = 'no-hello' | 'opaque' | 'csp' | 'ticket' | 'ready'
+
 interface FrameEvents {
+  initialTimeout: number
   ticket: (nonce: string) => Promise<unknown>
   waiting: () => void
   ready: (port: MessagePort, revision: number) => void
-  failed: (reason: 'timeout' | 'identity' | 'authorization') => void
+  failed: (reason: FrameTimeout | 'identity' | 'authorization') => void
 }
 
 export function startFrame(container: HTMLElement, url: URL, view: ViewResult, events: FrameEvents) {
@@ -39,6 +42,13 @@ export function startFrame(container: HTMLElement, url: URL, view: ViewResult, e
   let port: MessagePort | undefined
   let timeout: number
   let disposed = false
+  let awaiting: FrameTimeout = 'no-hello'
+
+  function blocked(event: SecurityPolicyViolationEvent) {
+    if (event.disposition !== 'enforce' || event.effectiveDirective !== 'frame-src' ||
+        !URL.canParse(event.blockedURI) || new URL(event.blockedURI).origin !== url.origin) return
+    if (awaiting === 'no-hello') awaiting = 'csp'
+  }
 
   function reset() {
     generation++
@@ -56,6 +66,7 @@ export function startFrame(container: HTMLElement, url: URL, view: ViewResult, e
     disposed = true
     reset()
     window.removeEventListener('message', hello)
+    document.removeEventListener('securitypolicyviolation', blocked)
     frame.onload = null
     frame.remove()
   }
@@ -66,20 +77,26 @@ export function startFrame(container: HTMLElement, url: URL, view: ViewResult, e
     events.failed(reason)
   }
 
-  function waitForHello() {
+  function waitForHello(duration = 5000) {
     reset()
+    awaiting = 'no-hello'
     frame.hidden = true
     events.waiting()
-    timeout = window.setTimeout(() => fail('timeout'), 5000)
+    timeout = window.setTimeout(() => fail(awaiting), duration)
   }
 
   async function hello(event: MessageEvent) {
     const child = frame.contentWindow
-    if (disposed || pending || !child || event.source !== child || event.origin !== url.origin ||
+    if (disposed || pending || !child || event.source !== child ||
         event.data?.type !== 'ses:hello') return
+    if (event.origin !== url.origin) {
+      if (event.origin === 'null') awaiting = 'opaque'
+      return
+    }
     const nonce = event.data.nonce
     if (typeof nonce !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return
     pending = true
+    awaiting = 'ticket'
     const attempt = generation
     try {
       const data = await events.ticket(nonce) as Partial<ViewTicket> | undefined
@@ -105,6 +122,7 @@ export function startFrame(container: HTMLElement, url: URL, view: ViewResult, e
         frame.hidden = false
         events.ready(port1, data.revision)
       }
+      awaiting = 'ready'
       child.postMessage({ type: 'ses:init', nonce }, url.origin, [port2])
       port1.postMessage({ type: 'ses:ticket', ticket })
     } catch {
@@ -119,7 +137,8 @@ export function startFrame(container: HTMLElement, url: URL, view: ViewResult, e
     loaded = true
   }
   window.addEventListener('message', hello)
-  waitForHello()
+  document.addEventListener('securitypolicyviolation', blocked)
+  waitForHello(events.initialTimeout)
   frame.src = url.href
   container.append(frame)
   return dispose

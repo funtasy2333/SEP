@@ -27,7 +27,7 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
   note.hidden = true
   note.setAttribute('role', 'status')
   note.innerHTML = '<span>已添加到输入框</span><button type="button">撤销</button>'
-  document.querySelector('#preview-section')!.after(note)
+  document.querySelector('#quote-bar')!.append(note)
   let timer: number | undefined
   let generation = 0
   let pending = false
@@ -63,7 +63,7 @@ export function createNativeQuote(app: App, status: HTMLElement, current: () => 
   }
 
   remove.onclick = note.querySelector('button')!.onclick = () => {
-    document.querySelector<HTMLElement>('#more')?.focus()
+    document.querySelector<HTMLElement>('#more')?.focus({ preventScroll: true })
     void clear()
   }
 

@@ -69,15 +69,66 @@ button:disabled { opacity: .55; }
   border: 0;
 }
 
-#preview-section { padding: 0 16px 20px; }
-#preview-status { font-size: 12px; color: var(--muted); }
-#preview-blocks p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
-#preview-blocks p[data-clause-label]::before {
-  content: attr(data-clause-label); margin-right: .7em; color: var(--accent); font-size: .9em;
+/* 只读预览中仅稿纸滚动。工具、状态与引用操作保持可见。 */
+.shell:has(#preview-section:not([hidden])) {
+  display: grid; grid-template-columns: fit-content(36%) minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(110px, 1fr) auto auto;
+  max-block-size: var(--container-height, 720px);
+  background: var(--surface);
 }
+.shell:has(#preview-section:not([hidden])) header {
+  grid-column: 1 / -1; grid-row: 1; background: var(--paper);
+}
+#preview-section { display: contents; }
+#preview-status {
+  grid-column: 1; grid-row: 2; align-self: center; margin: 8px 0 8px 12px;
+  font-size: 12px; font-weight: 600; color: var(--ink);
+}
+.shell:has(#preview-section:not([hidden])) > p[role=status] {
+  grid-column: 2; grid-row: 2; align-self: center; margin: 6px 8px; font-size: 12px; overflow-wrap: anywhere;
+}
+#fallback-actions:has(~ #preview-section:not([hidden])) {
+  grid-column: 3; grid-row: 2; align-self: center; justify-content: end;
+  gap: 4px; padding: 6px 8px 6px 0;
+}
+#fallback-actions:has(~ #preview-section:not([hidden])) button {
+  margin: 0; padding: 4px 7px; font-size: 12px; min-height: 28px; background: var(--paper);
+}
+#fallback-actions:has(~ #preview-section:not([hidden])) button:enabled:hover { border-color: var(--muted); }
+#preview-blocks {
+  grid-column: 1 / -1; grid-row: 3; overflow: auto; margin: 0 8px;
+  padding: clamp(16px, 5vw, 40px) clamp(16px, 6vw, 56px);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--paper);
+  font: 16px/1.85 "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", serif;
+}
+#preview-blocks p {
+  margin: 0 auto; max-inline-size: 42em; white-space: pre-wrap; overflow-wrap: anywhere; text-indent: 2em;
+}
+#preview-blocks p + p { margin-top: .45em; }
+#preview-blocks p[data-number], #preview-blocks .preview-heading { text-indent: 0; }
+#preview-blocks p[data-number]::before {
+  content: attr(data-number); margin-inline-end: 1em; font: 600 16px/1.5 var(--font-sans, system-ui, sans-serif);
+}
+#preview-blocks .preview-heading {
+  font-family: var(--font-sans, system-ui, sans-serif); font-weight: 600;
+}
+#preview-blocks p + .preview-heading { margin-top: 1.25em; }
+#next-preview { grid-column: 1 / -1; grid-row: 4; justify-self: center; margin: 6px auto 0; }
+#preview-section[hidden] + #quote-bar { display: contents; }
+#preview-section[hidden] + #quote-bar .quote-hint { display: none; }
+/* 提示、选择按钮、附加结果使用同一行，切换时不可改变卡片测量高度。 */
+#preview-section:not([hidden]) + #quote-bar {
+  grid-column: 1 / -1; grid-row: 5; display: flex; align-items: center; justify-content: center;
+  position: sticky; bottom: 0; height: 52px; background: var(--surface); user-select: none;
+}
+.quote-hint { color: var(--muted); font-size: 12px; }
+#quote-bar:has(> :not(.quote-hint, [hidden])) .quote-hint,
+#quote-preview:not([hidden]) ~ .attachment-note { display: none; }
 #quote-preview {
-  position: sticky; bottom: 12px; margin: 0 auto; padding: 8px 14px; border-radius: 12px;
-  box-shadow: 0 2px 4px #10132114, 0 6px 18px #10132126;
+  padding: 7px 14px; border-radius: 12px; box-shadow: 0 2px 4px #10132114, 0 4px 12px #10132114;
+}
+@media (max-width: 360px) {
+  #fallback-actions:has(~ #preview-section:not([hidden])) { flex-direction: column; align-items: stretch; }
 }
 #quote-panel {
   width: min(440px, calc(100vw - 24px));
@@ -124,10 +175,9 @@ button:disabled { opacity: .55; }
   width: max-content; max-width: calc(100% - 16px); padding: 4px 6px 4px 14px; border-radius: 12px; gap: 8px;
   color: var(--paper); background: var(--ink); font-size: 13px; box-shadow: 0 2px 4px #10132114, 0 6px 18px #10132126;
 }
-#preview-section:not([hidden]) + .attachment-note {
-  position: sticky; bottom: 12px; left: auto; transform: none; margin: 0 auto 12px;
+#preview-section:not([hidden]) + #quote-bar .attachment-note {
+  position: static; transform: none; box-shadow: 0 2px 4px #10132114, 0 4px 12px #10132114;
 }
-#preview-section:has(#quote-preview:not([hidden])) + .attachment-note { display: none; }
 .attachment-note span { display: flex; align-items: center; gap: 8px; }
 .attachment-note span::before {
   content: ""; width: 5px; height: 10px; flex: none; border: solid currentColor;
