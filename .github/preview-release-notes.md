@@ -1,9 +1,8 @@
-SES 标准化文件编辑系统 0.4.1 预览版。
+SES 标准化文件编辑系统 0.4.2 预览版。
 
-## 本版更新（相对 0.4.0 Preview）
+## 本版更新（相对 0.4.1 Preview）
 
-- **固定解压目录**。Windows、macOS Apple Silicon 和 macOS 通用源码包的顶层文件夹统一为 `SES`，压缩包文件名仍包含版本号和平台，方便识别及覆盖更新。
-- **Word 终结线**。改用 DrawingML 矢量直线，避免 Word 将段落边框显示为 1.5 磅。横排和竖排均固定长 4.14 厘米、粗 1.25 磅，版心居中，保留 25 磅间隔。[#161](https://github.com/funtasy2333/SEP/pull/161)
+- **终结线排版**。Word 导出和 HTML 打印版中的终结线粗细由 1.25 磅改回 1 磅，保留横竖排统一的 4.14 厘米线长与 25 磅上方间隔。[#170](https://github.com/funtasy2333/SEP/pull/170)
 
 ## 应用内升级与退出
 
@@ -14,9 +13,9 @@ SES 标准化文件编辑系统 0.4.1 预览版。
 
 ## 下载与启动
 
-- **Windows 10/11（64 位 x64，自包含）**：下载 `SES-0.4.1-preview-windows.zip`，完整解压后双击 `启动SES.cmd` 即可离线启动；双击 `退出SES.cmd` 退出。
-- **macOS（Apple Silicon arm64，自包含）**：下载 `SES-0.4.1-preview-macos-arm64.zip`，完整解压后双击 `启动SES.command` 即可离线启动；双击 `退出SES.command` 退出。
-- **macOS（通用源码包 / Intel）**：下载 `SES-0.4.1-preview-macos.zip`，安装 Node.js >=20.19.0、pnpm >=9 后完整解压并双击 `启动SES.command`（首次启动联网安装依赖并构建）。
+- **Windows 10/11（64 位 x64，自包含）**：下载 `SES-0.4.2-preview-windows.zip`，完整解压后双击 `启动SES.cmd` 即可离线启动；双击 `退出SES.cmd` 退出。
+- **macOS（Apple Silicon arm64，自包含）**：下载 `SES-0.4.2-preview-macos-arm64.zip`，完整解压后双击 `启动SES.command` 即可离线启动；双击 `退出SES.command` 退出。
+- **macOS（通用源码包 / Intel）**：下载 `SES-0.4.2-preview-macos.zip`，安装 Node.js >=20.19.0、pnpm >=9 后完整解压并双击 `启动SES.command`（首次启动联网安装依赖并构建）。
 
 三个 ZIP 包解压后都只有一个 `SES` 文件夹。手动更新前请退出 SES 并备份旧目录。若旧目录名带版本号，可先将其改为 `SES`，再将同平台、同类型的新包解压到它的上一级目录。选择合并文件夹并覆盖同名程序文件，保留 `packages/server/data/`。如果解压工具只提供整目录替换，请改用应用内升级，避免丢失文档。更名后可在「设置」中重建快捷方式。
 
