@@ -1,3 +1,4 @@
+import { isEmbedded } from '@/mcp-embed/handshake'
 import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import type { Editor } from '@tiptap/core'
@@ -388,7 +389,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       // 补上「读取文档」与「订阅生效」之间可能错过的修改。连接失败不影响编辑。
       startChangeSync()
       noteLegacyUntitledClauses(legacyUntitledClauses)
-      if (needsNodeIdPersistence && !writeLocked.value) {
+      if (needsNodeIdPersistence && !writeLocked.value && !isEmbedded()) {
         // The NodeId plugin has already normalized the live editor state. Persist
         // that exact document now so a cold reopen does not generate new anchors.
         scheduleAutoSave()
@@ -396,7 +397,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       }
     } catch {
       ElMessage.error('文档加载失败')
-      router.push('/')
+      if (!isEmbedded()) router.push('/')
     } finally {
       loading.value = false
     }
@@ -407,7 +408,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     stopChangeSync()
     clearAutoSaveTimer()
     // 冲突状态下内容已无法写回服务端（会得到同样的 409），离开前已由路由守卫确认放弃。
-    if (dirty.value && !isImportingXml() && !saveConflict.value && !documentUnavailable.value && !writeLocked.value && editor.value && store.currentDocument) {
+    if (!isEmbedded() && dirty.value && !isImportingXml() && !saveConflict.value && !documentUnavailable.value && !writeLocked.value && editor.value && store.currentDocument) {
       const content = synchronizeCoverMetadata(editor.value.getJSON(), store.currentDocument.meta)
       const currentId = store.currentDocument.id
       const baseRevision = store.currentDocument.revision
@@ -605,7 +606,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       conflictDialogVisible.value = false
       ElMessage.success('已载入最新内容')
       // 与首次打开一致：规范化补出的 nodeId 需要立即持久化，冲突已解除，自动保存恢复。
-      if (needsNodeIdPersistence && !writeLocked.value) scheduleAutoSave()
+      if (needsNodeIdPersistence && !writeLocked.value && !isEmbedded()) scheduleAutoSave()
       noteLegacyUntitledClauses(legacyUntitledClauses)
     } catch (error) {
       ElMessage.error(`重新加载失败，本页内容保持不变${error instanceof Error ? `：${error.message}` : ''}`)
@@ -828,7 +829,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     lastSaved.value = latest.updatedAt ? new Date(latest.updatedAt).toLocaleTimeString('zh-CN') : ''
     ElMessage.info({ message: externalUpdateNotice(cause), grouping: true })
     // 与首次打开一致：规范化补出的 nodeId 需要持久化。
-    if (needsNodeIdPersistence && !writeLocked.value) scheduleAutoSave()
+    if (needsNodeIdPersistence && !writeLocked.value && !isEmbedded()) scheduleAutoSave()
     noteLegacyUntitledClauses(legacyUntitledClauses)
     return true
   }
@@ -959,7 +960,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
 
   /** 旧稿的无题条（条文放在 clauseTitle）已由编辑器规范化为 IR 模型：需要持久化，并告知用户。 */
   function noteLegacyUntitledClauses(count: number) {
-    if (count <= 0) return
+    if (count <= 0 || isEmbedded()) return
     scheduleAutoSave()
     ElMessage.info(`已将 ${count} 处无题条的条文移入正文段`)
   }

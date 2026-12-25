@@ -1,3 +1,4 @@
+import { authorizeEmbed, getEmbedSession, isEmbedded } from './mcp-embed/handshake'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
@@ -17,10 +18,27 @@ import './styles/element-overrides.css'
 import './styles/app.css'
 import './styles/standard-nodes.css'
 
-const app = createApp(App)
+async function start() {
+  if (isEmbedded()) {
+    try {
+      const ref = await authorizeEmbed(new URL(window.location.href))
+      if (getEmbedSession()?.ref !== ref) return
+    } catch {
+      document.querySelector('#app')!.textContent = '内嵌授权失败，请重新打开文档。'
+      return
+    }
+  }
+  const app = createApp(App)
+  app.use(createPinia())
+  app.use(router)
+  app.use(ElementPlus, { locale: zhCn })
+  app.mount('#app')
+  if (isEmbedded()) {
+    window.addEventListener('pagehide', () => app.unmount(), { once: true })
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) window.location.reload()
+    })
+  }
+}
 
-app.use(createPinia())
-app.use(router)
-app.use(ElementPlus, { locale: zhCn })
-
-app.mount('#app')
+void start()

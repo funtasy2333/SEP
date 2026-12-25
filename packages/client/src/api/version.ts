@@ -1,3 +1,4 @@
+import { embedHeaders, requireWorkbench } from '@/mcp-embed/handshake'
 import axios from 'axios'
 
 const api = axios.create({
@@ -41,14 +42,19 @@ export interface CreateVersionData {
 export const versionApi = {
   /** 获取文档的所有版本 */
   listByDocument(documentId: number) {
+    const headers = embedHeaders(documentId)
+    if (headers) return api.get<VersionData[]>(`/versions/document/${documentId}`, { headers })
     return api.get<VersionData[]>(`/versions/document/${documentId}`)
   },
   /** 获取单个版本详情 */
   get(id: number) {
+    const headers = embedHeaders()
+    if (headers) return api.get<VersionData>(`/versions/${id}`, { headers })
     return api.get<VersionData>(`/versions/${id}`)
   },
   /** 创建新版本 */
   create(data: CreateVersionData) {
+    requireWorkbench()
     return api.post<VersionData>('/versions', data)
   },
 }

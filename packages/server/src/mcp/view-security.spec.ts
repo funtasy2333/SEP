@@ -84,6 +84,63 @@ describe('T04 view security', () => {
       .send(ticket);
   }
 
+  it('restricts status and private handshake tickets to active App sessions', async () => {
+    const ref = await create('仅供编辑器显示');
+    const name = 'read_view_session';
+    const definition = (await mcp.client.listTools()).tools.find(
+      (t) => t.name === name,
+    );
+    expect(definition?._meta?.ui).toEqual({ visibility: ['app'] });
+    const status = await mcp.client.callTool({ name, arguments: ref });
+    expect(status.structuredContent).toEqual(
+      await read(`ses://status/${ref.documentId}/${ref.uid}`),
+    );
+    expect(JSON.stringify(status)).not.toMatch(/viewToken|仅供编辑器显示/);
+    for (const args of [
+      { ...ref, uid: 'other', nonce },
+      { ...ref, nonce: 'invalid' },
+      { ...ref, unexpected: true },
+    ]) {
+      const failure = await mcp.client.callTool({ name, arguments: args });
+      expect(failure.isError).toBe(true);
+      expect(failure._meta).toBeUndefined();
+    }
+    const issueInApp = async () => {
+      const result = await mcp.client.callTool({
+        name,
+        arguments: { ...ref, nonce },
+      });
+      const ticket = (result._meta as { viewTicket: ViewTicket }).viewTicket;
+      expect(ticket).toMatchObject({
+        ...ref,
+        nonce,
+        viewToken: expect.any(String),
+      });
+      const visible = JSON.stringify([
+        result.content,
+        result.structuredContent,
+      ]);
+      expect(visible).not.toContain(ticket.viewToken);
+      expect(visible).not.toContain(nonce);
+      return ticket;
+    };
+    const ticket = await issueInApp();
+    await consume(ticket).expect(200);
+    await consume(ticket).expect(403);
+    const legacy = await connectMcp(t);
+    try {
+      expect(
+        (await legacy.client.callTool({ name, arguments: { ...ref, nonce } }))
+          .isError,
+      ).toBe(true);
+    } finally {
+      await legacy.close();
+    }
+    const revoked = await issueInApp();
+    await mcp.transport.terminateSession();
+    await consume(revoked).expect(403);
+  });
+
   it('reject stale identity, expired or replayed tickets', async () => {
     const ref = await create('正文');
     const valid = await issue(ref);

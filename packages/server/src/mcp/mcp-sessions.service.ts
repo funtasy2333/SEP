@@ -33,6 +33,7 @@ import {
   UI_EXTENSION,
   VIEW_MIME_TYPE,
   VIEW_PREVIEW_TOOL,
+  VIEW_SESSION_TOOL,
   ViewResourcesService,
 } from './view-resources';
 import { ViewTicketsService } from './view-tickets.service';
@@ -114,7 +115,10 @@ function containsDynamicViewRequest(body: unknown): boolean {
     }
     if (message.method === 'tools/call') {
       const parsed = CallToolRequestSchema.safeParse(message);
-      return parsed.success && parsed.data.params.name === VIEW_PREVIEW_TOOL;
+      return (
+        parsed.success &&
+        [VIEW_PREVIEW_TOOL, VIEW_SESSION_TOOL].includes(parsed.data.params.name)
+      );
     }
     return false;
   });
@@ -284,9 +288,18 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
       );
     }
     server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
-      if (request.params.name === VIEW_PREVIEW_TOOL && hasView) {
+      if (
+        hasView &&
+        [VIEW_PREVIEW_TOOL, VIEW_SESSION_TOOL].includes(request.params.name)
+      ) {
         if (!active())
           return errorResult({ status: 403, message: 'MCP 会话尚未就绪' });
+        if (request.params.name === VIEW_SESSION_TOOL)
+          return this.views.callSession(
+            request.params.arguments,
+            session.id!,
+            active,
+          );
         return this.views.callPreview(request.params.arguments);
       }
       return this.tools.call(request.params.name, request.params.arguments, {

@@ -3,11 +3,11 @@
     <!-- =====================  TOP NAV：文档级操作  ===================== -->
     <header class="ed-nav">
       <div class="nav-l">
-        <a class="ses-brand" @click.prevent="goHome" href="#" title="返回标准库">
+        <a v-if="!embedded" class="ses-brand" @click.prevent="goHome" href="#" title="返回标准库">
           <SesLogo />
           <span class="ses-brand-label">标准编辑器</span>
         </a>
-        <div class="brand-sep" />
+        <div v-if="!embedded" class="brand-sep" />
         <div
           class="doc-crumb"
           role="button"
@@ -90,7 +90,7 @@
           </button>
         </div>
 
-        <el-button type="primary" aria-label="导出" :disabled="archiving" @click="handleExport">
+        <el-button v-if="!embedded" type="primary" aria-label="导出" :disabled="archiving" @click="handleExport">
           <el-icon><Download /></el-icon>
           <span>导出</span>
         </el-button>
@@ -99,10 +99,10 @@
 
     <div v-if="isArchived" class="unavailable-banner" role="status">
       <span>已归档 · 只读 <template v-if="archiveTime">（{{ new Date(archiveTime).toLocaleString('zh-CN') }}）</template></span>
-      <el-button size="small" :disabled="archiving || pendingArchiveRead" @click="handleUnarchive">取消归档并编辑</el-button>
-      <el-button size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button>
+      <el-button v-if="!embedded" size="small" :disabled="archiving || pendingArchiveRead" @click="handleUnarchive">取消归档并编辑</el-button>
+      <el-button v-if="!embedded" size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button>
     </div>
-    <div v-if="parkedArchiveDraft && !isArchived" class="unavailable-banner" role="status">草稿已保留，请处理冲突后继续编辑。<el-button size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button></div>
+    <div v-if="parkedArchiveDraft && !isArchived" class="unavailable-banner" role="status">草稿已保留，请处理冲突后继续编辑。<el-button v-if="!embedded" size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button></div>
     <!-- 保存冲突：关闭对话框后仍保留，避免误以为已保存 -->
     <div v-if="saveConflict" class="conflict-banner" role="alert" aria-label="保存冲突提示">
       <el-icon class="conflict-banner-icon"><WarningFilled /></el-icon>
@@ -112,8 +112,8 @@
 
     <div v-if="documentUnavailable" class="unavailable-banner" role="alert" aria-label="文档已不可用">
       <el-icon class="conflict-banner-icon"><WarningFilled /></el-icon>
-      <span class="conflict-banner-text">{{ unavailableMessage }} 本页未保存内容仍保留；返回标准库并重新打开后才能继续编辑。</span>
-      <el-button size="small" type="danger" plain @click="goHome">返回标准库</el-button>
+      <span class="conflict-banner-text">{{ unavailableMessage }} 本页未保存内容仍保留{{ embedded ? '，请重新打开文档。' : '；返回标准库并重新打开后才能继续编辑。' }}</span>
+      <el-button v-if="!embedded" size="small" type="danger" plain @click="goHome">返回标准库</el-button>
     </div>
 
     <!-- =====================  EDIT TAB  ===================== -->
@@ -128,7 +128,7 @@
                 :get-content="getEditorContent"
                 :get-doc="getEditorDoc"
                 :set-content="setEditorContent"
-                :read-only="documentUnavailable || writeLocked"
+                :read-only="embedded || documentUnavailable || writeLocked"
                 @close="showVersionPanel = false"
                 @conflict="handleVersionConflict"
               />
@@ -315,11 +315,12 @@
       <p v-if="conflictDetail" class="conflict-detail">{{ conflictDetail }}</p>
       <ul class="conflict-options">
         <li><strong>重新加载</strong>：放弃本页尚未保存的修改，载入服务端的最新内容后继续编辑。</li>
-        <li><strong>另存为副本</strong>：把本页当前内容保存为一份新文档，原文档保持服务端现有内容不变。</li>
+        <li v-if="!embedded"><strong>另存为副本</strong>：把本页当前内容保存为一份新文档，原文档保持服务端现有内容不变。</li>
       </ul>
       <template #footer>
         <el-button :disabled="resolvingConflict !== null" @click="conflictDialogVisible = false">稍后处理</el-button>
         <el-button
+          v-if="!embedded"
           :loading="resolvingConflict === 'copy'"
           :disabled="resolvingConflict === 'reload'"
           @click="handleConflictSaveAsCopy"
@@ -339,7 +340,8 @@
 <script setup lang="ts">
 import { createDefaultDocumentContent } from '@/utils/newDocument'
 import { externalConflictBanner, externalConflictTitle } from '@/utils/externalChange'
-import { ref, computed, onBeforeUnmount } from 'vue'
+import { closeEmbed, getEmbedSession, isEmbedded } from '@/mcp-embed/handshake'
+import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Clock, Download, WarningFilled, Upload, CircleCheck, QuestionFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -360,6 +362,7 @@ import { createDocumentValidationExtension } from '@/extensions/plugins/document
 import { useDocumentValidation } from '@/composables/useDocumentValidation'
 import { PDF_EXPORT_ENABLED, type PMJsonNode } from '@ses/shared'
 
+const embedded = isEmbedded()
 const route = useRoute()
 const router = useRouter()
 const store = useDocumentStore()
@@ -433,6 +436,40 @@ const {
   resyncArchivedConflict,
   handleUnarchive,
 } = documentPersistence
+
+if (embedded) {
+  let observer: ResizeObserver | undefined
+  onBeforeUnmount(() => observer?.disconnect())
+  watch(loading, busy => {
+    if (busy) return
+    const session = getEmbedSession()
+    if (!session) return
+    const doc = store.currentDocument
+    const ed = editor.value
+    if (!contentReady.value || !ed || doc?.id !== session.ref.documentId || doc.uid !== session.ref.uid) {
+      session.port.postMessage({ type: 'ses:error' })
+      closeEmbed()
+      return
+    }
+    const target = route.query.node
+    if (typeof target === 'string' && target) {
+      ed.state.doc.descendants((node, pos) => {
+        if (node.attrs.nodeId !== target) return
+        const element = ed.view.nodeDOM(pos)
+        if (!(element instanceof HTMLElement)) return false
+        // 外壳收到 ready 才会显示 iframe。布局可用后再定位，避免隐藏时滚动失效。
+        observer = new ResizeObserver(entries => {
+          if (!entries.some(entry => entry.contentRect.height > 0)) return
+          observer?.disconnect()
+          element.scrollIntoView({ block: 'center' })
+        })
+        observer.observe(ed.view.dom)
+        return false
+      })
+    }
+    session.port.postMessage({ type: 'ses:ready', ...session.ref, revision: doc.revision })
+  }, { flush: 'post', once: true })
+}
 
 const validationUnavailable = computed(() => archiving.value || documentUnavailable.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value))
 const validation = useDocumentValidation({
@@ -535,7 +572,7 @@ onBeforeUnmount(() => {
 })
 
 function goHome() {
-  router.push('/')
+  if (!embedded) router.push('/')
 }
 
 // === 查看历史（占位） ===

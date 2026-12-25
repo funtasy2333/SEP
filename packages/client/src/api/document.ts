@@ -1,3 +1,4 @@
+import { assertDocumentIdentity, embedHeaders, requireWorkbench } from '@/mcp-embed/handshake'
 import axios from 'axios'
 import type { ApplyTemplateMetaMode, DocumentMeta } from '@ses/shared'
 
@@ -144,6 +145,7 @@ function readableMessage(value: unknown): string | undefined {
 }
 
 async function postSesImport<T>(file: SesImportFile, query: string): Promise<T> {
+  requireWorkbench()
   const { data } = await api.post<T>(`/documents/import/ses?${query}`, file, {
     headers: { 'Content-Type': SES_PACKAGE_MIME },
   })
@@ -152,47 +154,68 @@ async function postSesImport<T>(file: SesImportFile, query: string): Promise<T> 
 
 export const documentApi = {
   list() {
+    requireWorkbench()
     return api.get<DocumentData[]>('/documents')
   },
   get(id: number) {
-    return api.get<DocumentData>(`/documents/${id}`)
+    const headers = embedHeaders(id)
+    if (!headers) return api.get<DocumentData>(`/documents/${id}`)
+    return api.get<DocumentData>(`/documents/${id}`, { headers }).then(response => {
+      assertDocumentIdentity(response.data)
+      return response
+    })
   },
   create(data: Partial<DocumentData>) {
+    requireWorkbench()
     return api.post<DocumentData>('/documents', data)
   },
   /** 与当前 revision 不一致时服务端返回 409（响应体含最新 revision），缺少 baseRevision 返回 428 */
   update(id: number, data: DocumentUpdateData) {
-    return api.put<DocumentData>(`/documents/${id}`, data)
+    const headers = embedHeaders(id)
+    if (!headers) return api.put<DocumentData>(`/documents/${id}`, data)
+    return api.put<DocumentData>(`/documents/${id}`, data, { headers }).then(response => {
+      assertDocumentIdentity(response.data)
+      return response
+    })
   },
   applyTemplate(
     id: number,
     data: { baseRevision: number; templateId: string | number; metaMode?: ApplyTemplateMetaMode },
   ) {
+    requireWorkbench()
     return api.post(`/documents/${id}/apply-template`, data)
   },
   delete(id: number) {
+    requireWorkbench()
     return api.delete(`/documents/${id}`)
   },
   listTrash() {
+    requireWorkbench()
     return api.get<TrashDocumentData[]>('/documents/trash')
   },
   archive(id: number) {
+    requireWorkbench()
     return api.post<DocumentData>(`/documents/${id}/archive`)
   },
   unarchive(id: number) {
+    requireWorkbench()
     return api.post<DocumentData>(`/documents/${id}/unarchive`)
   },
   restore(id: number) {
+    requireWorkbench()
     return api.post<DocumentData>(`/documents/${id}/restore`)
   },
   permanentDelete(id: number, baseRevision: number) {
+    requireWorkbench()
     return api.delete(`/documents/${id}/permanent`, { data: { baseRevision } })
   },
   emptyTrash(documents: Array<{ id: number; revision: number }>) {
+    requireWorkbench()
     return api.post('/documents/trash/empty', { documents })
   },
   async exportSesPackage(id: number, scope: SesVersionScope = 'all'): Promise<SesPackageExport> {
     try {
+      requireWorkbench()
       const { data, headers } = await api.get<Blob>(`/documents/${id}/export/ses`, {
         responseType: 'blob',
         ...(scope === 'latest' ? { params: { versions: 'none' } } : {}),
@@ -208,6 +231,7 @@ export const documentApi = {
    */
   async exportPdf(id: number): Promise<PdfExport> {
     try {
+      requireWorkbench()
       const { data, headers } = await api.get<Blob>(`/documents/${id}/export/pdf`, { responseType: 'blob' })
       return { blob: data, ...exportWarningInfo(headers) }
     } catch (error) {

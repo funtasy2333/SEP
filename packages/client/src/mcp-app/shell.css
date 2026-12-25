@@ -65,3 +65,11 @@ button:disabled { opacity: 0.6; }
 }
 
 #preview-blocks p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.shell iframe {
+  display: block;
+  inline-size: 100%;
+  block-size: max(360px, calc(var(--container-height, 720px) - 110px));
+  border: 0;
+  margin-block-start: 8px;
+}

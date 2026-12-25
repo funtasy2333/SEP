@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Headers,
   Post,
   Put,
   Delete,
@@ -83,8 +84,11 @@ export class DocumentController {
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number): Promise<DocumentEntity> {
-    return this.documentService.findOne(id);
+  findOne(
+    @Param('id', ParseIntPipe) id: number,
+    @Headers('x-ses-document-uid') expectedUid?: string,
+  ): Promise<DocumentEntity> {
+    return this.documentService.findOne(id, expectedUid);
   }
 
   /** POST /api/documents。meta 的字段类型与 PUT 同样校验（不合法 400），其余字段沿用原行为。 */
@@ -103,11 +107,10 @@ export class DocumentController {
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() body: unknown,
+    @Headers('x-ses-document-uid') expectedUid?: string,
   ): Promise<DocumentEntity> {
     const { baseRevision, fields } = parseDocumentUpdateRequest(body);
-    return this.documentService.update(id, baseRevision, fields, {
-      source: 'human',
-    });
+    return this.documentService.update(id, baseRevision, fields, { source: 'human' }, expectedUid);
   }
 
   @Delete(':id')

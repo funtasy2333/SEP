@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   McpUiHostCapabilities,
   McpUiHostContext,
@@ -82,7 +82,8 @@ describe('SES 文档外壳', () => {
   it('registers handlers before initialization and renders the first result as text', async () => {
     const title = '<b>标准草案</b>'
     host.firstResult = { content: [], structuredContent: { ...view, title } }
-    host.capabilities = { openLinks: {} }
+    host.capabilities = { openLinks: {}, serverTools: {} }
+    host.callServerTool.mockResolvedValue({ structuredContent: current })
     await mountShell()
 
     expect(heading().textContent).toBe(title)
@@ -122,6 +123,8 @@ describe('SES 文档外壳', () => {
     host.sendResult({ content: [], structuredContent: { editorUrl } })
     host.sendResult({ content: [], structuredContent: { ...view, editorUrl: 'javascript:void(0)' } })
     host.sendResult({ content: [], structuredContent: { ...view, editorUrl: 'https://user:pass@example.com' } })
+    host.sendResult({ content: [], structuredContent: { ...view, editorUrl: editorUrl.replace('/10', '/11') } })
+    host.sendResult({ content: [], structuredContent: { ...view, editorUrl: editorUrl + '?embed=mcp-app' } })
     host.sendResult({ content: [], isError: true, structuredContent: view })
     expect(heading().textContent).toBe('SES 文档')
     expect(input().value).toBe('')
@@ -155,7 +158,8 @@ describe('SES 文档外壳', () => {
 
   it('shows the open request state and keeps a fallback after host acknowledgement', async () => {
     host.firstResult = { content: [], structuredContent: view }
-    host.capabilities = { openLinks: {} }
+    host.capabilities = { openLinks: {}, serverTools: {} }
+    host.callServerTool.mockResolvedValue({ structuredContent: current })
     host.openLink.mockResolvedValue({})
     await mountShell()
 
@@ -163,7 +167,8 @@ describe('SES 文档外壳', () => {
     open.click()
     expect(status().textContent).toContain('正在请求')
     expect(open.disabled).toBe(true)
-    expect(host.openLink).toHaveBeenCalledExactlyOnceWith({ url: editorUrl }, { timeout: 5000 })
+    expect(host.openLink).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(host.openLink).toHaveBeenCalledExactlyOnceWith({ url: editorUrl }, { timeout: 5000 }))
 
     await vi.waitFor(() => expect(status().textContent).toContain('若未打开，请使用对话中的工作台链接'))
     expect(input().value).toBe(editorUrl)
@@ -172,7 +177,8 @@ describe('SES 文档外壳', () => {
 
   it.each(['denial', 'error'])('selects the address on external link %s', async (failure) => {
     host.firstResult = { content: [], structuredContent: view }
-    host.capabilities = { openLinks: {} }
+    host.capabilities = { openLinks: {}, serverTools: {} }
+    host.callServerTool.mockResolvedValue({ structuredContent: current })
     if (failure === 'denial') host.openLink.mockResolvedValue({ isError: true })
     else host.openLink.mockRejectedValue(new Error('denied'))
     await mountShell()
@@ -202,5 +208,220 @@ describe('SES 文档外壳', () => {
 
     host.changeContext({ availableDisplayModes: ['inline'], displayMode: 'inline' })
     expect(control.hidden).toBe(true)
+  })
+})
+
+const ref = { documentId: view.documentId, uid: view.uid }
+const current = { ...ref, revision: 3, archivedAt: null }
+const origin = new URL(editorUrl).origin
+const embedUrl = editorUrl + '?embed=mcp-app'
+const nonce = 'child-window-nonce-0001'
+const frame = () => document.querySelector('iframe')!
+const postMessage = vi.fn()
+const child = { postMessage } as unknown as Window
+const sendHello = (source = child, from = origin, challenge = nonce) =>
+  window.dispatchEvent(new MessageEvent('message', {
+    origin: from, source, data: { type: 'ses:hello', nonce: challenge },
+  }))
+
+function makePort() {
+  return { postMessage: vi.fn(), close: vi.fn(), onmessage: null as null | ((e: MessageEvent) => void) }
+}
+const ports: ReturnType<typeof makePort>[] = []
+const flush = async () => vi.advanceTimersByTimeAsync(0)
+
+describe('授权内嵌工作台', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(HTMLIFrameElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLIFrameElement) {
+      this.srcdoc = '<html></html>'
+    })
+    vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue(child)
+    ports.length = 0
+    vi.stubGlobal('MessageChannel', class {
+      port1 = makePort()
+      port2 = makePort()
+      constructor() { ports.push(this.port1) }
+    })
+    host.capabilities = { serverResources: {}, serverTools: {}, openLinks: {} }
+    host.firstResult = { content: [], structuredContent: { ...view, embedUrl } }
+    host.readServerResource.mockImplementation(({ uri }) => {
+      const data = uri.startsWith('ses://status/') ? current : ticket()
+      return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] }
+    })
+  })
+  function ticket() {
+    return { ...ref, nonce, viewToken: 'a'.repeat(43), expiresAt: Date.now() + 60000 }
+  }
+  afterEach(() => {
+    window.dispatchEvent(new Event('pagehide'))
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('requires a trusted hello and sends credentials only over the transferred port', async () => {
+    await mountShell()
+    await flush()
+    expect(frame()?.hidden).toBe(true)
+    expect(host.readServerResource).toHaveBeenCalledExactlyOnceWith({
+      uri: 'ses://status/10/document-test',
+    }, { timeout: 5000 })
+    frame().dispatchEvent(new Event('load'))
+    sendHello(window)
+    sendHello(child, origin + '.invalid')
+    sendHello(child, origin, 'short')
+    await flush()
+    expect(host.readServerResource).toHaveBeenCalledTimes(1)
+    sendHello()
+    sendHello()
+    await flush()
+    expect(host.readServerResource).toHaveBeenCalledTimes(2)
+    expect(host.readServerResource).toHaveBeenLastCalledWith({
+      uri: 'ses://view-session/10/document-test?nonce=' + nonce,
+    }, { timeout: 5000 })
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'ses:init', nonce }, origin, [expect.anything()])
+    expect(ports[0].postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'ses:ticket', ticket: ticket() })
+    expect(frame().hidden).toBe(true)
+    ports[0].onmessage!(new MessageEvent('message', { data: { type: 'ses:ready', ...ref, revision: 3 } }))
+    expect(frame().hidden).toBe(false)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(frame().hidden).toBe(false)
+    frame().dispatchEvent(new Event('load'))
+    expect(ports[0].close).toHaveBeenCalled()
+    expect(frame().hidden).toBe(true)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(frame()).toBeNull()
+  })
+
+  it('uses the app-only ticket metadata and rejects a ready from a different database', async () => {
+    host.capabilities = { serverTools: {} }
+    host.callServerTool.mockResolvedValueOnce({ structuredContent: current })
+      .mockResolvedValueOnce({ _meta: { viewTicket: ticket() } })
+    await mountShell()
+    await flush()
+    sendHello()
+    await flush()
+    expect(host.callServerTool).toHaveBeenNthCalledWith(2, {
+      name: 'read_view_session', arguments: { ...ref, nonce },
+    }, { timeout: 5000 })
+    expect(ports[0].postMessage).toHaveBeenCalledWith({ type: 'ses:ticket', ticket: ticket() })
+    ports[0].onmessage!(new MessageEvent('message', { data: { type: 'ses:ready', ...ref, uid: 'other', revision: 3 } }))
+    expect(frame()).toBeNull()
+    expect(ports[0].close).toHaveBeenCalled()
+    expect(button('open').disabled).toBe(true)
+  })
+
+  it('rechecks identity immediately before opening the external link', async () => {
+    await mountShell()
+    await flush()
+    host.readServerResource.mockImplementationOnce(({ uri }) => ({
+      contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ ...current, uid: 'different' }) }],
+    }))
+    button('open').click()
+    await flush()
+    expect(host.openLink).not.toHaveBeenCalled()
+    expect(button('open').disabled).toBe(true)
+    expect(input().value).toBe('')
+    expect(frame()).toBeNull()
+  })
+
+  it('keeps the T04 preview if the host strips app-only ticket metadata', async () => {
+    host.capabilities = { serverTools: {} }
+    host.callServerTool.mockResolvedValueOnce({ structuredContent: current })
+      .mockResolvedValueOnce({ structuredContent: { viewTicket: ticket() } })
+      .mockResolvedValueOnce({ structuredContent: { ...current, blocks: [{ text: '正文' }] } })
+    await mountShell()
+    await flush()
+    sendHello()
+    await flush()
+    expect(postMessage).not.toHaveBeenCalled()
+    expect(frame()).toBeNull()
+    expect(button('preview').hidden).toBe(false)
+    button('preview').click()
+    await flush()
+    expect(document.querySelector('#preview-blocks')?.textContent).toBe('正文')
+  })
+
+  it('retains read-only preview when the host denies status access', async () => {
+    host.readServerResource.mockRejectedValueOnce(new Error('denied'))
+    await mountShell()
+    await flush()
+    expect(frame()).toBeNull()
+    expect(button('open').disabled).toBe(true)
+    expect(button('preview').hidden).toBe(false)
+  })
+
+  it('never tries to open a link without an identity channel', async () => {
+    host.capabilities = { openLinks: {} }
+    await mountShell()
+    expect(button('open').disabled).toBe(true)
+    expect(input().value).toBe(editorUrl)
+  })
+
+  it('binds the encoded node to the editor URL and keeps archived documents read-only', async () => {
+    const base = 'http://127.0.0.1:5173/editor/10'
+    const url = base + '?embed=mcp-app&node=a%26b%3D%23%3F'
+    const result = { content: [], structuredContent: { ...view, editorUrl: base, nodeId: 'a&b=#?', embedUrl: url } }
+    host.firstResult = result
+    await mountShell()
+    await flush()
+    expect(frame()?.referrerPolicy).toBe('origin')
+    expect(Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src')?.set).toHaveBeenCalledWith(url)
+    host.readServerResource.mockImplementationOnce(({ uri }) => ({
+      contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ ...current, archivedAt: '2026-12-01' }) }],
+    }))
+    host.sendResult(result)
+    await flush()
+    expect(frame()).toBeNull()
+    expect(status().textContent).toContain('已归档')
+    expect(button('preview').hidden).toBe(false)
+  })
+
+  it('closes the old port before a new result and ignores a late ready', async () => {
+    await mountShell()
+    await flush()
+    sendHello()
+    await flush()
+    const late = ports[0].onmessage!
+    host.sendResult({ content: [], structuredContent: { ...view, embedUrl } })
+    await flush()
+    expect(ports[0].close).toHaveBeenCalled()
+    late(new MessageEvent('message', { data: { type: 'ses:ready', ...ref, revision: 3 } }))
+    expect(frame()?.hidden).toBe(true)
+    expect(status().textContent).toContain('正在连接')
+    sendHello()
+    await flush()
+    ports[1].onmessage!(new MessageEvent('message', { data: { type: 'ses:error' } }))
+    expect(frame()).toBeNull()
+    expect(ports[1].close).toHaveBeenCalled()
+  })
+
+  it('drops a ticket that arrives after the handshake deadline', async () => {
+    await mountShell()
+    await flush()
+    let resolve!: (value: unknown) => void
+    host.readServerResource.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    sendHello()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(frame()).toBeNull()
+    resolve({ contents: [{
+      uri: 'ses://view-session/10/document-test?nonce=' + nonce,
+      mimeType: 'application/json', text: JSON.stringify(ticket()),
+    }] })
+    await flush()
+    expect(postMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    embedUrl.replace('localhost', '127.1'), embedUrl.replace('localhost', 'example.org'),
+    embedUrl.replace('5173', '5174'), embedUrl.replace('/10', '/11'), embedUrl + '#',
+    embedUrl + '&node=x', embedUrl + '&embed=mcp-app', embedUrl + '&viewToken=SECRET',
+    embedUrl.replace('/editor/', '/other/../editor/'), editorUrl,
+  ])('never embeds an unexpected URL %s', async (url) => {
+    host.firstResult = { content: [], structuredContent: { ...view, embedUrl: url } }
+    await mountShell()
+    await flush()
+    expect(frame()).toBeNull()
   })
 })

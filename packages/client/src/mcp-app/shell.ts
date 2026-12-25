@@ -1,5 +1,6 @@
 import { App, type McpUiDisplayMode, type McpUiHostContext } from '@modelcontextprotocol/ext-apps'
-import { VIEW_PREVIEW_TOOL, type Preview, type ViewResult } from '@ses/shared'
+import { VIEW_PREVIEW_TOOL, VIEW_SESSION_TOOL, type Preview, type ViewResult } from '@ses/shared'
+import { embedTarget, sameDocument, startFrame, validRevision } from './frame'
 import './shell.css'
 
 function documentLink(value: unknown): URL | undefined {
@@ -7,15 +8,16 @@ function documentLink(value: unknown): URL | undefined {
   const view = value as Partial<ViewResult>
   if (
     typeof view.documentId !== 'number' || !Number.isSafeInteger(view.documentId) || view.documentId < 1 ||
-    typeof view.revision !== 'number' || !Number.isSafeInteger(view.revision) || view.revision < 0 ||
-    typeof view.uid !== 'string' || !view.uid.trim() ||
+    !validRevision(view.revision) ||
+    typeof view.uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(view.uid) ||
     typeof view.title !== 'string' ||
     typeof view.editorUrl !== 'string' || !/^https?:\/\/[^/]/i.test(view.editorUrl) ||
     /[\\\r\n\t]/.test(view.editorUrl) || !URL.canParse(view.editorUrl)
   ) return
 
   const url = new URL(view.editorUrl)
-  if (!url.username && !url.password) return url
+  if (!url.username && !url.password && !/[?#]/.test(url.href) &&
+      url.pathname.endsWith(`/editor/${view.documentId}`)) return url
 }
 
 export async function mountShell(): Promise<void> {
@@ -60,8 +62,84 @@ export async function mountShell(): Promise<void> {
   let availableModes: McpUiDisplayMode[] = []
   let currentView: ViewResult | undefined
   let nextCursor: string | undefined
+  let disposeFrame: (() => void) | undefined
 
-  function previewChannel() {
+  function clearView() {
+    disposeFrame?.()
+    disposeFrame = undefined
+    currentView = undefined
+    urlInput.value = ''
+    address.hidden = true
+    previewSection.hidden = true
+    previewBlocks.replaceChildren()
+    updateActions()
+  }
+
+  function invalidateView() {
+    clearView()
+    status.textContent = '无法核实文档身份，请重新打开文档。'
+  }
+
+  async function readResource(uri: string): Promise<unknown> {
+    const { contents } = await app.readServerResource({ uri }, { timeout: 5000 })
+    const item = contents.find(item => item.uri === uri && item.mimeType === 'application/json')
+    if (!item || !('text' in item)) throw new Error('Invalid resource')
+    return JSON.parse(item.text)
+  }
+
+  async function session(view: ViewResult, nonce?: string): Promise<unknown> {
+    const { documentId, uid } = view
+    if (serverChannel() === 'resource') {
+      const path = documentId + '/' + encodeURIComponent(uid)
+      return readResource(nonce ? `ses://view-session/${path}?nonce=${nonce}` : `ses://status/${path}`)
+    }
+    const result = await app.callServerTool({
+      name: VIEW_SESSION_TOOL, arguments: { documentId, uid, ...(nonce && { nonce }) },
+    }, { timeout: 5000 })
+    if (result.isError) throw new Error('Session unavailable')
+    return nonce ? result._meta?.viewTicket : result.structuredContent
+  }
+
+  async function checkIdentity(view: ViewResult) {
+    try {
+      const data = await session(view) as Partial<ViewResult> & { archivedAt?: unknown }
+      if (view !== currentView) return
+      if (data && !sameDocument(view, data)) return invalidateView()
+      if (data && validRevision(data.revision) &&
+          (data.archivedAt === null || typeof data.archivedAt === 'string')) return data
+    } catch {
+      // 资源代理可能将换库与删除统一转换为读取失败，不能继续使用旧地址。
+    }
+    if (view === currentView) {
+      urlInput.value = ''
+      address.hidden = true
+      updateActions()
+      status.textContent = '无法核实文档身份，可尝试只读预览。'
+    }
+  }
+
+  async function embed(view: ViewResult, url: URL) {
+    status.textContent = '正在核对文档身份…'
+    const data = await checkIdentity(view)
+    if (!data || view !== currentView) return
+    if (data.archivedAt !== null) {
+      status.textContent = '文档已归档，仅支持只读预览。'
+      return
+    }
+    disposeFrame = startFrame(document.querySelector('main')!, url, view, {
+      ticket: nonce => session(view, nonce),
+      waiting: () => { status.textContent = '正在连接 SES 编辑器…' },
+      ready: (_port, revision) => { status.textContent = `当前版本 ${revision}` },
+      failed: reason => {
+        if (reason === 'identity') return invalidateView()
+        status.textContent = reason === 'timeout' ? '编辑器连接超时，可查看只读预览。' : '编辑器授权失败，可查看只读预览。'
+      },
+    })
+  }
+
+  window.addEventListener('pagehide', clearView, { once: true })
+
+  function serverChannel() {
     const capabilities = app.getHostCapabilities()
     if (capabilities?.serverResources) return 'resource'
     if (capabilities?.serverTools) return 'app-tool'
@@ -87,8 +165,8 @@ export async function mountShell(): Promise<void> {
   }
 
   function updateActions() {
-    open.disabled = !urlInput.value || !app.getHostCapabilities()?.openLinks
-    previewButton.hidden = !currentView || !previewChannel()
+    open.disabled = !urlInput.value || !serverChannel() || !app.getHostCapabilities()?.openLinks
+    previewButton.hidden = !currentView || !serverChannel()
   }
 
   function selectAddress(message: string) {
@@ -101,17 +179,18 @@ export async function mountShell(): Promise<void> {
     const url = !isError && documentLink(structuredContent)
     if (!url) return
 
+    clearView()
     currentView = { ...structuredContent as ViewResult }
     heading.textContent = currentView.title.trim() || 'SES 文档'
     urlInput.value = url.href
     address.hidden = false
     status.textContent = ''
-    previewSection.hidden = true
-    previewBlocks.replaceChildren()
     nextCursor = undefined
     nextButton.hidden = true
     previewButton.disabled = false
     updateActions()
+    const target = embedTarget(currentView)
+    if (target && serverChannel()) void embed(currentView, target)
   }
   app.onhostcontextchanged = updateHostContext
 
@@ -128,26 +207,29 @@ export async function mountShell(): Promise<void> {
   }
 
   open.onclick = async () => {
-    if (open.disabled) return
+    const view = currentView
+    if (open.disabled || !view) return
     open.disabled = true
     status.textContent = '正在请求宿主打开 SES 工作台…'
     try {
-      const response = await app.openLink({ url: urlInput.value }, { timeout: 5000 })
+      if (!await checkIdentity(view) || view !== currentView) return
+      const response = await app.openLink({ url: view.editorUrl }, { timeout: 5000 })
+      if (view !== currentView) return
       if (response.isError) {
         selectAddress('宿主未能打开工作台，请复制地址到浏览器。')
       } else {
         status.textContent = '已请求打开工作台。若未打开，请使用对话中的工作台链接。'
       }
     } catch {
-      selectAddress('未能确认工作台已打开，请复制地址到浏览器。')
+      if (view === currentView) selectAddress('未能确认工作台已打开，请复制地址到浏览器。')
     } finally {
-      updateActions()
+      if (view === currentView) updateActions()
     }
   }
 
   async function loadPreview(cursor?: string) {
     const view = currentView
-    const channel = previewChannel()
+    const channel = serverChannel()
     if (!view || !channel || previewButton.disabled) return
     const { documentId, uid } = view
     previewButton.disabled = true
@@ -165,15 +247,13 @@ export async function mountShell(): Promise<void> {
       } else {
         const base = `ses://document-preview/${documentId}/${encodeURIComponent(uid)}`
         const uri = cursor ? `${base}?cursor=${encodeURIComponent(cursor)}` : base
-        const { contents } = await app.readServerResource({ uri }, { timeout: 5000 })
-        const item = contents.find(item => item.uri === uri && item.mimeType === 'application/json')
-        if (item && 'text' in item) data = JSON.parse(item.text)
+        data = await readResource(uri)
       }
       if (view !== currentView) return
 
       const page = data as Partial<Preview> | undefined
       if (!page || page.documentId !== documentId || page.uid !== uid ||
-          typeof page.revision !== 'number' || !Number.isSafeInteger(page.revision) || page.revision < 0 ||
+          !validRevision(page.revision) ||
           !Array.isArray(page.blocks) || (page.next !== undefined && typeof page.next !== 'string')) {
         throw new Error('Invalid preview result')
       }

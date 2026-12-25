@@ -16,6 +16,7 @@ import { DocumentService } from './document.service';
 /** HTTP 响应里的文档（日期序列化为字符串）。 */
 interface DocBody {
   id: number;
+  uid: string;
   title: string;
   meta: Record<string, unknown>;
   stage: string;
@@ -92,6 +93,45 @@ describe('文档修订号与乐观锁', () => {
       201,
     );
   }
+
+  it('换库后同 ID 同 revision 也不能读取另一份文档', async () => {
+    const doc = await createDoc();
+    const path = `/api/documents/${doc.id}`;
+    await http.get(path).set('X-SES-Document-Uid', doc.uid).expect(200);
+    const res = await http.get(path).set('X-SES-Document-Uid', 'old-uid').expect(409);
+    expect(res.body).toMatchObject({ code: 'view-identity-mismatch' });
+    expect(res.body).not.toHaveProperty('content');
+    expect(res.body).not.toHaveProperty('uid');
+  });
+
+  it('同 revision 的 PUT 必须匹配 uid，包含 meta 时也不例外', async () => {
+    const doc = await createDoc();
+    const path = `/api/documents/${doc.id}`;
+    for (const fields of [{ title: '误写' }, { meta }]) {
+      const res = await http.put(path).set('X-SES-Document-Uid', 'old-uid')
+        .send({ baseRevision: doc.revision, ...fields }).expect(409);
+      expect(res.body).toMatchObject({ code: 'view-identity-mismatch' });
+    }
+    expect(await reply(http.get(path), 200)).toEqual(doc);
+  });
+
+  it('匹配 uid 仍检查归档、删除及恢复后的 revision', async () => {
+    const doc = await createDoc();
+    const path = `/api/documents/${doc.id}`;
+    const save = (baseRevision: number) => http.put(path).set('X-SES-Document-Uid', doc.uid)
+      .send({ baseRevision, title: '新标题' });
+    const archived = await reply(http.post(path + '/archive'), 200);
+    await http.get(path).set('X-SES-Document-Uid', doc.uid).expect(200);
+    expect((await save(archived.revision).expect(409)).body).toMatchObject({ code: 'document-archived' });
+    await http.delete(path).expect(200);
+    await http.get(path).set('X-SES-Document-Uid', doc.uid).expect(404);
+    await save(archived.revision).expect(404);
+    const restored = await reply(http.post(path + '/restore'), 200);
+    await save(archived.revision).expect(409);
+    expect(await reply(save(restored.revision), 200)).toMatchObject({
+      uid: doc.uid, title: '新标题', revision: restored.revision + 1,
+    });
+  });
 
   it('POST 返回 revision=0，GET 单个与列表都带 revision', async () => {
     const created = await createDoc();

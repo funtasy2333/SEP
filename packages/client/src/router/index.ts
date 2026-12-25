@@ -1,3 +1,4 @@
+import { getEmbedSession, isEmbedded } from '@/mcp-embed/handshake'
 import { createRouter, createWebHistory } from 'vue-router'
 
 const router = createRouter({
@@ -19,6 +20,14 @@ const router = createRouter({
       component: () => import('@/views/TemplateEditorView.vue'),
     },
   ],
+})
+
+router.beforeEach(to => {
+  if (!isEmbedded()) return true
+  const grant = getEmbedSession()
+  return !!grant && to.path === `/editor/${grant.ref.documentId}`
+    && to.query.embed === 'mcp-app' && !to.hash
+    && Object.keys(to.query).every(key => key === 'embed' || key === 'node')
 })
 
 export default router
