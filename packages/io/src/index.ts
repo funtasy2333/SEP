@@ -70,6 +70,7 @@ export type { PdfExportOptions, PdfExportRequest, PdfTocTarget } from './pdfExpo
 
 export { exportSemanticHtml, exportSemanticJson } from './semanticExport'
 
+export { indexDocument, type DocIndex } from './documentOps/locator'
 export {
   applyDocumentOperations,
   buildOutline,

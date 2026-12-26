@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { validateCoverLayout } from '@ses/shared';
+import { validateCoverLayout, type Changes } from '@ses/shared';
 import {
   EntityManager,
   IsNull,
@@ -251,6 +251,7 @@ export class DocumentService {
   publishChange(
     doc: Pick<DocumentEntity, 'id' | 'revision'>,
     origin: DocumentChangeOrigin,
+    changes?: Changes,
   ): void {
     this.events.publish({
       documentId: doc.id,
@@ -260,6 +261,7 @@ export class DocumentService {
       ...(origin.lifecycle === undefined
         ? {}
         : { lifecycle: origin.lifecycle }),
+      ...changes,
       at: new Date().toISOString(),
     });
   }

@@ -647,6 +647,38 @@ describe('文档操作层', () => {
         200,
       );
 
+    it('only highlight the exact applied AI revision', async () => {
+      const events = collectEvents(id);
+      const move = { op: 'move', nodeId: 'cl-2', parent: 'ch-req' };
+      const first = await apply([{ ...move, position: 'start' }]);
+      const second = await apply(
+        [{ ...move, position: 'end' }, { ...move, position: 'start' }],
+        { baseRevision: 1 },
+      );
+      expect(events).toHaveLength(2);
+      expect(events[0]).toMatchObject({
+        revision: 1,
+        versionId: first.versionId,
+        changedNodeIds: ['cl-2'],
+      });
+      expect(events[1]).toMatchObject({ revision: 2, versionId: second.versionId });
+      expect(events[1]).not.toHaveProperty('changedNodeIds');
+      expect(events[1]).not.toHaveProperty('deletedNodeIds');
+    });
+
+    it('仅记录新增段落与跨章移动的条，不标父章、后移的兄弟或随条移动的段落', async () => {
+      const events = collectEvents(id);
+      const result = await apply([
+        { op: 'insert', parent: 'ch-scope', position: 'start', content: [SECRET] },
+        { op: 'move', nodeId: 'cl-2', parent: 'ch-extra', position: 'end' },
+      ]);
+      expect(events[0]).toMatchObject({
+        changedNodeIds: [...result.operations[0].inserted, 'cl-2'],
+      });
+      expect(JSON.stringify(events)).not.toContain(SECRET);
+      expect(result).not.toHaveProperty('changedNodeIds');
+    });
+
     it('insert：在章内某条之后插入新条；返回新节点 id，编号由 Resolver 计算', async () => {
       const result = await apply([
         {
@@ -717,6 +749,7 @@ describe('文档操作层', () => {
     });
 
     it('replace：整体替换段落；旧 id 失效，新 id 可读', async () => {
+      const events = collectEvents(id);
       const result = await apply([
         { op: 'replace', nodeId: 'p-scope', content: ['替换后的范围。'] },
       ]);
@@ -726,6 +759,10 @@ describe('文档操作层', () => {
       });
       const [newId] = result.operations[0].inserted;
       expect(newId).toBeTruthy();
+      expect(events[0]).toMatchObject({
+        changedNodeIds: [newId],
+        deletedNodeIds: ['p-scope'],
+      });
       await t.http.get(`/api/documents/${id}/nodes/p-scope`).expect(404);
       const node = await reply<NodeBody>(
         t.http.get(`/api/documents/${id}/nodes/${newId}`),
@@ -1022,6 +1059,7 @@ describe('文档操作层', () => {
       expect((await getDoc(docId)).revision).toBe(0);
 
       // 3. 合法局部更新（改格、增行、增注、删脚注、改题设单位）
+      const events = collectEvents(docId);
       const patched = await reply<OpsBody>(
         postOps(docId, {
           baseRevision: 0,
@@ -1043,6 +1081,7 @@ describe('文档操作层', () => {
         }),
         200,
       );
+      expect(events[0]).toMatchObject({ changedNodeIds: ['tbl-styled'] });
       expect(patched.revision).toBe(1);
       expect(patched.operations[0]).toMatchObject({
         op: 'patch_table',
