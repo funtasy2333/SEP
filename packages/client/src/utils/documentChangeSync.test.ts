@@ -592,6 +592,24 @@ describe('页面重新可见时的补充检查', () => {
     return { fake, listeners, fire: () => [...listeners].forEach((listener) => listener()) }
   }
 
+  it('内嵌卡片隐藏时关闭订阅，恢复后重连并立即补查', async () => {
+    const page = stubDocument()
+    const { options, sync } = setup({ pauseWhenHidden: true })
+    const first = latest()
+    first.open()
+    page.fake.visibilityState = 'hidden'
+    page.fire()
+    expect(first.closeCalls).toBe(1)
+    page.fake.visibilityState = 'visible'
+    page.fire()
+    expect(latest()).not.toBe(first)
+    latest().open()
+    await settleAll()
+    expect(options.readRevision).toHaveBeenCalledTimes(2)
+    sync.stop()
+    expect(page.listeners.size).toBe(0)
+  })
+
   it('重新可见时读取 revision 并比较（连接可能在后台悄悄失效）；隐藏时不检查', async () => {
     vi.useFakeTimers()
     const page = stubDocument()

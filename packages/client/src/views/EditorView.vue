@@ -1,8 +1,8 @@
 <template>
-  <div class="editor-view" v-loading="loading">
+  <div class="editor-view" :class="{ 'is-embedded': embedded }" v-loading="loading">
     <!-- =====================  TOP NAV：文档级操作  ===================== -->
     <header class="ed-nav">
-      <div class="nav-l">
+      <div v-if="!embedded" class="nav-l">
         <a class="ses-brand" @click.prevent="goHome" href="#" title="返回标准库">
           <SesLogo />
           <span class="ses-brand-label">标准编辑器</span>
@@ -31,6 +31,9 @@
       </nav>
 
       <div class="nav-r">
+        <button v-if="embedded && activeTab === 'edit'" type="button" class="nav-btn embed-save"
+          :disabled="!dirty || saving || writeLocked || !!saveConflict || documentUnavailable"
+          @click="handleSave()">保存</button>
         <span class="ses-save-pill" :class="{ 'is-saving': saving, 'is-conflict': saveConflict, 'is-dirty': !saving && !saveConflict && (dirty || settingsDirty) }">
           <span class="dot" />
           <template v-if="persistenceOperation === 'settings-save'">设置保存中…</template>
@@ -90,19 +93,29 @@
           </button>
         </div>
 
-        <el-button type="primary" aria-label="导出" :disabled="archiving" @click="handleExport">
+        <el-button v-if="!embedded" type="primary" aria-label="导出" :disabled="archiving" @click="handleExport">
           <el-icon><Download /></el-icon>
           <span>导出</span>
         </el-button>
       </div>
     </header>
 
+    <section v-if="embedDrafts && (embedDrafts.notice.value || embedDrafts.recovered.value.length)" class="draft-recovery" aria-label="本地草稿">
+      <p role="alert" v-if="embedDrafts.notice.value">{{ embedDrafts.notice.value }}</p>
+      <div v-for="d in embedDrafts.recovered.value" :key="d.cardId + d.kind" :data-draft-kind="d.kind">
+        <span>{{ draftNames[d.kind] }}草稿 · 版本 {{ d.baseRevision }} · {{ new Date(d.updatedAt).toLocaleString() }}</span>
+        <span v-if="d.baseRevision !== store.currentDocument?.revision">版本不一致</span>
+        <button v-else-if="!writeLocked" type="button" data-restore @click="embedDrafts.recover(d)">恢复到编辑器</button>
+        <button type="button" @click="embedDrafts.download(d)">另存 JSON</button>
+        <button type="button" @click="embedDrafts.discard(d)">丢弃</button>
+      </div>
+    </section>
     <div v-if="isArchived" class="unavailable-banner" role="status">
       <span>已归档 · 只读 <template v-if="archiveTime">（{{ new Date(archiveTime).toLocaleString('zh-CN') }}）</template></span>
-      <el-button size="small" :disabled="archiving || pendingArchiveRead" @click="handleUnarchive">取消归档并编辑</el-button>
-      <el-button size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button>
+      <el-button v-if="!embedded" size="small" :disabled="archiving || pendingArchiveRead" @click="handleUnarchive">取消归档并编辑</el-button>
+      <el-button v-if="!embedded" size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button>
     </div>
-    <div v-if="parkedArchiveDraft && !isArchived" class="unavailable-banner" role="status">草稿已保留，请处理冲突后继续编辑。<el-button size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button></div>
+    <div v-if="parkedArchiveDraft && !isArchived" class="unavailable-banner" role="status">草稿已保留，请处理冲突后继续编辑。<el-button v-if="!embedded" size="small" @click="handleConflictSaveAsCopy">复制为新文件</el-button></div>
     <!-- 保存冲突：关闭对话框后仍保留，避免误以为已保存 -->
     <div v-if="saveConflict" class="conflict-banner" role="alert" aria-label="保存冲突提示">
       <el-icon class="conflict-banner-icon"><WarningFilled /></el-icon>
@@ -112,13 +125,15 @@
 
     <div v-if="documentUnavailable" class="unavailable-banner" role="alert" aria-label="文档已不可用">
       <el-icon class="conflict-banner-icon"><WarningFilled /></el-icon>
-      <span class="conflict-banner-text">{{ unavailableMessage }} 本页未保存内容仍保留；返回标准库并重新打开后才能继续编辑。</span>
-      <el-button size="small" type="danger" plain @click="goHome">返回标准库</el-button>
+      <span class="conflict-banner-text">{{ unavailableMessage }} 本页未保存内容仍保留{{ embedded ? '，请重新打开文档。' : '；返回标准库并重新打开后才能继续编辑。' }}</span>
+      <el-button v-if="!embedded" size="small" type="danger" plain @click="goHome">返回标准库</el-button>
     </div>
 
     <!-- =====================  EDIT TAB  ===================== -->
     <template v-if="activeTab === 'edit'">
-      <StandardEditorToolbar :core="editorCore" :disabled="documentUnavailable || writeLocked" />
+      <McpQuoteMenu v-if="embedded && editor && contentReady" :editor="editor" :persistence="documentPersistence"
+        :landscape-dirty="() => editorCore.hasUnappliedLandscapeEdits()" />
+      <StandardEditorToolbar :compact="embedded" :core="editorCore" :disabled="documentUnavailable || writeLocked" />
       <StandardEditorCanvas :core="editorCore" :disabled="documentUnavailable || writeLocked" :unavailable="documentUnavailable">
         <template #sidebar>
           <transition name="slide-right">
@@ -128,7 +143,7 @@
                 :get-content="getEditorContent"
                 :get-doc="getEditorDoc"
                 :set-content="setEditorContent"
-                :read-only="documentUnavailable || writeLocked"
+                :read-only="embedded || documentUnavailable || writeLocked"
                 @close="showVersionPanel = false"
                 @conflict="handleVersionConflict"
               />
@@ -306,7 +321,7 @@
     <el-dialog
       v-model="conflictDialogVisible"
       :title="externalConflictTitle(saveConflict?.cause)"
-      width="520px"
+      :width="embedded ? 'min(520px, 94vw)' : '520px'"
       class="ses-conflict-dlg"
       append-to-body
       :close-on-click-modal="false"
@@ -315,11 +330,12 @@
       <p v-if="conflictDetail" class="conflict-detail">{{ conflictDetail }}</p>
       <ul class="conflict-options">
         <li><strong>重新加载</strong>：放弃本页尚未保存的修改，载入服务端的最新内容后继续编辑。</li>
-        <li><strong>另存为副本</strong>：把本页当前内容保存为一份新文档，原文档保持服务端现有内容不变。</li>
+        <li v-if="!embedded"><strong>另存为副本</strong>：把本页当前内容保存为一份新文档，原文档保持服务端现有内容不变。</li>
       </ul>
       <template #footer>
         <el-button :disabled="resolvingConflict !== null" @click="conflictDialogVisible = false">稍后处理</el-button>
         <el-button
+          v-if="!embedded"
           :loading="resolvingConflict === 'copy'"
           :disabled="resolvingConflict === 'reload'"
           @click="handleConflictSaveAsCopy"
@@ -339,7 +355,8 @@
 <script setup lang="ts">
 import { createDefaultDocumentContent } from '@/utils/newDocument'
 import { externalConflictBanner, externalConflictTitle } from '@/utils/externalChange'
-import { ref, computed, onBeforeUnmount } from 'vue'
+import { closeEmbed, getEmbedSession, isEmbedded } from '@/mcp-embed/handshake'
+import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Clock, Download, WarningFilled, Upload, CircleCheck, QuestionFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -351,6 +368,8 @@ import StandardEditorCanvas from '@/components/editor/StandardEditorCanvas.vue'
 import VersionPanel from '@/components/version/VersionPanel.vue'
 import ValidationPanel from '@/components/editor/ValidationPanel.vue'
 import { useStandardEditorCore } from '@/composables/useStandardEditorCore'
+import McpQuoteMenu from '@/components/editor/McpQuoteMenu.vue'
+import { useEmbedDrafts, draftNames } from '@/composables/useEmbedDrafts'
 import { useDocumentPersistence, type DocumentPersistence } from '@/composables/useDocumentPersistence'
 import { useDocumentExport, type DocumentExport } from '@/composables/useDocumentExport'
 import { useDocumentImport, type DocumentImport } from '@/composables/useDocumentImport'
@@ -360,6 +379,7 @@ import { createDocumentValidationExtension } from '@/extensions/plugins/document
 import { useDocumentValidation } from '@/composables/useDocumentValidation'
 import { PDF_EXPORT_ENABLED, type PMJsonNode } from '@ses/shared'
 
+const embedded = isEmbedded()
 const route = useRoute()
 const router = useRouter()
 const store = useDocumentStore()
@@ -384,7 +404,9 @@ const editorCore = useStandardEditorCore({
 })
 const { editor, docRevision, hasUnappliedLandscapeEdits, setSuppressUpdate } = editorCore
 
+let embedDrafts: ReturnType<typeof useEmbedDrafts> | undefined
 const documentPersistence = useDocumentPersistence({
+  prepareEmbed: embedded ? () => embedDrafts!.prepare() : undefined,
   documentId,
   editor,
   setSuppressUpdate,
@@ -394,6 +416,7 @@ const documentPersistence = useDocumentPersistence({
   isVersionPanelOpen: () => showVersionPanel.value,
 })
 persistence = documentPersistence
+if (embedded) embedDrafts = useEmbedDrafts(editorCore, persistence)
 const {
   loading,
   documentLoaded,
@@ -433,6 +456,56 @@ const {
   resyncArchivedConflict,
   handleUnarchive,
 } = documentPersistence
+
+if (embedded) {
+  const channel = getEmbedSession()!
+  function applyTheme({ data }: MessageEvent) {
+    if (data?.type === 'ses:theme' && (data.theme === 'dark' || data.theme === 'light')) {
+      document.documentElement.dataset.sesTheme = data.theme
+    }
+  }
+  channel.port.addEventListener('message', applyTheme)
+  onBeforeUnmount(() => channel.port.removeEventListener('message', applyTheme))
+  watch(() => store.currentDocument?.revision, revision => {
+    if (!loading.value && revision !== undefined && store.currentDocument?.uid === channel.ref.uid) {
+      channel.port.postMessage({ type: 'ses:revision', ...channel.ref, revision })
+    }
+  })
+  watch([documentPersistence.bodyChangeVersion, () => store.currentDocument?.revision], () => {
+    if (contentReady.value && !loading.value) getEmbedSession()?.port.postMessage({ type: 'ses:quote-invalidated' })
+  }, { flush: 'sync' })
+  let observer: ResizeObserver | undefined
+  onBeforeUnmount(() => observer?.disconnect())
+  watch(loading, busy => {
+    if (busy) return
+    const session = getEmbedSession()
+    if (!session) return
+    const doc = store.currentDocument
+    const ed = editor.value
+    if (!contentReady.value || !ed || doc?.id !== session.ref.documentId || doc.uid !== session.ref.uid) {
+      session.port.postMessage({ type: 'ses:error' })
+      closeEmbed()
+      return
+    }
+    const target = route.query.node
+    if (typeof target === 'string' && target) {
+      ed.state.doc.descendants((node, pos) => {
+        if (node.attrs.nodeId !== target) return
+        const element = ed.view.nodeDOM(pos)
+        if (!(element instanceof HTMLElement)) return false
+        // 外壳收到 ready 才会显示 iframe。布局可用后再定位，避免隐藏时滚动失效。
+        observer = new ResizeObserver(entries => {
+          if (!entries.some(entry => entry.contentRect.height > 0)) return
+          observer?.disconnect()
+          element.scrollIntoView({ block: 'center' })
+        })
+        observer.observe(ed.view.dom)
+        return false
+      })
+    }
+    session.port.postMessage({ type: 'ses:ready', ...session.ref, revision: doc.revision })
+  }, { flush: 'post', once: true })
+}
 
 const validationUnavailable = computed(() => archiving.value || documentUnavailable.value || ((parkedArchiveDraft.value || pendingArchiveRead.value) && !committedArchive.value))
 const validation = useDocumentValidation({
@@ -535,7 +608,7 @@ onBeforeUnmount(() => {
 })
 
 function goHome() {
-  router.push('/')
+  if (!embedded) router.push('/')
 }
 
 // === 查看历史（占位） ===
@@ -744,6 +817,9 @@ function setEditorContent(content: Record<string, unknown>) {
 .slide-right-enter-active, .slide-right-leave-active { transition: all 0.3s ease; }
 .slide-right-enter-from,  .slide-right-leave-to     { transform: translateX(100%); opacity: 0; }
 
+.draft-recovery { flex: none; max-height: 25%; overflow: auto; padding: 6px 12px; background: var(--ses-accent-soft); font-size: 13px; }
+.draft-recovery div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.draft-recovery button { color: var(--ses-accent); cursor: pointer; padding: 5px; }
 /* === settings tab === */
 .settings-host { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 
@@ -895,5 +971,58 @@ function setEditorContent(content: Record<string, unknown>) {
   .nav-r > .el-button { padding: 7px 9px; }
   .ses-save-pill { padding: 4px 7px; font-size: 9px; }
   .ed-tab { padding: 5px 10px; font-size: 11px; }
+}
+
+.is-embedded .ed-nav {
+  display: flex; flex-wrap: wrap; justify-content: space-between;
+  padding: 6px 10px; height: auto; min-height: 44px; gap: 6px;
+}
+.is-embedded .ed-tab { padding: 4px 10px; font-size: 12px; }
+.is-embedded .nav-r { gap: 6px; flex-wrap: wrap; }
+.is-embedded .nav-actions { padding-left: 6px; }
+.is-embedded .nav-actions .nav-btn { min-width: 28px; padding: 0 5px; height: 28px; }
+.is-embedded .ses-save-pill { font-size: 11px; padding: 4px 6px; color: var(--ses-ink-2); }
+.is-embedded .embed-save { background: var(--ses-accent-soft); color: var(--ses-accent); font-weight: 600; height: 28px; }
+.is-embedded .embed-save:disabled { background: transparent; color: var(--ses-ink-3); }
+.is-embedded :deep(.ed-toolbar) { padding: 4px 8px; min-height: 36px; gap: 2px; }
+.is-embedded :deep(.tbar-group) { height: 28px; }
+.is-embedded :deep(.ed-toolbar .tbar-btn) { padding: 0 5px; min-width: 24px; height: 26px; font-size: 12px; }
+.is-embedded :deep(.tbar-sep) { margin: 0 3px; }
+.is-embedded :deep(.tbar-search) { width: clamp(100px, calc(100vw - 480px), 145px); }
+.is-embedded :deep(.tbar-group[aria-label="插入内容要素"]) { order: 1; }
+.is-embedded :deep(.ed-toolbar > .tbar-sep:last-of-type) { display: none; }
+.is-embedded :deep(.editor-content::before) { display: none; }
+.is-embedded :deep(.editor-content) { border-radius: 8px; }
+.is-embedded .nav-validation-run { color: var(--ses-ink-2); font-size: 12px; font-weight: 500; }
+.is-embedded .embed-save:not(:disabled) { color: var(--ses-ink); }
+.is-embedded :deep(.ed-toolbar .tbar-label) { color: var(--ses-ink-3); }
+.is-embedded .conflict-banner { color: var(--ses-ink); }
+@media (max-width: 800px) {
+  .is-embedded :deep(.editor-content-wrapper) { padding: 10px 6px 40px; min-width: 0; }
+  .is-embedded :deep(.editor-content) { padding: 28px clamp(12px, 4vw, 32px); overflow-x: auto; }
+  .is-embedded :deep(.outline-host), .is-embedded .version-sidebar {
+    position: absolute; inset-block: 0; z-index: 10; max-width: 100%;
+    background: var(--ses-surface); box-shadow: var(--ses-shadow-paper);
+  }
+  .is-embedded .version-sidebar { right: 0; width: min(380px, 100%); min-width: 0; }
+  .is-embedded .conflict-banner, .is-embedded .unavailable-banner { padding: 6px 8px; gap: 5px; }
+}
+@media (max-width: 580px) {
+  .is-embedded .ed-nav { padding: 5px 6px; gap: 4px; }
+  .is-embedded .nav-r { display: contents; }
+  .is-embedded .embed-save { margin-left: auto; }
+  .is-embedded .ses-save-pill { min-width: 90px; justify-content: center; }
+  .is-embedded .nav-actions {
+    order: 2; width: 100%; border-left: 0; padding-left: 0; gap: 6px;
+    justify-content: start;
+  }
+  .is-embedded .nav-split { margin-left: auto; }
+  .is-embedded .nav-actions .nav-btn { min-width: 26px; padding: 0 4px; }
+  .is-embedded .nav-validation-run { white-space: nowrap; }
+  .is-embedded :deep(.ed-toolbar .tbar-label), .is-embedded :deep(.tbar-sep) { display: none; }
+  .is-embedded :deep(.ed-toolbar .tbar-btn) { padding: 0 4px; }
+  .is-embedded :deep(.ed-toolbar .tbar-group) { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+  .is-embedded :deep(.ed-toolbar .tbar-group > *) { flex-shrink: 0; }
+  .is-embedded :deep(.tbar-search) { flex: 1 0 108px; order: 2; }
 }
 </style>

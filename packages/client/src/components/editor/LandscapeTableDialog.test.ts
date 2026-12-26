@@ -6,6 +6,9 @@ import { DOMSerializer } from '@tiptap/pm/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PMJsonNode } from '@ses/shared'
 import LandscapeTableDialog from './LandscapeTableDialog.vue'
+import StandardEditorCanvas from './StandardEditorCanvas.vue'
+import { useStandardEditorCore, type StandardEditorCore } from '@/composables/useStandardEditorCore'
+import { dispatchExpandLandscapeTable } from '@/utils/landscapeTable'
 import { createEditorExtensions } from '@/extensions/editorExtensions'
 import {
   buildMergedStdTableNode,
@@ -559,4 +562,83 @@ describe('LandscapeTableDialog', () => {
 
     app.unmount()
   })
+})
+
+async function mountDraftCanvas() {
+  const root = document.createElement('div')
+  document.body.append(root)
+  roots.push(root)
+  let core!: StandardEditorCore
+  const app = createApp({
+    setup() {
+      core = useStandardEditorCore()
+      return () => h(StandardEditorCanvas, { core })
+    },
+  })
+  app.use(ElementPlus).mount(root)
+  await nextTick()
+  core.editor.value!.commands.setContent({ type: 'doc', content: [makeSampleStdTable()] })
+  await settle()
+  const drafts: unknown[] = []
+  const stop = core.onLandscapeDraft(payload => drafts.push(payload))
+  return { app, core, drafts, stop }
+}
+
+it('回收后仅恢复到脏弹窗，原表或目标不匹配、格式错误和已有编辑时均拒绝覆盖', async () => {
+  const first = await mountDraftCanvas()
+  dispatchExpandLandscapeTable({ nodeId: 'tbl-3' })
+  await settle()
+  const modal = first.core.landscapeDialogRef.value!.getEditor()!
+  modal.chain().setTextSelection(5).insertContent('甲').run()
+  modal.commands.insertContent('乙')
+  const reopened = first.core.editor.value!.getJSON()
+  first.app.unmount()
+  expect(first.drafts).toHaveLength(2)
+  expect(JSON.stringify(first.drafts[0])).not.toContain('乙')
+  const draft = structuredClone(first.drafts[1]) as Record<string, unknown>
+  expect(JSON.stringify(draft)).toContain('甲乙')
+  const { core, app, drafts } = await mountDraftCanvas()
+  try {
+    const main = core.editor.value!
+    main.commands.setContent(reopened)
+    const original = main.getJSON()
+    expect(await core.restoreLandscapeDraft({ ...draft, nodeId: 'other' })).toBe(false)
+    expect(await core.restoreLandscapeDraft({ ...draft, modalDoc: { type: 'doc' } })).toBe(false)
+    main.view.dispatch(main.state.tr.setNodeAttribute(0, 'orientation', 'portrait'))
+    expect(await core.restoreLandscapeDraft(draft)).toBe(false)
+    expect(core.showLandscapeDialog.value).toBe(false)
+    main.commands.setContent(original)
+    expect(await core.restoreLandscapeDraft(draft)).toBe(true)
+    await settle()
+    expect(core.hasUnappliedLandscapeEdits()).toBe(true)
+    expect(main.getJSON()).toEqual(original)
+    expect(core.landscapeDialogRef.value!.getEditor()!.getText()).toContain('甲乙')
+    expect(await core.restoreLandscapeDraft(first.drafts[0])).toBe(false)
+    document.querySelector<HTMLButtonElement>('[data-testid="lt-apply-btn"]')!.click()
+    await settle()
+    expect(main.getText()).toContain('甲乙')
+    expect(drafts.at(-1)).toBeNull()
+  } finally { app.unmount() }
+})
+
+it('撤销至初始内容和明确放弃才清理草稿，停止监听后不再通知', async () => {
+  const { app, core, drafts, stop } = await mountDraftCanvas()
+  try {
+    dispatchExpandLandscapeTable({ nodeId: 'tbl-3' })
+    await settle()
+    const modal = core.landscapeDialogRef.value!.getEditor()!
+    modal.chain().setTextSelection(5).insertContent('甲').run()
+    modal.commands.undo()
+    expect(drafts).toEqual([expect.any(Object), null])
+    modal.commands.redo()
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    document.querySelector<HTMLButtonElement>('[data-testid="lt-cancel-btn"]')!.click()
+    await settle()
+    expect(drafts).toEqual([expect.any(Object), null, expect.any(Object), null])
+    stop()
+    dispatchExpandLandscapeTable({ nodeId: 'tbl-3' })
+    await settle()
+    core.landscapeDialogRef.value!.getEditor()!.chain().setTextSelection(5).insertContent('乙').run()
+    expect(drafts).toHaveLength(4)
+  } finally { app.unmount() }
 })

@@ -1,7 +1,7 @@
 <template>
   <!-- 以路径为 key：编辑器页面只在 onMounted 里按 :id 加载文档，从一份文档直接进入另一份（如冲突时「另存为副本」）必须重建页面 -->
   <router-view :key="$route.path" />
-  <SystemOverlay />
+  <SystemOverlay v-if="!embedded" />
 </template>
 
 <script setup lang="ts">
@@ -14,13 +14,17 @@ import SystemOverlay from '@/components/system/SystemOverlay.vue'
 import { useBackgroundRunGuard } from '@/composables/useBackgroundRunGuard'
 import { useSystemStore } from '@/stores/system'
 
-const systemStore = useSystemStore()
-useBackgroundRunGuard()
+import { isEmbedded } from '@/mcp-embed/handshake'
+
+const embedded = isEmbedded()
+const systemStore = embedded ? null : useSystemStore()
+if (!embedded) useBackgroundRunGuard()
 
 onMounted(() => {
   const html = document.documentElement
   if (!html.dataset.sesTheme) html.dataset.sesTheme = 'light'
   if (!html.dataset.sesDensity) html.dataset.sesDensity = 'regular'
+  if (!systemStore) return
   void systemStore.loadInfo().then(() => {
     void systemStore.checkForUpdateInBackground()
   })

@@ -84,6 +84,63 @@ describe('T04 view security', () => {
       .send(ticket);
   }
 
+  it('restricts status and private handshake tickets to active App sessions', async () => {
+    const ref = await create('仅供编辑器显示');
+    const name = 'read_view_session';
+    const definition = (await mcp.client.listTools()).tools.find(
+      (t) => t.name === name,
+    );
+    expect(definition?._meta?.ui).toEqual({ visibility: ['app'] });
+    const status = await mcp.client.callTool({ name, arguments: ref });
+    expect(status.structuredContent).toEqual(
+      await read(`ses://status/${ref.documentId}/${ref.uid}`),
+    );
+    expect(JSON.stringify(status)).not.toMatch(/viewToken|仅供编辑器显示/);
+    for (const args of [
+      { ...ref, uid: 'other', nonce },
+      { ...ref, nonce: 'invalid' },
+      { ...ref, unexpected: true },
+    ]) {
+      const failure = await mcp.client.callTool({ name, arguments: args });
+      expect(failure.isError).toBe(true);
+      expect(failure._meta).toBeUndefined();
+    }
+    const issueInApp = async () => {
+      const result = await mcp.client.callTool({
+        name,
+        arguments: { ...ref, nonce },
+      });
+      const ticket = (result._meta as { viewTicket: ViewTicket }).viewTicket;
+      expect(ticket).toMatchObject({
+        ...ref,
+        nonce,
+        viewToken: expect.any(String),
+      });
+      const visible = JSON.stringify([
+        result.content,
+        result.structuredContent,
+      ]);
+      expect(visible).not.toContain(ticket.viewToken);
+      expect(visible).not.toContain(nonce);
+      return ticket;
+    };
+    const ticket = await issueInApp();
+    await consume(ticket).expect(200);
+    await consume(ticket).expect(403);
+    const legacy = await connectMcp(t);
+    try {
+      expect(
+        (await legacy.client.callTool({ name, arguments: { ...ref, nonce } }))
+          .isError,
+      ).toBe(true);
+    } finally {
+      await legacy.close();
+    }
+    const revoked = await issueInApp();
+    await mcp.transport.terminateSession();
+    await consume(revoked).expect(403);
+  });
+
   it('reject stale identity, expired or replayed tickets', async () => {
     const ref = await create('正文');
     const valid = await issue(ref);
@@ -121,7 +178,7 @@ describe('T04 view security', () => {
     await consume(last).expect(403);
   });
 
-  it('requires a 5173 origin, JSON and a matching nonce', async () => {
+  it('requires a verified editor source, JSON and a matching nonce', async () => {
     const ticket = await issue(await create('正文'));
     await t.http.post('/api/mcp-view/consume').send(ticket).expect(403);
     await consume(ticket, 'http://localhost:3000').expect(403);
@@ -136,6 +193,55 @@ describe('T04 view security', () => {
     );
     expect(error.text).not.toContain(ticket.viewToken);
     await consume(await issue(ticket)).expect(200);
+  });
+
+  it('accepts a same-origin editor fetch without Origin only with matching browser metadata', async () => {
+    const ref = await create('正文');
+    const ticket = await issue(ref);
+    const headers = {
+      Host: '127.0.0.1:5173',
+      Referer:
+        editorOrigin + '/editor/' + ref.documentId + '?embed=mcp-app&node=p1',
+      'Sec-Fetch-Site': 'same-origin',
+      'Sec-Fetch-Mode': 'same-origin',
+    };
+    const post = (changes: Record<string, string> = {}) =>
+      t.http.post('/api/mcp-view/consume').set({ ...headers, ...changes });
+    for (const key of ['Referer', 'Sec-Fetch-Site', 'Sec-Fetch-Mode']) {
+      await post().unset(key).send(ticket).expect(403);
+    }
+    for (const changes of [
+      { Origin: 'null' },
+      { Origin: 'https://outside.invalid' },
+      { Origin: 'http://localhost:3000' },
+      { 'Sec-Fetch-Site': 'same-site' },
+      { 'Sec-Fetch-Site': 'cross-site' },
+      { 'Sec-Fetch-Mode': 'navigate' },
+      { 'Sec-Fetch-Mode': 'cors' },
+      { Referer: 'null' },
+      { Referer: 'http://localhost:5173/editor/1' },
+      { Referer: 'http://127.0.0.1:5173@outside.invalid/' },
+      { Referer: 'http://outside.invalid@127.0.0.1:5173/' },
+      { Referer: 'https://127.0.0.1:5173/' },
+      { Host: '127.0.0.1:3000', Referer: 'http://127.0.0.1:3000/editor/1' },
+    ] as Record<string, string>[]) {
+      await post(changes).send(ticket).expect(403);
+    }
+    await post().type('text/plain').send(JSON.stringify(ticket)).expect(415);
+    await post().send(ticket).expect(200, ref);
+    await post().send(ticket).expect(403);
+    const local = {
+      Host: 'localhost:5173',
+      Referer:
+        'http://localhost:5173/editor/' + ref.documentId + '?embed=mcp-app',
+    };
+    const fresh = await issue(ref);
+    await post(local)
+      .send({ ...fresh, nonce: nonce + '-wrong' })
+      .expect(403);
+    await post(local)
+      .send(await issue(ref))
+      .expect(200, ref);
   });
 
   it('does not echo malformed JSON sent to the ticket endpoint', async () => {

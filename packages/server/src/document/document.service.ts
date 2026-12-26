@@ -41,6 +41,15 @@ export function revisionConflict(
   });
 }
 
+function checkIdentity(doc: DocumentEntity, expectedUid?: string): void {
+  if (expectedUid !== undefined && doc.uid !== expectedUid) {
+    throw new ConflictException({
+      code: 'view-identity-mismatch',
+      message: '文档身份已变化，请重新打开文档。',
+    });
+  }
+}
+
 export function archivedConflict(): ConflictException {
   return new ConflictException({ statusCode: 409, error: 'Conflict', code: 'document-archived', message: '文档已归档，请先取消归档后再修改' });
 }
@@ -118,8 +127,8 @@ export class DocumentService {
   }
 
   /** 读取单个文档；不存在抛 404。排在在途事务之后，只会读到已提交的数据；不可在锁内调用，见类注释。 */
-  async findOne(id: number): Promise<DocumentEntity> {
-    return this.writes.run(() => this.findOneIn(this.docRepo, id));
+  async findOne(id: number, expectedUid?: string): Promise<DocumentEntity> {
+    return this.writes.run(() => this.findOneIn(this.docRepo, id, expectedUid));
   }
 
   /** 回收站摘要只包含删除态文档；未选择 content 与 versions，避免读取大正文。 */
@@ -182,15 +191,17 @@ export class DocumentService {
    * updatedAt 由 TypeORM 对 @UpdateDateColumn 自动附加到 SET 中。
    *
    * @param origin 事件里记录的写入来源；缺省为 human（PUT 来自编辑器）。
+   * @param expectedUid 嵌入编辑器握手确认的文档身份，与修订号一起参与条件更新。
    */
   async update(
     id: number,
     baseRevision: number,
     data: DocumentUpdateFields,
     origin: DocumentChangeOrigin = { source: 'human' },
+    expectedUid?: string,
   ): Promise<DocumentEntity> {
     const updated = await this.writes.run(() =>
-      this.conditionalUpdate(this.docRepo, id, baseRevision, data),
+      this.conditionalUpdate(this.docRepo, id, baseRevision, data, expectedUid),
     );
     this.publishChange(updated, origin);
     return updated;
@@ -380,9 +391,11 @@ export class DocumentService {
   private async findOneIn(
     repo: Repository<DocumentEntity>,
     id: number,
+    expectedUid?: string,
   ): Promise<DocumentEntity> {
     const doc = await repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
+    checkIdentity(doc, expectedUid);
     return doc;
   }
 
@@ -404,11 +417,16 @@ export class DocumentService {
     id: number,
     baseRevision: number,
     data: DocumentUpdateFields,
+    expectedUid?: string,
   ): Promise<DocumentEntity> {
     let payload: DocumentUpdateFields = data;
     if (data.meta !== undefined) {
-      const current = await repo.findOne({ where: { id, deletedAt: IsNull() }, select: { id: true, meta: true, archivedAt: true } });
+      const current = await repo.findOne({
+        where: { id, deletedAt: IsNull() },
+        select: { id: true, uid: true, meta: true, archivedAt: true },
+      });
       if (!current) throw new NotFoundException(`Document #${id} not found`);
+      checkIdentity(current, expectedUid);
       if (current.archivedAt) throw archivedConflict();
       const currentMeta = (current.meta ?? {}) as Record<string, unknown>;
       const incomingMeta = data.meta as Record<string, unknown>;
@@ -446,23 +464,25 @@ export class DocumentService {
       }
     }
 
-    const result = await repo
+    const update = repo
       .createQueryBuilder()
       .update(DocumentEntity)
       .set({ ...payload, revision: () => 'revision + 1' } as DocumentSetValues)
       .where('id = :id AND revision = :baseRevision AND deletedAt IS NULL AND archivedAt IS NULL', {
         id,
         baseRevision,
-      })
-      .execute();
-    if (result.affected === 1) return this.findOneIn(repo, id);
+      });
+    if (expectedUid !== undefined) update.andWhere('uid = :expectedUid', { expectedUid });
+    const result = await update.execute();
+    if (result.affected === 1) return this.findOneIn(repo, id, expectedUid);
 
-    // 没有匹配到行：区分「文档不存在」与「revision 已变化」。
+    // 先确认文档身份，避免在冲突响应中返回另一份文档的归档状态或修订号。
     const current = await repo.findOne({
       where: { id, deletedAt: IsNull() },
-      select: { id: true, revision: true, archivedAt: true },
+      select: { id: true, uid: true, revision: true, archivedAt: true },
     });
     if (!current) throw new NotFoundException(`Document #${id} not found`);
+    checkIdentity(current, expectedUid);
     if (current.archivedAt) throw archivedConflict();
     throw revisionConflict(current.revision, baseRevision);
   }

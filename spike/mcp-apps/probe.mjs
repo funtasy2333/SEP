@@ -24,21 +24,27 @@ const {
 
 const { values } = parseArgs({
   options: {
+    context: { type: 'boolean', default: false },
     transport: { type: 'string', default: 'stdio' },
     port: { type: 'string', default: '3100' },
   },
 })
 const mode = values.transport
-const uri = 'ui://ses/document-view'
+const context = values.context
+const uri = context ? 'ui://ses/quote-probe' : 'ui://ses/document-view'
 const status = 'ses://probe/status'
 const mimeType = 'text/html;profile=mcp-app'
-const frameDomains = ['http://localhost:5173', 'http://127.0.0.1:5173']
-const shell = readFileSync(new URL('./probe.html', import.meta.url), 'utf8')
+const frameDomains = context ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173']
+const shell = readFileSync(new URL(context ? './context.html' : './probe.html', import.meta.url), 'utf8')
 const resources = [
   { uri, name: 'SES probe', mimeType },
-  { uri: status, name: 'Synthetic status', mimeType: 'application/json' },
+  ...(context ? [] : [{ uri: status, name: 'Synthetic status', mimeType: 'application/json' }]),
 ]
-const tools = [
+const tools = (context ? [{
+  name: 'ses_quote_probe',
+  description: 'Show the SES native quote test card. The user operates this synthetic probe manually.',
+  _meta: { ui: { resourceUri: uri } },
+}] : [
   {
     name: 'ses_probe',
     description: 'Show the read-only SES compatibility probe with synthetic data.',
@@ -49,7 +55,7 @@ const tools = [
     description: 'UI-only echo, synthetic data.',
     _meta: { ui: { visibility: ['app'] } },
   },
-].map((t) => ({
+]).map((t) => ({
   ...t,
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, openWorldHint: false },
@@ -58,7 +64,7 @@ const tools = [
 async function createProbe(transport) {
   let calls = 0
   const server = new Server(
-    { name: 'ses-codex-probe', version: '1.0.0' },
+    { name: context ? 'ses-quote-probe' : 'ses-codex-probe', version: '1.0.0' },
     { capabilities: { tools: {}, resources: {} } },
   )
   const capabilities = () => server.getClientCapabilities()?.extensions?.['io.modelcontextprotocol/ui']
@@ -101,7 +107,7 @@ async function createProbe(transport) {
         ],
       }
     }
-    if (params.uri === status) {
+    if (!context && params.uri === status) {
       record('resources/read', 'json')
       return {
         contents: [
@@ -119,6 +125,7 @@ async function createProbe(transport) {
     if (!tools.some((t) => t.name === params.name) || Object.keys(params.arguments ?? {}).length)
       return { isError: true, content: [{ type: 'text', text: 'Unknown tool or unexpected arguments' }] }
     record('tools/call', params.name)
+    if (context) return { content: [{ type: 'text', text: '请在 SES 引用测试卡片中手动操作。' }] }
     const delayed = params._meta?.['ses/probeDelay'] === true
     if (delayed) await wait(65000, undefined, { signal })
     const data = {

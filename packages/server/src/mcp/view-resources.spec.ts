@@ -5,6 +5,7 @@ import {
   UI_EXTENSION,
   VIEW_MIME_TYPE,
   VIEW_PREVIEW_TOOL,
+  VIEW_SESSION_TOOL,
   VIEW_RESOURCE_URI,
 } from './view-resources';
 
@@ -26,7 +27,11 @@ describe('MCP App resources', () => {
     });
     for (const tool of tools.filter((item) => item !== uiTools[0])) {
       expect(tool._meta?.ui).toEqual({
-        visibility: [tool.name === VIEW_PREVIEW_TOOL ? 'app' : 'model'],
+        visibility: [
+          [VIEW_PREVIEW_TOOL, VIEW_SESSION_TOOL].includes(tool.name)
+            ? 'app'
+            : 'model',
+        ],
       });
     }
 

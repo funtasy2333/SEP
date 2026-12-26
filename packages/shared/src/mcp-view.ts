@@ -1,6 +1,7 @@
 /** 数字 ID 仅在当前数据库内有效，跨会话还需核对 uid。 */
 export type DocRef = { documentId: number; uid: string };
 
+export const VIEW_SESSION_TOOL = 'read_view_session';
 export const VIEW_PREVIEW_TOOL = 'read_document_preview';
 
 /** 可出现在工具文本及对话历史中的公开定位信息。 */

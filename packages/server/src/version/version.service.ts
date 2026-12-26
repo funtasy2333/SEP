@@ -63,10 +63,14 @@ export class VersionService {
    * （读与写因此串行，对单连接的 SQLite 可以接受）。不可在 `DocumentService.transaction` 的回调里调用
    * （锁不可重入，会死锁）：事务内要读请用事务传入的 manager。
    */
-  async findByDocument(documentId: number): Promise<VersionEntity[]> {
+  async findByDocument(documentId: number, expectedUid?: string): Promise<VersionEntity[]> {
     return this.writes.run(async () => {
       const active = await this.documentRepo.exist({
-        where: { id: documentId, deletedAt: IsNull() },
+        where: {
+          id: documentId,
+          deletedAt: IsNull(),
+          ...(expectedUid !== undefined && { uid: expectedUid }),
+        },
       });
       if (!active)
         throw new NotFoundException(`Document #${documentId} not found`);
@@ -78,16 +82,17 @@ export class VersionService {
   }
 
   /** 单个版本的详情，含 baseContent（列表接口不返回）。同样经过写锁，约定见 {@link findByDocument}。 */
-  async findOne(id: number): Promise<VersionEntity> {
-    const version = await this.writes.run(() =>
-      this.versionRepo
+  async findOne(id: number, expectedUid?: string): Promise<VersionEntity> {
+    const version = await this.writes.run(() => {
+      const query = this.versionRepo
         .createQueryBuilder('version')
         .innerJoin('version.document', 'document')
         .addSelect('version.baseContent')
         .where('version.id = :id', { id })
-        .andWhere('document.deletedAt IS NULL')
-        .getOne(),
-    );
+        .andWhere('document.deletedAt IS NULL');
+      if (expectedUid !== undefined) query.andWhere('document.uid = :expectedUid', { expectedUid });
+      return query.getOne();
+    });
     if (!version) throw new NotFoundException(`Version #${id} not found`);
     return version;
   }

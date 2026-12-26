@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Headers,
   Post,
   Param,
   Body,
@@ -17,14 +18,18 @@ export class VersionController {
   @Get('document/:documentId')
   findByDocument(
     @Param('documentId', ParseIntPipe) documentId: number,
+    @Headers('x-ses-document-uid') expectedUid?: string,
   ): Promise<VersionEntity[]> {
-    return this.versionService.findByDocument(documentId);
+    return this.versionService.findByDocument(documentId, expectedUid);
   }
 
   /** 单个版本详情，含 baseContent（AI 写入的版本才有，其余为 null）。 */
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number): Promise<VersionEntity> {
-    return this.versionService.findOne(id);
+  findOne(
+    @Param('id', ParseIntPipe) id: number,
+    @Headers('x-ses-document-uid') expectedUid?: string,
+  ): Promise<VersionEntity> {
+    return this.versionService.findOne(id, expectedUid);
   }
 
   @Post()

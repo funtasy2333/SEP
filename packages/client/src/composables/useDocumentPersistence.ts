@@ -1,3 +1,4 @@
+import { isEmbedded } from '@/mcp-embed/handshake'
 import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import type { Editor } from '@tiptap/core'
@@ -44,6 +45,7 @@ export interface UseDocumentPersistenceOptions {
   setSuppressUpdate: (suppressed: boolean) => void
   hasUnappliedLandscapeEdits: () => boolean
   isImportingXml: () => boolean
+  prepareEmbed?: () => Promise<boolean>
   isExportBusy: () => boolean
   isVersionPanelOpen: () => boolean
   store?: ReturnType<typeof useDocumentStore>
@@ -72,6 +74,7 @@ export interface DocumentPersistence {
   isArchived: ComputedRef<boolean>
   documentUnavailable: ComputedRef<boolean>
   unavailableMessage: Ref<string>
+  bodyChangeVersion: Ref<number>
   dirty: Ref<boolean>
   contentReady: Ref<boolean>
   scheduleAutoSave: () => void
@@ -139,7 +142,8 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
   const committedArchive = ref<DocumentData | null>(null)
   const archiving = ref(false)
   const pendingArchiveRead = ref(false)
-  const writeLocked = computed(() => Boolean(archiveTime.value) || parkedArchiveDraft.value || archiving.value || pendingArchiveRead.value)
+  const storageLocked = ref(!!options.prepareEmbed)
+  const writeLocked = computed(() => storageLocked.value || Boolean(archiveTime.value) || parkedArchiveDraft.value || archiving.value || pendingArchiveRead.value)
   const isArchived = computed(() => Boolean(archiveTime.value))
   const documentUnavailable = computed(() => store.isDocumentUnavailable(documentId.value))
   const unavailableMessage = ref('文档已移入回收站或当前页面已失效。')
@@ -147,7 +151,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
   const dirty = ref(false)
   const contentReady = ref(false)
-  let bodyChangeVersion = 0
+  const bodyChangeVersion = ref(0)
   let bodySavePromise: Promise<boolean> | null = null
 
   watch(settingsDraft, () => {
@@ -156,7 +160,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
 
   function scheduleAutoSave() {
     if (!contentReady.value || writeLocked.value) return
-    bodyChangeVersion += 1
+    bodyChangeVersion.value += 1
     dirty.value = true
     queueAutoSave()
   }
@@ -190,8 +194,8 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       stage: string
       content: Record<string, unknown>
     })
-    settingsDraft.value = draft
     settingsBaseline.value = cloneDocumentSettingsDraft(draft)
+    settingsDraft.value = draft
     settingsSaveError.value = false
   }
 
@@ -306,7 +310,8 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       }
     }
 
-    const draftSnapshot = { ...draft, titleCn: title }
+    const submitted = cloneDocumentSettingsDraft(draft)
+    const draftSnapshot = { ...submitted, titleCn: title }
     const meta = documentMetaFromSettingsDraft(currentDocument.meta, draftSnapshot)
     const baseline = settingsBaseline.value
     const edited = {
@@ -317,7 +322,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     persistenceOperation.value = 'settings-save'
     saving.value = true
     settingsSaveError.value = false
-    const bodyVersionAtSave = bodyChangeVersion
+    const bodyVersionAtSave = bodyChangeVersion.value
     try {
       const content = synchronizeCoverMetadata(currentEditor.getJSON(), meta, edited)
       // Validate the candidate against the live production schema without changing editor state.
@@ -333,8 +338,13 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       if (writeLocked.value || documentUnavailable.value) return
       // Apply metadata after persistence succeeds because the request may have overlapped body edits.
       synchronizeEditorCover(meta, edited)
-      hydrateSettingsDraft(updated)
-      if (bodyChangeVersion === bodyVersionAtSave) dirty.value = false
+      if (settingsDraft.value && !sameDocumentSettingsDraft(settingsDraft.value, submitted)) {
+        // 请求在途时的输入属于下一份草稿，只推进已提交基准。
+        settingsBaseline.value = documentSettingsDraftFromDocument(updated)
+      } else {
+        hydrateSettingsDraft(updated)
+      }
+      if (bodyChangeVersion.value === bodyVersionAtSave) dirty.value = false
       else dirty.value = true
       lastSaved.value = new Date().toLocaleTimeString('zh-CN')
       ElMessage.success('文件设置已保存')
@@ -354,6 +364,8 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     window.addEventListener('beforeunload', guardUnsavedSettings)
     const id = documentId.value
     try {
+      if (options.prepareEmbed) storageLocked.value = !await options.prepareEmbed()
+      if (changeSyncStopped) return
       await store.fetchDocument(id)
       archiveTime.value = store.currentDocument?.archivedAt ?? null
       editor.value?.setEditable(!writeLocked.value, false)
@@ -388,7 +400,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       // 补上「读取文档」与「订阅生效」之间可能错过的修改。连接失败不影响编辑。
       startChangeSync()
       noteLegacyUntitledClauses(legacyUntitledClauses)
-      if (needsNodeIdPersistence && !writeLocked.value) {
+      if (needsNodeIdPersistence && !writeLocked.value && !isEmbedded()) {
         // The NodeId plugin has already normalized the live editor state. Persist
         // that exact document now so a cold reopen does not generate new anchors.
         scheduleAutoSave()
@@ -396,7 +408,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       }
     } catch {
       ElMessage.error('文档加载失败')
-      router.push('/')
+      if (!isEmbedded()) router.push('/')
     } finally {
       loading.value = false
     }
@@ -407,7 +419,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     stopChangeSync()
     clearAutoSaveTimer()
     // 冲突状态下内容已无法写回服务端（会得到同样的 409），离开前已由路由守卫确认放弃。
-    if (dirty.value && !isImportingXml() && !saveConflict.value && !documentUnavailable.value && !writeLocked.value && editor.value && store.currentDocument) {
+    if (!isEmbedded() && dirty.value && !isImportingXml() && !saveConflict.value && !documentUnavailable.value && !writeLocked.value && editor.value && store.currentDocument) {
       const content = synchronizeCoverMetadata(editor.value.getJSON(), store.currentDocument.meta)
       const currentId = store.currentDocument.id
       const baseRevision = store.currentDocument.revision
@@ -531,12 +543,12 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       return Promise.resolve(false)
     }
     clearAutoSaveTimer()
-    const changeVersionAtStart = bodyChangeVersion
+    const changeVersionAtStart = bodyChangeVersion.value
     const promise = (async (): Promise<boolean> => {
       try {
         const content = synchronizeCoverMetadata(currentEditor.getJSON(), persistedMeta)
         await store.updateDocument(currentDocumentId, { content })
-        if (bodyChangeVersion === changeVersionAtStart) dirty.value = false
+        if (bodyChangeVersion.value === changeVersionAtStart) dirty.value = false
         lastSaved.value = new Date().toLocaleTimeString('zh-CN')
         return true
       } catch (error) {
@@ -549,7 +561,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
         saving.value = false
         // A failed snapshot stays dirty, but only edits made during this request
         // require another autosave. Otherwise wait for a new edit or manual save.
-        if (dirty.value && bodyChangeVersion !== changeVersionAtStart) queueAutoSave()
+        if (dirty.value && bodyChangeVersion.value !== changeVersionAtStart) queueAutoSave()
       }
     })()
     bodySavePromise = promise
@@ -605,7 +617,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       conflictDialogVisible.value = false
       ElMessage.success('已载入最新内容')
       // 与首次打开一致：规范化补出的 nodeId 需要立即持久化，冲突已解除，自动保存恢复。
-      if (needsNodeIdPersistence && !writeLocked.value) scheduleAutoSave()
+      if (needsNodeIdPersistence && !writeLocked.value && !isEmbedded()) scheduleAutoSave()
       noteLegacyUntitledClauses(legacyUntitledClauses)
     } catch (error) {
       ElMessage.error(`重新加载失败，本页内容保持不变${error instanceof Error ? `：${error.message}` : ''}`)
@@ -696,6 +708,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     if (changeSyncStopped) return
     const id = documentId.value
     changeSync = startDocumentChangeSync({
+      pauseWhenHidden: isEmbedded(),
       documentId: id,
       getLocalRevision: () => (store.currentDocument?.id === id ? store.currentDocument.revision : undefined),
       readRevision: async () => (await store.readDocument(id)).revision,
@@ -828,7 +841,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     lastSaved.value = latest.updatedAt ? new Date(latest.updatedAt).toLocaleTimeString('zh-CN') : ''
     ElMessage.info({ message: externalUpdateNotice(cause), grouping: true })
     // 与首次打开一致：规范化补出的 nodeId 需要持久化。
-    if (needsNodeIdPersistence && !writeLocked.value) scheduleAutoSave()
+    if (needsNodeIdPersistence && !writeLocked.value && !isEmbedded()) scheduleAutoSave()
     noteLegacyUntitledClauses(legacyUntitledClauses)
     return true
   }
@@ -959,7 +972,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
 
   /** 旧稿的无题条（条文放在 clauseTitle）已由编辑器规范化为 IR 模型：需要持久化，并告知用户。 */
   function noteLegacyUntitledClauses(count: number) {
-    if (count <= 0) return
+    if (count <= 0 || isEmbedded()) return
     scheduleAutoSave()
     ElMessage.info(`已将 ${count} 处无题条的条文移入正文段`)
   }
@@ -987,6 +1000,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     documentUnavailable,
     unavailableMessage,
     dirty,
+    bodyChangeVersion,
     contentReady,
     scheduleAutoSave,
     clearAutoSaveTimer,

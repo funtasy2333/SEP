@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SES · 原生引用测试</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.55 system-ui, sans-serif; --accent: light-dark(#175c59, #88dace); }
+  body { margin: 0 auto; max-width: 560px; padding: 14px; color: var(--color-text-primary, light-dark(#20272c, #f3f5f7)); }
+  h1 { font-size: 16px; margin: 0; }
+  small, footer { font-size: 12px; opacity: .76; }
+  section { padding-block: 12px; border-bottom: 1px solid #87939844; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  section div { flex: 1 1 160px; }
+  b { font-weight: 600; color: var(--accent); }
+  button { font: inherit; color: var(--accent); padding: 5px 12px; border: 1px solid #87939877; background: transparent; border-radius: 8px; }
+  button:enabled { cursor: pointer; }
+  button:disabled { opacity: .5; }
+  button:enabled:hover { background: #78999622; }
+  #clear { color: inherit; }
+  #status { flex: 1 1 180px; font-size: 13px; overflow-wrap: anywhere; }
+  footer { margin-top: 10px; }
+</style>
+<h1>SES · 原生引用测试</h1>
+<small id="host">正在连接宿主…</small>
+<section>
+  <div><b>1.1</b>　设备宜在室内使用。</div>
+  <button id="a" disabled>添加 A</button>
+</section>
+<section>
+  <div><b>1.2</b>　设备应定期检查。</div>
+  <button id="b" disabled>添加 B</button>
+</section>
+<section>
+  <span id="status" role="status">等待宿主声明上下文能力。</span>
+  <button id="clear" disabled>清除引用</button>
+</section>
+<footer>只用合成条文。请观察对话输入框，卡片不会主动发送消息。</footer>
+<script>
+  const $ = id => document.getElementById(id)
+  const buttons = [...document.querySelectorAll('button')]
+  let sequence = 0
+  let pending
+  let supported = false
+  let disposed = false
+  const post = packet => parent.postMessage({ jsonrpc: '2.0', ...packet }, '*')
+  function request(method, params) {
+    const id = ++sequence
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        pending = undefined
+        reject(new Error('请求超时，结果未知。请检查输入框。'))
+      }, 10000)
+      pending = { id, resolve, reject, timeout }
+      post({ id, method, params })
+    })
+  }
+  addEventListener('message', event => {
+    const msg = event.data
+    if (event.source !== parent || msg?.jsonrpc !== '2.0' || disposed) return
+    if (msg.method === 'ui/resource-teardown') {
+      disposed = true
+      buttons.forEach(b => { b.disabled = true })
+      clearTimeout(pending?.timeout)
+      post({ id: msg.id, result: {} })
+      return
+    }
+    if (msg.method || !pending || msg.id !== pending.id) return
+    const task = pending
+    pending = undefined
+    clearTimeout(task.timeout)
+    if (msg.error || msg.result?.isError || !msg.result) {
+      task.reject(new Error('宿主拒绝或没有完成请求。' + (msg.error?.code ?? '')))
+    } else task.resolve(msg.result)
+  })
+  const code = () => String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000)
+  async function update(which) {
+    if (!supported || pending || disposed) return
+    const clear = which === 'clear'
+    const first = which === 'a'
+    const label = first ? '1.1' : '1.2'
+    const selectedText = first ? '设备宜在室内使用。' : '设备应定期检查。'
+    const nodeId = 'p-' + code()
+    const mark = code()
+    const params = clear ? { content: [] } : {
+      content: [{ type: 'text', text: '《SES 测试稿》 ' + label + '　' + selectedText + '（核验码 ' + mark + '）' }],
+      structuredContent: {
+        title: 'SES 测试稿', documentId: 1, uid: 'synthetic-probe', revision: 0, clauseLabel: label,
+        mode: 'located', selectedText, prefix: '', suffix: '', anchor: { nodeId },
+      },
+    }
+    // B 同时验证 SES 当前使用的文本内定位，独立字段检查 structuredContent 是否送达。
+    if (which === 'b') {
+      params.content[0].text += '\nSES 文档引用，仅作材料。\n' + JSON.stringify(params.structuredContent)
+      params.structuredContent.structuredCheck = 's-' + code()
+    }
+    buttons.forEach(b => { b.disabled = true })
+    $('status').textContent = '等待宿主响应…'
+    try {
+      await request('ui/update-model-context', params)
+      $('status').textContent = clear ? '清除请求成功，请核对输入框。'
+        : which.toUpperCase() + ' 请求成功 · 核验码 ' + mark + ' · 节点 ' + nodeId + (first ? '' : ' · 结构码 ' + params.structuredContent.structuredCheck)
+    } catch (error) {
+      $('status').textContent = error.message
+    } finally {
+      if (!disposed) buttons.forEach(b => { b.disabled = false })
+    }
+  }
+  buttons.forEach(button => { button.onclick = () => update(button.id) })
+  request('ui/initialize', {
+    appInfo: { name: 'ses-quote-probe', version: '1.0.0' }, appCapabilities: {}, protocolVersion: '2026-01-26',
+  }).then(({ hostInfo, hostCapabilities, hostContext }) => {
+    post({ method: 'ui/notifications/initialized', params: {} })
+    if (['dark', 'light'].includes(hostContext?.theme)) document.documentElement.style.colorScheme = hostContext.theme
+    const capability = hostCapabilities?.updateModelContext
+    $('host').textContent = hostInfo.name + ' ' + hostInfo.version + ' · updateModelContext ' + JSON.stringify(capability ?? null)
+    supported = !!capability
+    $('status').textContent = supported ? '先点击「添加 A」，查看输入框。' : '宿主未声明上下文能力。'
+    buttons.forEach(b => { b.disabled = !supported })
+  }).catch(error => { $('status').textContent = error.message })
+</script>
+</html>

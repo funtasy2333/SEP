@@ -190,12 +190,13 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   apply: [modalDocJson: PMJsonNode]
+  draft: [doc: PMNode | null]
   requestTableFootnote: [mode: 'table-new' | 'table-reference']
 }>()
 
 const modalEditor = shallowRef<Editor | undefined>(undefined)
 const revision = ref(0)
-let initialSnapshot = ''
+let initialSnapshot: PMNode | null = null
 let tableSelection: { doc: PMNode; bookmark: SelectionBookmark } | null = null
 let cancelling = false
 
@@ -231,7 +232,7 @@ const inCell = computed(() => {
 const isDirty = computed(() => {
   void revision.value
   if (!modalEditor.value || !initialSnapshot) return false
-  return JSON.stringify(modalEditor.value.getJSON()) !== initialSnapshot
+  return !modalEditor.value.state.doc.eq(initialSnapshot)
 })
 
 function destroyModalEditor(): void {
@@ -240,7 +241,7 @@ function destroyModalEditor(): void {
     modalEditor.value.destroy()
     modalEditor.value = undefined
   }
-  initialSnapshot = ''
+  initialSnapshot = null
 }
 
 async function pickModalImage(pos: number): Promise<void> {
@@ -270,7 +271,7 @@ function initModalEditor(): void {
     content: modalDoc as never,
     onCreate({ editor: createdEditor }) {
       if (!userModified) {
-        initialSnapshot = JSON.stringify(createdEditor.getJSON())
+        initialSnapshot = createdEditor.state.doc
       }
       baselineReady = true
       revision.value += 1
@@ -278,9 +279,11 @@ function initModalEditor(): void {
     onTransaction({ transaction }) {
       if (transaction.docChanged) {
         if (!baselineReady && transaction.getMeta('addToHistory') === false) {
-          if (!userModified) initialSnapshot = JSON.stringify(editor.getJSON())
+          if (!userModified) initialSnapshot = editor.state.doc
         } else {
           userModified = true
+          const doc = editor.state.doc
+          emit('draft', initialSnapshot?.eq(doc) ? null : doc)
         }
       }
       revision.value += 1
@@ -307,7 +310,7 @@ function initModalEditor(): void {
 
   modalEditor.value = editor
   if (!baselineReady && !userModified) {
-    initialSnapshot = JSON.stringify(editor.getJSON())
+    initialSnapshot = editor.state.doc
   }
   revision.value += 1
 }
@@ -441,6 +444,7 @@ async function handleCancel(): Promise<void> {
     emit('update:modelValue', false)
     return
   }
+  const current = modalEditor.value
   cancelling = true
   try {
     await ElMessageBox.confirm(
@@ -452,6 +456,8 @@ async function handleCancel(): Promise<void> {
         type: 'warning',
       },
     )
+    if (!current || modalEditor.value !== current || current.isDestroyed) return
+    emit('draft', null)
     emit('update:modelValue', false)
   } catch {
     // 用户选择继续编辑

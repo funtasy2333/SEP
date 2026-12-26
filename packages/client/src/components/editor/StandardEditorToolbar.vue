@@ -113,7 +113,8 @@
       <el-input
         v-model="searchText"
         size="small"
-        placeholder="查找正文，回车下一处"
+        :placeholder="compact ? '查找正文' : '查找正文，回车下一处'"
+        aria-label="查找正文"
         title="回车：下一处；Shift+回车：上一处；Esc：回到正文"
         :prefix-icon="Search"
         clearable
@@ -137,6 +138,7 @@ import type { StandardEditorCore } from '@/composables/useStandardEditorCore'
 const props = defineProps<{
   core: StandardEditorCore
   disabled?: boolean
+  compact?: boolean
 }>()
 
 const { editor, showOutline, searchText, searchStatus, cursorAllowsInlineFormula } = props.core

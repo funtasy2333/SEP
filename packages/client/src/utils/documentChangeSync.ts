@@ -70,6 +70,8 @@ export interface DocumentChangeSyncOptions {
   reconnectDelaysMs?: number[]
   /** 页面重新可见时的补充检查之间的最短间隔（毫秒），避免频繁切换标签页反复读取文档。默认 10 秒。 */
   minRecheckIntervalMs?: number
+  /** 卡片在后台释放 SSE 连接，重新连接时通过 open 补查。 */
+  pauseWhenHidden?: boolean
 }
 
 export interface DocumentChangeSync {
@@ -242,7 +244,18 @@ export function startDocumentChangeSync(options: DocumentChangeSyncOptions): Doc
    * 半开的连接既不报错也不重连），所以补充比较一次 revision。短时间内重复切换只检查一次。
    */
   function onVisibilityChange(): void {
-    if (stopped || document.visibilityState !== 'visible') return
+    if (stopped) return
+    if (options.pauseWhenHidden && createEventSource) {
+      if (document.visibilityState === 'hidden') {
+        if (reconnectTimer) clearTimeout(reconnectTimer)
+        reconnectTimer = null
+        const closing = source
+        source = null
+        closing?.close()
+      } else if (!source && !reconnectTimer) connect()
+      return
+    }
+    if (document.visibilityState !== 'visible') return
     if (Date.now() - lastCheckAt < minRecheckIntervalMs) return
     void checkRevision()
   }
@@ -259,6 +272,7 @@ export function startDocumentChangeSync(options: DocumentChangeSyncOptions): Doc
 
   function connect(): void {
     if (stopped || !createEventSource) return
+    if (options.pauseWhenHidden && typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     let current: EventSourceLike
     try {
       current = createEventSource(documentEventsUrl(documentId))

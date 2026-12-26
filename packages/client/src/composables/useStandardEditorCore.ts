@@ -1,13 +1,13 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { useEditor, type Editor } from '@tiptap/vue-3'
-import type { Extensions } from '@tiptap/core'
+import { getSchema, type Extensions } from '@tiptap/core'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { ElMessage } from 'element-plus'
 import type { DocumentMeta, PMJsonNode } from '@ses/shared'
 import type { TablePanelCommand } from '@/components/editor/TableFloatingPanel.vue'
 import { createDefaultForeword } from '@/utils/newDocument'
-import { createEditorExtensions } from '@/extensions/editorExtensions'
+import { createEditorExtensions, createLandscapeTableModalExtensions } from '@/extensions/editorExtensions'
 import { SearchHighlight, clearSearch, getSearchState, scrollToCurrentSearchMatch, stepSearch } from '@/extensions/plugins/searchHighlight'
 import { canInsertBodyFootnote } from '@/extensions/nodes/footnotes'
 import type { BlockFormulaRequest } from '@/extensions/nodes/formula'
@@ -129,8 +129,10 @@ export interface StandardEditorCore {
   applyWhereConversion: () => void
   handleMathConfirm: (latex: string) => void
   openActiveLandscapeTable: () => void
-  canApplyLandscapeDialog: () => boolean
-  handleLandscapeDialogApply: (modalDocJson: PMJsonNode) => void
+  handleLandscapeDialogApply: (modalDocJson: PMJsonNode) => boolean
+  handleLandscapeDraft: (doc: PMNode | null) => void
+  onLandscapeDraft: (listener: (payload: unknown | null) => void) => () => void
+  restoreLandscapeDraft: (payload: unknown) => Promise<boolean>
   hasUnappliedLandscapeEdits: () => boolean
   openTableFootnoteDialog: (mode: 'table-new' | 'table-reference') => void
   clearFootnoteDialog: () => void
@@ -570,7 +572,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
 
   function openLandscapeTableDialogAt(target: { nodeId?: string; pos?: number }): void {
     const ed = editor.value
-    if (!ed || !ed.isEditable || isUnavailable()) return
+    if (!ed || !ed.isEditable || isUnavailable() || showLandscapeDialog.value) return
     const found = findStdTableByTarget(ed.state.doc, target)
     if (!found || !isEffectiveLandscapeStdTable(ed.state.doc, found.pos)) return
     const nodeId = typeof found.node.attrs.nodeId === 'string' && found.node.attrs.nodeId
@@ -638,14 +640,56 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     return found
   }
 
-  function canApplyLandscapeDialog(): boolean {
-    return resolveApplyableLandscapeTable() !== null
+  const landscapeListeners = new Set<(payload: unknown | null) => void>()
+
+  function onLandscapeDraft(listener: (payload: unknown | null) => void): () => void {
+    landscapeListeners.add(listener)
+    return () => { landscapeListeners.delete(listener) }
   }
 
-  function handleLandscapeDialogApply(modalDocJson: PMJsonNode): void {
+  function handleLandscapeDraft(doc: PMNode | null): void {
+    const target = landscapeDialogTarget.value
+    if (!target || !showLandscapeDialog.value || !landscapeListeners.size) return
+    const { nodeId, openingSnapshot } = target
+    for (const listener of landscapeListeners) {
+      // PM 节点的 attrs 可能包含 Vue 代理，写入 IndexedDB 前需完整脱离响应式对象。
+      listener(doc ? { nodeId, openingSnapshot, modalDoc: JSON.parse(JSON.stringify(doc.toJSON())) } : null)
+    }
+  }
+
+  async function restoreLandscapeDraft(payload: unknown): Promise<boolean> {
+    const ed = editor.value
+    if (!ed?.isEditable || isUnavailable() || showLandscapeDialog.value || !payload || typeof payload !== 'object') return false
+    const { nodeId, openingSnapshot, modalDoc } = payload as Partial<{
+      nodeId: string; openingSnapshot: string; modalDoc: PMJsonNode
+    }>
+    if (typeof nodeId !== 'string' || !nodeId.trim() || modalDoc?.type !== 'doc') return false
+    const found = findStdTableByTarget(ed.state.doc, { nodeId })
+    if (!found || JSON.stringify(found.node.toJSON()) !== openingSnapshot) return false
+    try {
+      const doc = getSchema(createLandscapeTableModalExtensions()).nodeFromJSON(modalDoc)
+      doc.check()
+      if (doc.firstChild?.attrs.nodeId !== nodeId || buildMergedStdTableNode(found.node, modalDoc).eq(found.node)) return false
+      openLandscapeTableDialogAt({ nodeId })
+      if (!showLandscapeDialog.value) return false
+      await nextTick()
+      const modal = landscapeDialogRef.value?.getEditor()
+      if (modal && !modal.isDestroyed && resolveApplyableLandscapeTable() && !hasUnappliedLandscapeEdits()) {
+        // 用正常编辑事务载入，保留弹窗的原表基准和撤销历史。
+        modal.commands.setContent(doc.toJSON())
+        return hasUnappliedLandscapeEdits()
+      }
+    } catch {
+      // 不接受损坏或与当前 schema 不兼容的草稿。
+    }
+    if (!hasUnappliedLandscapeEdits()) showLandscapeDialog.value = false
+    return false
+  }
+
+  function handleLandscapeDialogApply(modalDocJson: PMJsonNode): boolean {
     const ed = editor.value
     const found = resolveApplyableLandscapeTable()
-    if (!ed || !found) return
+    if (!ed || !found) return false
     try {
       const mergedNode = buildMergedStdTableNode(found.node, modalDocJson)
       const tr = ed.state.tr.replaceWith(found.pos, found.pos + found.node.nodeSize, mergedNode)
@@ -654,9 +698,13 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
         tr.setSelection(TextSelection.near(tr.doc.resolve(afterTablePos)))
       }
       ed.view.dispatch(tr.scrollIntoView())
+      if (!ed.state.doc.nodeAt(found.pos)?.eq(mergedNode)) return false
+      handleLandscapeDraft(null)
       ed.view.focus()
+      return true
     } catch (error) {
       ElMessage.error(`应用横页表格修改失败：${error instanceof Error ? error.message : String(error)}`)
+      return false
     }
   }
 
@@ -1343,6 +1391,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     window.removeEventListener('ses:request-footnote-dialog', openBodyFootnoteDialog)
     window.removeEventListener(INLINE_FORMULA_EVENT, handleInlineFormulaEvent)
     window.removeEventListener('ses:edit-footnote', handleFootnoteEditEvent)
+    landscapeListeners.clear()
     window.removeEventListener(EXPAND_LANDSCAPE_TABLE_EVENT, handleExpandLandscapeTableEvent)
     window.removeEventListener('ses:paste-reference-error', handleAmbiguousPasteReference)
     window.removeEventListener('ses:reference-missing', handleMissingReference)
@@ -1422,7 +1471,9 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     applyWhereConversion,
     handleMathConfirm,
     openActiveLandscapeTable,
-    canApplyLandscapeDialog,
+    handleLandscapeDraft,
+    onLandscapeDraft,
+    restoreLandscapeDraft,
     handleLandscapeDialogApply,
     hasUnappliedLandscapeEdits,
     openTableFootnoteDialog,

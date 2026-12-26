@@ -7,7 +7,7 @@ import type {
   Resource,
   Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import { VIEW_PREVIEW_TOOL, type DocRef } from '@ses/shared';
+import { VIEW_PREVIEW_TOOL, VIEW_SESSION_TOOL, type DocRef } from '@ses/shared';
 import { DocumentService } from '../document/document.service';
 import { VIEW_SHELL_HTML } from './generated/view-shell';
 import { errorResult, toErrorBody } from './mcp-errors';
@@ -24,9 +24,27 @@ import { ViewTicketsService } from './view-tickets.service';
 export const UI_EXTENSION = 'io.modelcontextprotocol/ui';
 export const VIEW_MIME_TYPE = 'text/html;profile=mcp-app';
 export const VIEW_RESOURCE_URI = 'ui://ses/document-view';
-export { VIEW_PREVIEW_TOOL };
+export { VIEW_PREVIEW_TOOL, VIEW_SESSION_TOOL };
 const RESOURCE_NOT_FOUND = -32002;
 const viewKinds = ['status', 'view-session', 'document-preview'] as const;
+
+const sessionArgs = viewRefSchema.extend({ nonce: viewNonceSchema.optional() });
+const sessionDefinition: Tool = {
+  name: VIEW_SESSION_TOOL,
+  description: '仅供 SES 卡片核对文档状态或为当前窗口握手申请一次性票据。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      documentId: { type: 'integer', minimum: 1 },
+      uid: { type: 'string' },
+      nonce: { type: 'string', pattern: '^[A-Za-z0-9_-]{16,128}$' },
+    },
+    required: ['documentId', 'uid'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  _meta: { ui: { visibility: ['app'] } },
+};
 
 const previewArgs = viewRefSchema.extend({
   cursor: previewCursorSchema.optional(),
@@ -78,7 +96,10 @@ export function toolsForClient(
       },
     };
   }
-  tools.push(structuredClone(previewDefinition));
+  tools.push(
+    structuredClone(previewDefinition),
+    structuredClone(sessionDefinition),
+  );
   return tools;
 }
 
@@ -149,6 +170,17 @@ function parseViewUri(uri: string) {
   throw new McpError(ErrorCode.InvalidParams, '无效的视图资源参数');
 }
 
+function viewStatus(
+  ref: DocRef,
+  doc: { revision: number; archivedAt?: Date | null },
+) {
+  return {
+    ...ref,
+    revision: doc.revision,
+    archivedAt: doc.archivedAt?.toISOString() ?? null,
+  };
+}
+
 @Injectable()
 export class ViewResourcesService {
   constructor(
@@ -179,6 +211,34 @@ export class ViewResourcesService {
     }
   }
 
+  /** 不代理资源的宿主仅通过 App 专用工具取票。票据只在返回给视图的 _meta 中。 */
+  async callSession(
+    args: unknown,
+    sessionId: string,
+    active: () => boolean,
+  ): Promise<CallToolResult> {
+    try {
+      const parsed = sessionArgs.safeParse(args);
+      if (!parsed.success) throw new BadRequestException('无效的视图会话参数');
+      const { nonce, ...ref } = parsed.data;
+      const doc = await findViewDocument(this.documents, ref);
+      if (!active())
+        return errorResult({ status: 403, message: 'MCP 会话已结束' });
+      if (nonce) {
+        return {
+          content: [{ type: 'text', text: '已为当前视图签发一次性票据。' }],
+          _meta: { viewTicket: this.tickets.issue(ref, sessionId, nonce) },
+        };
+      }
+      return {
+        content: [{ type: 'text', text: '已核对文档状态。' }],
+        structuredContent: viewStatus(ref, doc),
+      };
+    } catch (error) {
+      return errorResult(toErrorBody(error));
+    }
+  }
+
   async read(
     uri: string,
     sessionId: string,
@@ -197,11 +257,7 @@ export class ViewResourcesService {
         throw new McpError(ErrorCode.InvalidRequest, 'MCP 会话已结束');
       const result =
         request.kind === 'status'
-          ? {
-              ...ref,
-              revision: doc.revision,
-              archivedAt: doc.archivedAt?.toISOString() ?? null,
-            }
+          ? viewStatus(ref, doc)
           : request.kind === 'view-session'
             ? this.tickets.issue(ref, sessionId, request.nonce)
             : buildViewPreview(doc, ref, request.cursor);

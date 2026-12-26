@@ -72,6 +72,15 @@ describe('版本来源字段', () => {
     ...extra,
   });
 
+  it('版本列表和详情只允许读取请求 uid 对应的文档历史', async () => {
+    const { uid } = await reply<{ uid: string }>(http.get(`/api/documents/${documentId}`), 200);
+    const { id } = await reply<VersionBody>(http.post('/api/versions').send(versionBody()), 201);
+    for (const path of [`/api/versions/document/${documentId}`, `/api/versions/${id}`]) {
+      await http.get(path).set('X-SES-Document-Uid', uid).expect(200);
+      await http.get(path).set('X-SES-Document-Uid', 'old-uid').expect(404);
+    }
+  });
+
   it('不传 source / client 时默认为 human 与 null', async () => {
     const created = await reply<VersionBody>(
       http.post('/api/versions').send(versionBody()),

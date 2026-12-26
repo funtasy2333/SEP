@@ -1,3 +1,4 @@
+import { assertDocumentIdentity } from '@/mcp-embed/handshake'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { documentApi, type DocumentData, type DocumentUpdateData, type TrashDocumentData } from '@/api/document'
@@ -78,6 +79,7 @@ export const useDocumentStore = defineStore('document', () => {
   function adoptDocument(doc: DocumentData): boolean {
     const current = currentDocument.value
     if (!current || doc.id !== current.id || doc.revision <= current.revision) return false
+    assertDocumentIdentity(doc)
     currentDocument.value = doc
     const idx = documents.value.findIndex((d) => d.id === doc.id)
     if (idx !== -1) documents.value[idx] = doc
@@ -145,6 +147,7 @@ export const useDocumentStore = defineStore('document', () => {
     if (typeof baseRevision !== 'number') {
       throw new Error('无法确定文档的修订号，请重新打开文档后再保存')
     }
+    if (currentDocument.value) assertDocumentIdentity(currentDocument.value)
     let data: DocumentData
     try {
       ({ data } = await documentApi.update(id, { ...doc, baseRevision }))
