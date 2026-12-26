@@ -80,6 +80,8 @@ async function inspect(signal, http = fetch, file = marker) {
     if (
       !pages.includes(true) ||
       pages.includes(false) ||
+      (info.editorFamily === 4 && !pages[0]) ||
+      (info.editorFamily === 6 && !pages[1]) ||
       typeof info.portable !== 'boolean'
     )
       return { state: 'foreign' };

@@ -316,3 +316,20 @@ test('a second frontend without content type blocks forwarding and the body is c
   assert.equal(await f.probeInstance(), 'foreign');
   assert.equal(cancelled, 1);
 });
+
+test('an explicit loopback URL requires that exact editor listener', async (t) => {
+  for (const editorFamily of [4, 6]) {
+    let listening = editorFamily === 4 ? '[::1]' : '127.0.0.1';
+    const f = setup(t, null, (port, host, path) => {
+      if (port === '5173' && host !== listening) return refused();
+      return path === '/mcp/instance'
+        ? Response.json({ ...instance, editorFamily })
+        : html();
+    });
+    assert.equal(await f.probeInstance(), 'foreign');
+    await f.forward(call(1));
+    assert.equal(f.requests.length, 0);
+    listening = editorFamily === 4 ? '127.0.0.1' : '[::1]';
+    assert.equal(await f.probeInstance(), 'ready');
+  }
+});

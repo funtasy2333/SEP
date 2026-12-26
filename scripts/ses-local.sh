@@ -226,7 +226,7 @@ start() {
     client_job="$LABEL.client"
     bootout_service "$client_job"
     write_service_plist "$RUN/client.plist" "$client_job" "$RUN/client.log" \
-      /bin/bash -c 'cd "$1" && exec "$2" node_modules/vite/bin/vite.js --port 5173 --strictPort' \
+      /bin/bash -c 'cd "$1" && exec "$2" node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort' \
       ses-client "$ROOT/packages/client" "$node_exe"
     launchctl bootstrap "$(launch_domain)" "$RUN/client.plist"
     wait_ready "$client_job" http://localhost:5173/ "$RUN/client.log"

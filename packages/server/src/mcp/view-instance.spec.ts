@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTestApp } from '../test-support/test-app';
+import { ViewInstanceService } from './view-instance.service';
 import { MCP_SERVER_INFO } from './mcp.constants';
 import { ViewTicketsService, viewTicketSchema } from './view-tickets.service';
 import { VersionEntity } from '../version/version.entity';
@@ -12,6 +13,7 @@ it('guards the unprefixed instance and restores the original AI author after res
   const env = jest.replaceProperty(process, 'env', {
     ...process.env,
     SES_MCP_INSTANCE_FILE: file,
+    SES_EDITOR_BASE_URL: '',
     SES_MCP_APPS: '1',
     SES_CLIENT_DIST: '',
   });
@@ -174,3 +176,27 @@ it('guards the unprefixed instance and restores the original AI author after res
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it.each([
+  [' http://127.0.0.1:5173/ ', 4],
+  ['http://[::1]:5173/path', 6],
+  ['http://localhost:5173', undefined],
+  ['https://custom.example:8443/private', undefined],
+  ['bad configuration', undefined],
+] as const)(
+  'exposes only the fixed local editor family for %s',
+  (base, family) => {
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      SES_MCP_INSTANCE_FILE: '',
+      SES_EDITOR_BASE_URL: base,
+    });
+    try {
+      const info = new ViewInstanceService().info;
+      expect(info.editorFamily).toBe(family);
+      expect(JSON.stringify(info)).not.toContain(base.trim());
+    } finally {
+      env.restore();
+    }
+  },
+);
