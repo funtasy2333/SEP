@@ -206,7 +206,7 @@ describe('GET /api/documents/:id/events（SSE）', () => {
     await stream.waitFor((text) => text.includes('retry:'));
     await damagedStream.waitFor((text) => text.includes('retry:'));
 
-    await t.http
+    const result = await t.http
       .post(`/api/documents/${id}/operations`)
       .send({
         baseRevision: 0,
@@ -221,11 +221,14 @@ describe('GET /api/documents/:id/events（SSE）', () => {
     await damagedStream.waitFor((text) =>
       text.includes('event: document-changed'),
     );
-    expect(stream.events()[0].data).toMatchObject({
+    expect(stream.events()[0].data).toEqual({
       documentId: id,
       revision: 1,
       source: 'ai',
       client: 'claude-code',
+      deletedNodeIds: ['p-extra'],
+      versionId: (result.body as { versionId: number }).versionId,
+      at: expect.any(String) as unknown,
     });
     expect(damagedStream.events()[0].data).toMatchObject({
       documentId: damagedId,

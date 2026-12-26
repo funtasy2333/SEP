@@ -1,3 +1,4 @@
+import { createChangeHighlighter } from '@/mcp-embed/highlight'
 import { isEmbedded } from '@/mcp-embed/handshake'
 import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
@@ -669,6 +670,9 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
   // - 已处于冲突状态：只补上原因文案，不再次弹窗；
   // - 有未保存的正文/设置草稿：直接进入冲突状态（暂停自动保存），提示是 AI 还是别处修改，不等下一次保存 409；
   // - 其余：读取最新内容，通过生产 schema 校验后载入编辑器（不进入撤销历史、保留光标位置），提示来源。
+  const { highlight, clear: clearHighlight } = createChangeHighlighter(() => editor.value)
+  // 设置或版本面板写入也可能只前移 revision。同步清除，先于远端载入后的新装饰。
+  watch(() => store.currentDocument?.revision, clearHighlight, { flush: 'sync' })
   let changeSync: DocumentChangeSync | null = null
   let changeSyncStopped = false
   const idleWaiters: Array<() => void> = []
@@ -743,6 +747,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     const currentEditor = editor.value
     const current = store.currentDocument
     if (changeSyncStopped || !currentEditor || currentEditor.isDestroyed || !current?.id || current.id !== documentId.value) return false
+    clearHighlight()
     if (change.lifecycle === 'deleted' || change.lifecycle === 'restored') {
       markDocumentUnavailable(change.lifecycle)
       return true
@@ -764,7 +769,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       archiveTime.value = null
       if (change.source !== 'system' && !hasUnsavedLocalChanges() && !saveConflict.value) return await loadExternalRevision(externalCauseOf(change), latest)
     }
-    const cause = externalCauseOf(change)
+    const cause = change.ambiguous ? externalCauseOf({ source: 'unknown' }) : externalCauseOf(change)
 
     if (saveConflict.value) {
       // 已经在冲突里：本页内容反正要由用户选择如何处理，只把原因补进提示，不再弹窗。
@@ -783,10 +788,10 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       enterSaveConflict('external', cause)
       return true
     }
-    return await loadExternalRevision(cause)
+    return await loadExternalRevision(cause, undefined, change)
   }
 
-  async function loadExternalRevision(cause: ExternalCause, alreadyRead?: DocumentData): Promise<boolean> {
+  async function loadExternalRevision(cause: ExternalCause, alreadyRead?: DocumentData, change?: ExternalChange): Promise<boolean> {
     const currentEditor = editor.value
     const id = store.currentDocument?.id
     if (!currentEditor || !id) return false
@@ -807,6 +812,10 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
     if (changeSyncStopped || currentEditor.isDestroyed || current?.id !== id) return true
     if (latest.revision <= current.revision) return true
     if (saveConflict.value) return true
+    // 事件到达与 GET 返回之间可能又有人写入，来源和定位都不能沿用。
+    const exactAi = cause.kind === 'ai' && change?.revision === latest.revision
+      && latest.revision === current.revision + 1 && !latest.archivedAt
+    if (!exactAi) cause = externalCauseOf({ source: 'unknown' })
     if (hasUnsavedLocalChanges()) {
       enterSaveConflict('external', cause)
       return true
@@ -830,15 +839,18 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
       })
       return false
     }
-    installRemoteDocument(currentEditor, content)
+    const installed = installRemoteDocument(currentEditor, content)
     archiveTime.value = latest.archivedAt ?? null
     parkedArchiveDraft.value = false
     committedArchive.value = null
     currentEditor.setEditable(!writeLocked.value && !documentUnavailable.value, false)
-    store.adoptDocument(latest)
+    const adopted = store.adoptDocument(latest)
     hydrateSettingsDraft(latest)
     dirty.value = false
     lastSaved.value = latest.updatedAt ? new Date(latest.updatedAt).toLocaleTimeString('zh-CN') : ''
+    if (exactAi && installed && adopted && !pendingArchiveRead.value && !needsNodeIdPersistence) {
+      highlight(change, latest.revision)
+    }
     ElMessage.info({ message: externalUpdateNotice(cause), grouping: true })
     // 与首次打开一致：规范化补出的 nodeId 需要持久化。
     if (needsNodeIdPersistence && !writeLocked.value && !isEmbedded()) scheduleAutoSave()
@@ -902,6 +914,7 @@ export function useDocumentPersistence(options: UseDocumentPersistenceOptions): 
 
   function stopChangeSync() {
     changeSyncStopped = true
+    clearHighlight()
     changeSync?.stop()
     changeSync = null
     releaseIdleWaiters()

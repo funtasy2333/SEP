@@ -3,6 +3,9 @@ import { createApp, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as handshake from '@/mcp-embed/handshake'
+import * as drafts from '@/mcp-embed/drafts'
+import type { Changes } from '@ses/shared'
 import EditorView from './EditorView.vue'
 import { useDocumentStore } from '@/stores/document'
 
@@ -36,7 +39,7 @@ vi.mock('@/api/document', () => ({ documentApi: mocks.api }))
 vi.mock('@/api/version', () => ({ versionApi: mocks.versionApi }))
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: (guard: () => Promise<boolean> | boolean) => { mocks.routeGuard = guard },
-  useRoute: () => ({ params: { id: '17' } }),
+  useRoute: () => ({ params: { id: '17' }, query: {} }),
   useRouter: () => ({ push: mocks.routerPush }),
 }))
 vi.mock('@tiptap/vue-3', async (importOriginal) => {
@@ -105,9 +108,9 @@ class FakeEventSource {
     this.readyState = 1
     this.emit('open')
   }
-  push(revision: number, source: 'human' | 'ai' | 'system', client?: string, lifecycle?: 'deleted' | 'restored' | 'archived' | 'unarchived') {
+  push(revision: number, source: 'human' | 'ai' | 'system', client?: string, lifecycle?: 'deleted' | 'restored' | 'archived' | 'unarchived', changes?: Changes) {
     this.emit('document-changed', {
-      data: JSON.stringify({ documentId: 17, revision, source, ...(client ? { client } : {}), ...(lifecycle ? { lifecycle } : {}), at: '2026-10-13T00:00:00.000Z' }),
+      data: JSON.stringify({ ...changes, documentId: 17, revision, source, ...(client ? { client } : {}), ...(lifecycle ? { lifecycle } : {}), at: '2026-10-13T00:00:00.000Z' }),
     })
   }
 }
@@ -701,6 +704,108 @@ describe('无未保存修改：自动载入', () => {
     }
   })
 
+  const located = { changedNodeIds: ['stable-foreword-p'], versionId: 123 }
+  const highlighted = (view: View) => Array.from(
+    view.editor.view.dom.querySelectorAll('.ses-ai-change') as NodeListOf<HTMLElement>,
+    element => element.dataset.nodeId,
+  )
+
+  it('only highlight the exact applied AI revision', async () => {
+    const view = await mountEditor(serverDocument(7))
+    const info = vi.spyOn(ElMessage, 'info')
+    try {
+      vi.useFakeTimers()
+      view.editor.commands.setTextSelection(7)
+      const selection = view.editor.state.selection.toJSON()
+      view.source.push(serverWrites('精确匹配'), 'ai', 'ses', undefined, { ...located, deletedNodeIds: ['old'] })
+      await flushMicrotasks()
+      expect(view.store.currentDocument?.revision).toBe(8)
+      expect(highlighted(view)).toEqual(['stable-foreword-p'])
+      expect(view.editor.state.selection.toJSON()).toEqual(selection)
+      expect(view.editor.can().undo()).toBe(false)
+      vi.advanceTimersByTime(3000)
+      expect(highlighted(view)).toEqual([])
+      expect(mocks.api.update).not.toHaveBeenCalled()
+
+      view.source.push(9, 'ai', 'ses', undefined, located)
+      server.doc = serverDocument(10, '读取时已经跳版')
+      await settle()
+      expect(view.store.currentDocument?.revision).toBe(10)
+      expect(highlighted(view)).toEqual([])
+      expect(info).toHaveBeenLastCalledWith(expect.objectContaining({ message: '文档已在其他地方更新，已载入最新内容' }))
+    } finally { view.unmount() }
+  })
+
+  it('内嵌卡片替换节点只高亮新 ID，纯删除仅提示', async () => {
+    const uid = 'card-document'
+    const port = { addEventListener: vi.fn(), removeEventListener: vi.fn(), postMessage: vi.fn() } as unknown as MessagePort
+    vi.spyOn(handshake, 'isEmbedded').mockReturnValue(true)
+    vi.spyOn(handshake, 'getEmbedSession').mockReturnValue({ ref: { documentId: 17, uid }, port })
+    vi.spyOn(drafts, 'probeDraftStorage').mockResolvedValue()
+    vi.spyOn(drafts, 'restore').mockResolvedValue([])
+    const view = await mountEditor(Object.assign(serverDocument(4), { uid }))
+    const info = vi.spyOn(ElMessage, 'info')
+    try {
+      expect(view.root.querySelector('.is-embedded')).not.toBeNull()
+      const content = documentJson('替换后的节点')
+      content.content[1]!.content[0]!.attrs.nodeId = 'new-paragraph'
+      server.doc = Object.assign(serverDocument(5), { uid, content })
+      view.source.push(5, 'ai', 'ses', undefined, {
+        changedNodeIds: ['new-paragraph'], deletedNodeIds: ['stable-foreword-p'],
+      })
+      await settle()
+      expect(highlighted(view)).toEqual(['new-paragraph'])
+
+      content.content.pop()
+      server.doc = { ...server.doc, revision: 6 }
+      view.source.push(6, 'ai', 'ses', undefined, { deletedNodeIds: ['stable-foreword', 'new-paragraph'] })
+      await settle()
+      expect(view.store.currentDocument?.revision).toBe(6)
+      expect(highlighted(view)).toEqual([])
+      expect(info).toHaveBeenCalledTimes(2)
+      expect(mocks.api.update).not.toHaveBeenCalled()
+    } finally { view.unmount() }
+  })
+
+  it('store 单独推进版本时清除旧装饰，不改编辑器正文', async () => {
+    const view = await mountEditor()
+    try {
+      vi.useFakeTimers()
+      view.source.push(serverWrites('AI 更新'), 'ai', 'ses', undefined, located)
+      await settle()
+      expect(highlighted(view)).toEqual(['stable-foreword-p'])
+      const before = view.editor.state.doc
+      view.store.adoptRevision(17, 6)
+      expect(highlighted(view)).toEqual([])
+      expect(view.editor.state.doc).toBe(before)
+    } finally { view.unmount() }
+  })
+
+  it.each(['mixed', 'gap', 'human', 'system', 'reconnect', 'archive'])('clears stale decorations on %s', async mode => {
+    const view = await mountEditor()
+    const info = vi.spyOn(ElMessage, 'info')
+    try {
+      vi.useFakeTimers()
+      view.source.push(serverWrites('第一次'), 'ai', 'ses', undefined, located)
+      await settle()
+      expect(highlighted(view)).toEqual(['stable-foreword-p'])
+      info.mockClear()
+      if (mode === 'mixed') view.source.push(serverWrites('人工修改'), 'human')
+      if (mode === 'gap') serverWrites('漏掉一次')
+      const revision = serverWrites('最新内容')
+      if (mode === 'reconnect') view.source.open()
+      else if (mode === 'archive') {
+        Object.assign(server.doc, { archivedAt: '2026-12-04T00:00:00Z' })
+        view.source.push(revision, 'human', undefined, 'archived')
+      } else view.source.push(revision, mode === 'system' || mode === 'human' ? mode : 'ai', 'ses', undefined, located)
+      await settle()
+      expect(view.store.currentDocument?.revision).toBe(revision)
+      expect(highlighted(view)).toEqual([])
+      if (mode === 'system') expect(info).not.toHaveBeenCalled()
+      else expect(info).toHaveBeenCalledWith(expect.objectContaining({ message: '文档已在其他地方更新，已载入最新内容' }))
+    } finally { view.unmount() }
+  })
+
   it('AI 写入：无需刷新就载入最新内容与设置，提示来源，不进入撤销历史，也不触发保存', async () => {
     const view = await mountEditor()
     const info = vi.spyOn(ElMessage, 'info')
@@ -779,9 +884,11 @@ describe('无未保存修改：自动载入', () => {
     try {
       const first = serverWrites('第一次')
       const second = serverWrites('第二次')
-      view.source.push(first, 'ai', 'playwright')
-      view.source.push(second, 'ai', 'playwright')
+      view.source.push(first, 'ai', 'playwright', undefined, located)
+      view.source.push(second, 'ai', 'playwright', undefined, located)
       await settle()
+      expect(highlighted(view)).toEqual([])
+      expect(info).toHaveBeenCalledWith(expect.objectContaining({ message: '文档已在其他地方更新，已载入最新内容' }))
       expect(foreword(view.editor)).toBe('第二次')
       expect(view.store.currentDocument?.revision).toBe(second)
       expect(info).toHaveBeenCalledTimes(1)
@@ -883,8 +990,9 @@ describe('有未保存修改：直接进入冲突', () => {
       await flushMicrotasks()
       expect(bodyDirtyMark(view)).not.toBeNull()
 
-      view.source.push(serverWrites('AI 写入的内容'), 'ai', 'playwright')
+      view.source.push(serverWrites('AI 写入的内容'), 'ai', 'playwright', undefined, { changedNodeIds: ['stable-foreword-p'] })
       await settle()
+      expect(view.editor.view.dom.querySelector('.ses-ai-change')).toBeNull()
 
       expect(conflictDialogOpen()).toBe(true)
       expect(conflictDialog()!.textContent).toContain('AI 已修改此文档')

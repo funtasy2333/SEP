@@ -8,18 +8,21 @@ import {
 import {
   applyDocumentOperations,
   buildOutline,
+  indexDocument,
   readContainer,
   readNode,
+  type DocIndex,
   type DocumentOperationWarning,
   type DocumentOutline,
   type DocumentProblem,
   type OperationEffect,
+  type ParentRef,
   type ReadContainerInfo,
   type ReadContainerResult,
   type ReadNodeInfo,
   type ReadNodeResult,
 } from '@ses/io';
-import type { PMJsonNode } from '@ses/shared';
+import type { Changes, PMJsonNode } from '@ses/shared';
 import { schemaProblemDetails, unprocessable } from '../common/http-errors';
 import { isEmptyContent } from '../document/document-content';
 import {
@@ -35,6 +38,74 @@ import {
 } from '../editor-schema/editor-schema';
 import { VersionService } from '../version/version.service';
 import type { DocumentOperationsRequest } from './operations-request';
+
+/**
+ * 比较规范化后的 PM JSON。表格内部等不可单独寻址的内容归属于表格，
+ * 章、条则只比较自身属性、标题等，排除可独立寻址的直接子节点。
+ */
+function collectChanges(
+  before: object,
+  after: object,
+  effects: OperationEffect[] = [],
+): Changes {
+  const previous = indexDocument(before as PMJsonNode);
+  const current = indexDocument(after as PMJsonNode);
+  for (const index of [previous, current]) {
+    if (index.duplicates.size || index.order.some(({ id }) => !id)) return {};
+  }
+
+  // 同父级的互换只凭快照无法判定谁移动了。用成功的 move 指定候选，
+  // 两侧只数仍在原父级的兄弟，避免增删、移入移出或移回原位产生误报。
+  const moved = new Set(effects.flatMap((effect) => effect.moved));
+  function parentKey(parent: ParentRef) {
+    return 'container' in parent ? 'container:' + parent.container : 'node:' + parent.nodeId;
+  }
+  function positions(index: DocIndex, other: DocIndex) {
+    const counts = new Map<string, number>();
+    const ranks = new Map<string, number>();
+    if (!moved.size) return ranks;
+    for (const { id, parent } of index.order) {
+      const key = parentKey(parent);
+      const peer = other.byId.get(id);
+      if (!peer || key !== parentKey(peer.parent)) continue;
+      const rank = counts.get(key) ?? 0;
+      counts.set(key, rank + 1);
+      if (moved.has(id)) ranks.set(id, rank);
+    }
+    return ranks;
+  }
+  const oldRanks = positions(previous, current);
+  const newRanks = positions(current, previous);
+
+  function ownContent(node: PMJsonNode, index: DocIndex) {
+    const content = node.content?.filter((child) => {
+      const id = child.attrs?.nodeId;
+      return typeof id !== 'string' || index.byId.get(id)?.node !== child;
+    });
+    return JSON.stringify({ ...node, content: content ?? [] });
+  }
+
+  const changedNodeIds: string[] = [];
+  for (const { id, parent, node } of current.order) {
+    const old = previous.byId.get(id);
+    if (
+      !old ||
+      parentKey(parent) !== parentKey(old.parent) ||
+      oldRanks.get(id) !== newRanks.get(id) ||
+      (node !== old.node &&
+        ownContent(node, current) !== ownContent(old.node, previous))
+    ) {
+      changedNodeIds.push(id);
+    }
+  }
+  const deletedNodeIds = [...previous.byId.keys()].filter(
+    (id) => !current.byId.has(id),
+  );
+  return {
+    ...(changedNodeIds.length ? { changedNodeIds } : {}),
+    ...(deletedNodeIds.length ? { deletedNodeIds } : {}),
+  };
+}
 
 /** 可通过 containers 接口读取的容器（正文章与附录请用结构树取得 id 后逐个读取节点）。 */
 export const READABLE_CONTAINERS = [
@@ -205,6 +276,10 @@ export class DocumentOpsService {
     }
 
     const content = result.doc as unknown as Record<string, unknown>;
+    const changes =
+      request.source === 'ai'
+        ? collectChanges(base.content, result.doc, result.operations)
+        : undefined;
     // 事务持有全服务端写锁（WriteCoordinator，不可重入）：回调内只能用传入的 manager 及
     // updateWithin / createForAiWrite 这类不加锁的方法，不能调用 documents.update 等会加锁的公开写方法，
     // 也不能调用 documents.findOne 等公开读方法（读同样经过写锁）。
@@ -231,10 +306,11 @@ export class DocumentOpsService {
       },
     );
     // 事务已提交：此时发布，订阅方收到事件后读到的一定是写入后的状态。
-    this.documents.publishChange(updated, {
-      source: request.source,
-      client: request.client,
-    });
+    this.documents.publishChange(
+      updated,
+      { source: request.source, client: request.client },
+      version ? { ...changes, versionId: version.id } : undefined,
+    );
     this.logger.log(
       `文档 #${id} 写入成功：${request.operations.length} 个操作，来源 ${request.source}，revision ${updated.revision}` +
         (version ? `，版本 #${version.id}` : ''),

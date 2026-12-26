@@ -1,4 +1,5 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import type { Changes } from '@ses/shared';
 import { Observable, Subject, filter } from 'rxjs';
 
 /**
@@ -22,7 +23,7 @@ export interface DocumentChangeOrigin {
  * 文档写入成功后发布的事件。不含文档内容：订阅方据 revision 判断自己持有的版本是否过期，
  * 需要内容时再通过读接口获取。
  */
-export interface DocumentChangeEvent extends DocumentChangeOrigin {
+export interface DocumentChangeEvent extends DocumentChangeOrigin, Changes {
   documentId: number;
   /** 写入后的 revision。 */
   revision: number;

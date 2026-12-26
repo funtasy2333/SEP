@@ -367,6 +367,7 @@ import StandardEditorToolbar from '@/components/editor/StandardEditorToolbar.vue
 import StandardEditorCanvas from '@/components/editor/StandardEditorCanvas.vue'
 import VersionPanel from '@/components/version/VersionPanel.vue'
 import ValidationPanel from '@/components/editor/ValidationPanel.vue'
+import { AiChangeHighlight } from '@/mcp-embed/highlight'
 import { useStandardEditorCore } from '@/composables/useStandardEditorCore'
 import McpQuoteMenu from '@/components/editor/McpQuoteMenu.vue'
 import { useEmbedDrafts, draftNames } from '@/composables/useEmbedDrafts'
@@ -395,7 +396,7 @@ let persistence: DocumentPersistence | null = null
 let documentExport: DocumentExport | null = null
 let documentImport: DocumentImport | null = null
 const editorCore = useStandardEditorCore({
-  extraExtensions: [createDocumentValidationExtension()],
+  extraExtensions: [createDocumentValidationExtension(), AiChangeHighlight],
   onUpdate: () => { persistence?.scheduleAutoSave() },
   onSaveShortcut: () => { void persistence?.handleSave() },
   getForewordMeta: () => store.currentDocument?.meta,
@@ -634,6 +635,22 @@ function setEditorContent(content: Record<string, unknown>) {
 </script>
 
 <style scoped>
+@media screen {
+  .editor-view :deep(.ProseMirror .ses-ai-change) {
+    background-color: rgb(58 163 128 / 14%);
+    outline: 1px solid rgb(58 163 128 / 28%);
+    outline-offset: 1px;
+  }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .editor-view :deep(.ProseMirror .ses-ai-change) {
+    animation: ses-ai-fade 800ms ease-out 2200ms forwards;
+  }
+}
+@keyframes ses-ai-fade {
+  to { background-color: transparent; outline-color: transparent; }
+}
+
 /* === editor view shell === */
 .editor-view {
   height: 100vh;
