@@ -1,0 +1,192 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const test = require('node:test');
+
+const caps = {
+  extensions: {
+    'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] },
+  },
+};
+const rpc = (id, method, params) => ({ jsonrpc: '2.0', id, method, params });
+const init = (capabilities = caps, protocolVersion = '2025-06-18') =>
+  rpc(0, 'initialize', {
+    protocolVersion,
+    clientInfo: { name: '中文宿主', version: '1' },
+    capabilities,
+  });
+const ready = rpc(undefined, 'notifications/initialized');
+
+async function replay(t, messages, enabled = '1') {
+  const cwd = mkdtempSync(join(tmpdir(), 'ses discovery-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'mcp'));
+  copyFileSync(join(__dirname, '../ses-mcp.cjs'), join(cwd, 'ses-mcp.cjs'));
+  for (const file of ['discovery.cjs', 'snapshot.json']) {
+    copyFileSync(join(__dirname, file), join(cwd, 'mcp', file));
+  }
+  writeFileSync(
+    join(cwd, 'guard.cjs'),
+    `
+    let spawns = 0, networkCalls = 0;
+    for (const key of ['spawn', 'spawnSync', 'exec', 'execFile', 'execSync', 'execFileSync', 'fork'])
+      require('node:child_process')[key] = () => { spawns++; throw Error('spawn'); };
+    global.fetch = require('node:net').Socket.prototype.connect = () => { networkCalls++; throw Error('network'); };
+    process.on('exit', () => require('node:fs').writeFileSync('counts', JSON.stringify({spawns, networkCalls})));
+  `,
+  );
+  const child = spawn(
+    process.execPath,
+    ['--require', './guard.cjs', 'ses-mcp.cjs'],
+    {
+      cwd,
+      env: { ...process.env, SES_MCP_APPS: enabled, NODE_PATH: '' },
+      timeout: 10000,
+    },
+  );
+  const closed = once(child, 'close');
+  let out = '',
+    err = '';
+  child.stdout.setEncoding('utf8').on('data', (data) => (out += data));
+  child.stderr.setEncoding('utf8').on('data', (data) => (err += data));
+  const input = Buffer.from(
+    messages
+      .map((m) => (typeof m === 'string' ? m : JSON.stringify(m)))
+      .join('\r\n') + '\n',
+  );
+  const split = input.indexOf('中文') + 1;
+  child.stdin.write(input.subarray(0, split));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  child.stdin.end(input.subarray(split));
+  assert.equal((await closed)[0], 0, err);
+  const { spawns, networkCalls } = JSON.parse(
+    readFileSync(join(cwd, 'counts')),
+  );
+  assert.equal(spawns, 0);
+  assert.equal(networkCalls, 0);
+  const lines = out.trimEnd().split('\n');
+  assert.ok(lines.every((line) => JSON.parse(line).jsonrpc === '2.0'));
+  return lines.map((line) => JSON.parse(line));
+}
+
+test('discovery runs without dependencies or server', async (t) => {
+  const replies = await replay(t, [
+    init(),
+    ready,
+    rpc('中文', 'tools/list'),
+    rpc(2, 'resources/list'),
+    rpc(3, 'resources/templates/list'),
+    rpc(4, 'resources/read', { uri: 'ui://ses/document-view' }),
+    rpc(undefined, 'notifications/cancelled', { requestId: 2 }),
+    rpc('', 'ping'),
+  ]);
+  const snapshot = require('./snapshot.json');
+  assert.deepEqual(
+    replies.map((r) => r.id),
+    [0, '中文', 2, 3, 4, ''],
+  );
+  assert.deepEqual(replies[0].result, {
+    protocolVersion: '2025-06-18',
+    serverInfo: snapshot.serverInfo,
+    instructions: snapshot.instructions,
+    capabilities: snapshot.ui.capabilities,
+  });
+  assert.deepEqual(replies[1].result.tools, snapshot.ui.tools);
+  assert.deepEqual(replies[2].result.resources, snapshot.ui.resources);
+  assert.deepEqual(replies[3].result.resourceTemplates, []);
+  assert.deepEqual(replies[4].result, snapshot.ui.shell);
+  assert.deepEqual(replies[5].result, {});
+});
+
+test('bad frames, invalid handshakes and historical reads cannot start SES', async (t) => {
+  const replies = await replay(t, [
+    '{',
+    [],
+    rpc(null, 'ping'),
+    rpc(1, 'tools/list'),
+    init(caps, 'unknown'),
+    init(),
+    rpc(2, 'tools/call', { name: 'create_document', arguments: {} }),
+    ready,
+    init(),
+    rpc(3, 'resources/read', { uri: 'ses://status/1/old' }),
+    rpc(4, 'unknown'),
+    rpc(5, 'ping'),
+  ]);
+  assert.deepEqual(
+    replies.slice(0, 5).map((r) => r.error.code),
+    [-32700, -32600, -32600, -32002, -32602],
+  );
+  assert.ok(replies[5].result);
+  for (const reply of replies.slice(6, 10)) assert.ok(reply.error);
+  assert.deepEqual(replies[10].result, {});
+});
+
+test('text and disabled clients have exactly the HTTP tool list and no resources', async (t) => {
+  for (const [capabilities, enabled, mode] of [
+    [{}, '1', 'text'],
+    [caps, ' 0 ', 'disabled'],
+  ]) {
+    const [hello, list, resources] = await replay(
+      t,
+      [
+        init(capabilities),
+        ready,
+        rpc(1, 'tools/list'),
+        rpc(2, 'resources/list'),
+      ],
+      enabled,
+    );
+    assert.deepEqual(hello.result.capabilities, { tools: {} });
+    assert.deepEqual(list.result.tools, require('./snapshot.json')[mode].tools);
+    assert.equal(resources.error.code, -32601);
+  }
+});
+
+test('only dynamic work falls through to the session layer', () => {
+  const { discoveryReply } = require('./discovery.cjs');
+  const snapshot = require('./snapshot.json');
+  const previous = process.env.SES_MCP_APPS;
+  try {
+    process.env.SES_MCP_APPS = '1';
+    for (const version of snapshot.protocolVersions) {
+      assert.equal(
+        discoveryReply(init(caps, version), caps, snapshot).result
+          .protocolVersion,
+        version,
+      );
+    }
+    for (const message of [
+      rpc(1, 'resources/read', { uri: 'ses://document-preview/1/old' }),
+      rpc(2, 'tools/call', { name: 'list_documents' }),
+      rpc(3, 'unknown'),
+    ])
+      assert.equal(discoveryReply(message, caps, snapshot), undefined);
+    const unsupported = {
+      extensions: {
+        'io.modelcontextprotocol/ui': { mimeTypes: ['text/html'] },
+      },
+    };
+    assert.equal(
+      discoveryReply(
+        rpc(4, 'resources/read', { uri: 'ui://ses/document-view' }),
+        unsupported,
+        snapshot,
+      ).error.code,
+      -32601,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.SES_MCP_APPS;
+    else process.env.SES_MCP_APPS = previous;
+  }
+});
