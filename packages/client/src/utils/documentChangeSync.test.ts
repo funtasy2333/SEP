@@ -272,7 +272,7 @@ describe('事件与本地 revision 比较', () => {
     latest().change({ revision: 6, source: 'ai' })
     await settleAll()
     // 之前缓存的 5 与 6 合并为一次上报
-    expect(changes).toEqual([{ revision: 6, source: 'ai' }])
+    expect(changes).toEqual([{ revision: 6, source: 'ai', ambiguous: true }])
     expect(options.getLocalRevision()).toBe(4)
   })
 })
@@ -337,7 +337,7 @@ describe('多个事件合并', () => {
     latest().change({ revision: 8, source: 'system' })
     gate.resolve()
     await settleAll()
-    expect(changes).toEqual([{ revision: 8, source: 'ai', client: 'second' }])
+    expect(changes).toEqual([{ revision: 8, source: 'ai', client: 'second', ambiguous: true }])
   })
 
   it('没有 AI 时按 human；只有重连比较得到的 revision 为 unknown', async () => {
@@ -660,5 +660,33 @@ describe('页面重新可见时的补充检查', () => {
     page.fire()
     await settleAll()
     expect(options.readRevision).not.toHaveBeenCalled()
+  })
+})
+
+describe('AI 节点定位', () => {
+  const fields = { changedNodeIds: ['cl-2'], deletedNodeIds: ['cl-1'], versionId: 21 }
+
+  it('仅传递连续的单次 AI 定位，过滤正文和畸形定位', async () => {
+    const { changes } = setup()
+    latest().change({ revision: 5, source: 'ai', ...fields, content: '不传递' })
+    await settleAll()
+    expect(changes).toEqual([{ revision: 5, source: 'ai', ...fields }])
+    const invalid = { documentId: 17, revision: 6, source: 'ai', changedNodeIds: ['id', null], versionId: -1 }
+    expect(parseChangeEvent(JSON.stringify(invalid), 17)).toEqual({ documentId: 17, revision: 6, source: 'ai' })
+  })
+
+  it.each(['human', 'system', 'import'])('忽略 %s 携带的定位', async source => {
+    const { changes } = setup()
+    latest().change({ revision: 5, source, ...fields })
+    await settleAll()
+    expect(changes).toEqual([{ revision: 5, source }])
+  })
+
+  it('合并时保留 AI 来源优先级，移除定位', async () => {
+    const { changes } = setup()
+    latest().change({ revision: 5, source: 'ai', ...fields })
+    latest().change({ revision: 6, source: 'human' })
+    await settleAll()
+    expect(changes).toEqual([{ revision: 6, source: 'ai', ambiguous: true }])
   })
 })

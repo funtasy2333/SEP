@@ -1,9 +1,11 @@
+import type { Changes } from '@ses/shared'
+
 /**
  * 文档变更订阅（设计文档 §6.2）：用 EventSource 订阅 `GET /api/documents/:id/events`，
  * 把「别处写入了文档」归结为一个 {@link ExternalChange} 交给调用方处理。
  *
  * 服务端协议要点（见 server 的 document-events.controller.ts）：
- * - 事件 `document-changed`，`data` 为 `{ documentId, revision, source, client?, at }`，不含内容；
+ * - 事件 `document-changed`，`data` 为 `{ documentId, revision, source, client?, at, ...Changes }`，不含内容；
  * - 事件不重放，连接建立时也不推送当前 revision。所以每次（重新）连接成功后都要重新读取文档 revision
  *   并与本地比较：既补上断线期间错过的变更，也补上「读取文档」与「订阅生效」之间的空档；
  * - 编辑器自己的保存同样会产生 human 事件，而且常常比保存请求的响应先到达——此时本地 revision 尚未更新，
@@ -18,7 +20,7 @@
 export type ChangeSource = 'human' | 'ai' | 'import' | 'system'
 
 /** `document-changed` 事件的 data。 */
-export interface DocumentChangeEventData {
+export interface DocumentChangeEventData extends Changes {
   documentId: number
   revision: number
   source: ChangeSource
@@ -28,7 +30,9 @@ export interface DocumentChangeEventData {
 }
 
 /** 交给调用方的外部修改。`system` 仅在「本地 revision 之后的每一次写入都是 system 写入」时出现。 */
-export interface ExternalChange {
+export interface ExternalChange extends Changes {
+  /** 合并或漏掉了写入，来源优先级不能代表实际载入的版本。 */
+  ambiguous?: true
   /** 已观察到的最高 revision（大于本地 revision）。 */
   revision: number
   /** 来源：`unknown` 表示只通过重连后读取 revision 得知有变化，无法判断是谁改的。 */
@@ -89,6 +93,10 @@ export function documentEventsUrl(documentId: number): string {
   return `/api/documents/${documentId}/events`
 }
 
+function validIds(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(id => typeof id === 'string' && id.trim() !== '')
+}
+
 /** 解析并校验一条事件的 data；不合法（或属于别的文档）返回 null。 */
 export function parseChangeEvent(raw: unknown, documentId: number): DocumentChangeEventData | null {
   if (typeof raw !== 'string') return null
@@ -108,13 +116,17 @@ export function parseChangeEvent(raw: unknown, documentId: number): DocumentChan
     documentId,
     revision: event.revision,
     source: event.source as ChangeSource,
+    ...(validIds(event.changedNodeIds) ? { changedNodeIds: event.changedNodeIds } : {}),
+    ...(validIds(event.deletedNodeIds) ? { deletedNodeIds: event.deletedNodeIds } : {}),
+    ...(typeof event.versionId === 'number' && Number.isSafeInteger(event.versionId) && event.versionId > 0
+      ? { versionId: event.versionId } : {}),
     ...(typeof event.client === 'string' && event.client ? { client: event.client } : {}),
     ...(typeof event.at === 'string' ? { at: event.at } : {}),
     ...(event.lifecycle === undefined ? {} : { lifecycle: event.lifecycle as 'deleted' | 'restored' | 'archived' | 'unarchived' }),
   }
 }
 
-interface PendingChange {
+interface PendingChange extends Changes {
   revision: number
   source: ChangeSource | 'unknown'
   client?: string
@@ -144,7 +156,17 @@ function summarize(changes: PendingChange[], floor: number): ExternalChange {
     }
   }
 
-  if (changes.some((change) => change.source === 'ai')) return withClient('ai', latestWithClient('ai'))
+  if (changes.some((change) => change.source === 'ai')) {
+    const summary = withClient('ai', latestWithClient('ai'))
+    if (changes.length !== 1 || revision !== floor + 1) return { ...summary, ambiguous: true }
+    const { changedNodeIds, deletedNodeIds, versionId } = changes[0]!
+    return {
+      ...summary,
+      ...(changedNodeIds ? { changedNodeIds } : {}),
+      ...(deletedNodeIds ? { deletedNodeIds } : {}),
+      ...(versionId ? { versionId } : {}),
+    }
+  }
   if (changes.some((change) => change.source === 'import')) return withClient('import', latestWithClient('import'))
   if (changes.some((change) => change.source === 'human')) return withClient('human', latestWithClient('human'))
   if (changes.some((change) => change.source === 'unknown')) return withClient('unknown')
@@ -291,12 +313,7 @@ export function startDocumentChangeSync(options: DocumentChangeSyncOptions): Doc
       const event = parseChangeEvent(message.data, documentId)
       if (!event) return
       onEvent?.(event)
-      report({
-        revision: event.revision,
-        source: event.source,
-        ...(event.client ? { client: event.client } : {}),
-        ...(event.lifecycle ? { lifecycle: event.lifecycle } : {}),
-      })
+      report(event)
     })
     current.addEventListener('error', () => {
       if (stopped || source !== current) return
