@@ -1,5 +1,7 @@
+import { ViewInstanceService } from './view-instance.service';
 import {
   Controller,
+  Header,
   Delete,
   Get,
   Post,
@@ -22,7 +24,16 @@ import { MCP_PATH } from './mcp.constants';
 @Controller(MCP_PATH)
 @UseGuards(McpAccessGuard)
 export class McpController {
-  constructor(private readonly sessions: McpSessionService) {}
+  constructor(
+    private readonly sessions: McpSessionService,
+    private readonly instance: ViewInstanceService,
+  ) {}
+
+  @Get('instance')
+  @Header('Cache-Control', 'no-store')
+  describeInstance() {
+    return this.instance.info;
+  }
 
   @Post()
   post(@Req() req: Request, @Res() res: Response): Promise<void> {

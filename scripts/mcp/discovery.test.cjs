@@ -32,7 +32,7 @@ async function replay(t, messages, enabled = '1') {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, 'mcp'));
   copyFileSync(join(__dirname, '../ses-mcp.cjs'), join(cwd, 'ses-mcp.cjs'));
-  for (const file of ['discovery.cjs', 'snapshot.json']) {
+  for (const file of ['discovery.cjs', 'upstream.cjs', 'snapshot.json']) {
     copyFileSync(join(__dirname, file), join(cwd, 'mcp', file));
   }
   writeFileSync(
@@ -119,7 +119,7 @@ test('bad frames, invalid handshakes and historical reads cannot start SES', asy
     rpc(2, 'tools/call', { name: 'create_document', arguments: {} }),
     ready,
     init(),
-    rpc(3, 'resources/read', { uri: 'ses://status/1/old' }),
+    rpc(3, 'resources/read', { uri: 'ses://status/0/old' }),
     rpc(4, 'unknown'),
     rpc(5, 'ping'),
   ]);
@@ -189,4 +189,15 @@ test('only dynamic work falls through to the session layer', () => {
     if (previous === undefined) delete process.env.SES_MCP_APPS;
     else process.env.SES_MCP_APPS = previous;
   }
+});
+
+test('many large static replies survive backpressure and EOF in order', async (t) => {
+  const messages = Array.from({ length: 24 }, (_, id) =>
+    rpc(id + 1, 'resources/read', { uri: 'ui://ses/document-view' }),
+  );
+  const replies = await replay(t, [init(), ready, ...messages]);
+  assert.deepEqual(
+    replies.map((r) => r.id),
+    Array.from({ length: 25 }, (_, i) => i),
+  );
 });

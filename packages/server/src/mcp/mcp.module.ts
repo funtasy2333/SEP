@@ -1,3 +1,4 @@
+import { ViewInstanceService } from './view-instance.service';
 import { Module } from '@nestjs/common';
 import { DocumentOpsModule } from '../document-ops/document-ops.module';
 import { DocumentModule } from '../document/document.module';
@@ -22,6 +23,7 @@ import { ViewTicketsService } from './view-tickets.service';
   controllers: [McpController, ViewTicketController],
   providers: [
     McpSessionService,
+    ViewInstanceService,
     McpToolsService,
     ViewResourcesService,
     { provide: MCP_SESSION_OPTIONS, useValue: DEFAULT_MCP_SESSION_OPTIONS },
@@ -33,7 +35,8 @@ import { ViewTicketsService } from './view-tickets.service';
     },
     {
       provide: MCP_APPS_ENABLED,
-      useFactory: () => process.env.SES_MCP_APPS?.trim() !== '0',
+      useFactory: (instance: ViewInstanceService) => instance.info.appsEnabled,
+      inject: [ViewInstanceService],
     },
   ],
 })

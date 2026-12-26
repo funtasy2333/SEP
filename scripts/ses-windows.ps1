@@ -296,6 +296,8 @@ function Invoke-SesMain([string]$Mode) {
                 }
             }
             Invoke-SesCommand $script:SesNode @((Join-Path $script:SesRoot 'scripts/backup-db.cjs'))
+            $savedInstanceFile = $env:SES_MCP_INSTANCE_FILE
+            $env:SES_MCP_INSTANCE_FILE = Join-Path $script:SesRun 'mcp-instance'
             $savedPort = $env:PORT
             $savedHost = $env:SES_LISTEN_HOST
             $savedLauncher = $env:SES_LAUNCHER
@@ -305,7 +307,7 @@ function Invoke-SesMain([string]$Mode) {
             $env:SES_LAUNCHER = 'windows'
             if ($portable) { $env:SES_CLIENT_DIST = $client } else { $env:SES_CLIENT_DIST = $null }
             try { Start-SesService 'server' $entry @() $readyUrl }
-            finally { $env:PORT = $savedPort; $env:SES_LISTEN_HOST = $savedHost; $env:SES_LAUNCHER = $savedLauncher; $env:SES_CLIENT_DIST = $null }
+            finally { $env:SES_MCP_INSTANCE_FILE = $savedInstanceFile; $env:PORT = $savedPort; $env:SES_LISTEN_HOST = $savedHost; $env:SES_LAUNCHER = $savedLauncher; $env:SES_CLIENT_DIST = $null }
         }
         if (!$portable -and !(Get-SesListeners 5173).Count) {
             $vite = Join-Path $script:SesRoot 'packages/client/node_modules/vite/bin/vite.js'

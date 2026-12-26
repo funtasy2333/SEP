@@ -1,3 +1,4 @@
+import { ViewInstanceService } from './view-instance.service';
 import { randomUUID } from 'node:crypto';
 import {
   Inject,
@@ -145,6 +146,7 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
   private destroyed = false;
 
   constructor(
+    private readonly instance: ViewInstanceService,
     private readonly tools: McpToolsService,
     private readonly views: ViewResourcesService,
     private readonly tickets: ViewTicketsService,
@@ -195,6 +197,12 @@ export class McpSessionService implements OnModuleInit, OnModuleDestroy {
     }
     if (this.destroyed) {
       sendRpcError(res, 503, INVALID_REQUEST_CODE, 'Server is shutting down');
+      return;
+    }
+    // A restart between the probe and POST must not silently change targets.
+    const expected = req.header('x-ses-instance');
+    if (expected !== undefined && expected !== this.instance.info.runId) {
+      sendRpcError(res, 409, INVALID_REQUEST_CODE, 'SES instance changed');
       return;
     }
     const sessionId = req.header('mcp-session-id');
