@@ -251,6 +251,9 @@ class ReleaseStaging(unittest.TestCase):
             top = staging / 'SES-9.9.9-preview-windows'
             write(top / 'ses-build.json', json.dumps({'version': '9.9.9-preview', 'runtime': 'windows-x64'}))
             write(top / 'scripts/ses-windows.ps1')
+            for name, source in package_release.runtime_files('windows').items():
+                if name.startswith(('scripts/mcp/', 'scripts/ses-mcp.', 'ses-mcp.')):
+                    write(top / name, source.read_bytes())
             runtime_files = ['node.exe', 'server/dist/main.js', 'server/package.json', 'client/index.html',
                              'server/node_modules/better-sqlite3/build/Release/better_sqlite3.node']
             for name in runtime_files:

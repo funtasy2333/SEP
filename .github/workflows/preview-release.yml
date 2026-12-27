@@ -8,6 +8,9 @@ on:
   pull_request:
     paths:
       - 'scripts/**'
+      - 'ses-mcp.*'
+      - 'packages/client/src/mcp-app/**'
+      - 'packages/server/src/mcp/**'
       - '启动SES.*'
       - '退出SES.*'
       - '.github/workflows/preview-release.yml'
@@ -50,6 +53,10 @@ jobs:
         run: python scripts/test_service_spawn.py
       - name: Verify package contents
         run: python scripts/test_package_release.py
+      - name: Check offline MCP inventory, entry point and rollback
+        run: python scripts/test_mcp_package.py
+      - name: Test native MCP launcher
+        run: node --test scripts/mcp/discovery.test.cjs scripts/mcp/start.test.cjs scripts/mcp/upstream.test.cjs
       - name: Verify the upgrade executor (file replacement, rollback, path safety)
         run: python scripts/test_apply_update.py
       - name: Verify startup build-state and backup retention
@@ -91,6 +98,8 @@ jobs:
           $firewall = "SES portable offline check $env:GITHUB_RUN_ID"
           New-NetFirewallRule -DisplayName $firewall -Direction Outbound -Action Block -RemoteAddress Internet -Program (Join-Path $root '.ses-runtime/node.exe') | Out-Null
           try {
+            python scripts/test_mcp_package.py --smoke $root
+            if ($LASTEXITCODE -ne 0) { throw 'Offline MCP discovery failed' }
             $savedPath = $env:Path
             $savedModules = $env:PSModulePath
             Push-Location -LiteralPath $root
@@ -128,8 +137,12 @@ jobs:
           Invoke-WebRequest http://127.0.0.1:5173/api/documents | Out-Null
       - name: Upgrade E2E - upgrade to 9.9.9-preview through /api/system (server launches the executor; document kept)
         run: python scripts/upgrade_e2e.py api-upgrade --root "$env:SES_E2E_ROOT" --platform windows --installed 9.9.9-preview
+      - name: Verify offline launcher after api-upgrade
+        run: python scripts/test_mcp_package.py --smoke "$env:SES_E2E_ROOT"
       - name: Upgrade E2E - run the executor on a package that fails to build (rolls back, document kept)
         run: python scripts/upgrade_e2e.py upgrade --root "$env:SES_E2E_ROOT" --platform windows --zip release-broken/broken-windows.zip --target-version 9.9.10-preview --installed 9.9.9-preview --expect rolled-back --no-detached
+      - name: Verify offline launcher after rollback
+        run: python scripts/test_mcp_package.py --smoke "$env:SES_E2E_ROOT"
       - name: Exit through /api/system/shutdown
         run: python scripts/upgrade_e2e.py shutdown-api --platform windows
       - name: Start again
@@ -186,6 +199,10 @@ jobs:
           python3 scripts/test_ses_desktop.py
       - name: Verify package contents
         run: python3 scripts/test_package_release.py
+      - name: Check offline MCP inventory, entry point and rollback
+        run: python3 scripts/test_mcp_package.py
+      - name: Test native MCP launcher
+        run: node --test scripts/mcp/discovery.test.cjs scripts/mcp/start.test.cjs scripts/mcp/upstream.test.cjs
       - name: Verify the upgrade executor (file replacement, rollback, path safety)
         run: python3 scripts/test_apply_update.py
       - name: Verify startup build-state and backup retention
@@ -210,6 +227,7 @@ jobs:
           root="$destination/SES"
           echo "SES_E2E_ROOT=$root" >> "$GITHUB_ENV"
           printf 'SES_GITHUB_API=http://127.0.0.1:9\n' > "$root/.env"
+          python3 scripts/test_mcp_package.py --smoke "$root"
           PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash "$root/启动SES.command"
           python3 scripts/upgrade_e2e.py portable-smoke --platform macos --root "$root"
       - name: Restart the macOS release with the upgrade test endpoint
@@ -220,8 +238,12 @@ jobs:
           /bin/bash "$SES_E2E_ROOT/启动SES.command"
       - name: Upgrade E2E - upgrade to 9.9.9-preview through /api/system (server launches the executor under launchd; document kept)
         run: python3 scripts/upgrade_e2e.py api-upgrade --root "$SES_E2E_ROOT" --platform macos --installed 9.9.9-preview
+      - name: Verify offline launcher after api-upgrade
+        run: python3 scripts/test_mcp_package.py --smoke "$SES_E2E_ROOT"
       - name: Upgrade E2E - run the executor on a package that fails to build (rolls back, document kept)
         run: python3 scripts/upgrade_e2e.py upgrade --root "$SES_E2E_ROOT" --platform macos --zip release-broken/broken-macos.zip --target-version 9.9.10-preview --installed 9.9.9-preview --expect rolled-back --no-detached
+      - name: Verify offline launcher after rollback
+        run: python3 scripts/test_mcp_package.py --smoke "$SES_E2E_ROOT"
       - name: Exit through /api/system/shutdown
         run: |
           # 服务可能在回复前就退出，所以不用 --fail；是否真的退出由端口断言决定。

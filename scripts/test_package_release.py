@@ -77,6 +77,11 @@ class Packages(unittest.TestCase):
                     self.assertFalse(any(n.startswith(('docs/', 'spike/', '.git/', 'output/')) for n in names))
                     self.assertFalse(any('node_modules/' in n or n.endswith(('.db', '.spec.ts', '.test.ts')) for n in names))
                     self.assertFalse(any('/__tests__/' in n or '/__fixtures__/' in n for n in names))
+                    entry = 'ses-mcp.command' if platform == 'macos' else 'ses-mcp.cmd'
+                    self.assertIn(entry, names)
+                    self.assertIn('packages/server/src/mcp/generated/view-shell.ts', names)
+                    self.assertEqual({name for name in names if name.startswith('scripts/mcp/')},
+                                     {'scripts/mcp/' + name for name in ('discovery.cjs', 'start.cjs', 'upstream.cjs', 'snapshot.json')})
                     self.assertIn('scripts/apply-update.cjs', names)
                     self.assertIn('ses-build.json', names)
                     self.assertIn('使用说明.md', names)

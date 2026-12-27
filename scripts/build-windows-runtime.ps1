@@ -20,6 +20,9 @@ $env:PUPPETEER_SKIP_DOWNLOAD = '1'
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
     Invoke-Pnpm @('install', '--frozen-lockfile')
+    & $node scripts/mcp/build-shell.mjs --check
+    if ($LASTEXITCODE -ne 0) { throw 'MCP shell verification failed.' }
+    Invoke-Pnpm @('--filter', '@ses/server', 'test', '--runInBand', '--runTestsByPath', 'src/mcp/view-snapshot.spec.ts')
     Invoke-Pnpm @('build')
     $store = (Invoke-Pnpm @('store', 'path', '--silent')).Trim()
     [void][IO.Directory]::CreateDirectory($Output)

@@ -94,6 +94,10 @@ class BuildStateTests(unittest.TestCase):
 
             # 5. Any real build input change invalidates build state
             for rel, content in (
+                ('scripts/mcp/snapshot.json', '{}'),
+                ('scripts/mcp/build-shell.mjs', 'export {}'),
+                ('packages/client/src/mcp-app/shell.ts', 'export {}'),
+                ('packages/server/src/mcp/generated/view-shell.ts', 'export {}'),
                 ('packages/client/src/editor.ts', 'export const changed = true;\n'),
                 ('packages/shared/src/index.ts', 'export const shared = 2;\n'),
                 ('packages/io/src/index.ts', 'export const io = 2;\n'),
