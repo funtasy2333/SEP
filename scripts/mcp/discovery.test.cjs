@@ -273,3 +273,57 @@ test('validation follows nested schema constraints before considering startup', 
   assert.equal(valid({}), false);
   assert.equal(valid({ titleCn: '标准' }), true);
 });
+
+test('invalid template requests cause neither network activity nor startup', async (t) => {
+  const invalid = [
+    ['get_template', { templateId: 1, nodeId: 'n', container: 'foreword' }],
+    ['get_template', { templateId: '  ' }],
+    ['create_document', { titleCn: '标题', templateId: ' ' }],
+    ['apply_template', { documentId: 1, baseRevision: 0, templateId: ' ' }],
+    ['create_template', { name: '', baseType: 'group' }],
+    ['update_template', { name: '  ', templateId: 1, baseRevision: 0 }],
+    ['create_template', { name: 'n' }],
+    ['create_template', { name: 'n', fromTemplateId: ' ' }],
+    [
+      'create_template',
+      { name: 'n', baseType: 'group', operations: [{ op: 'delete' }] },
+    ],
+  ];
+  const [, ...replies] = await replay(t, [
+    init(),
+    ready,
+    ...invalid.map(([name, args], id) =>
+      rpc(id + 1, 'tools/call', { name, arguments: args }),
+    ),
+  ]);
+  assert.equal(replies.length, invalid.length);
+  assert.ok(replies.every((r) => r.error?.code === -32602));
+});
+
+test('template lookup accepts optional location and creation accepts optional operations', () => {
+  const { validCall } = require('./discovery.cjs');
+  const { tools } = require('./snapshot.json').ui;
+  for (const [name, args] of [
+    ['get_template', { templateId: 'builtin:group' }],
+    ['get_template', { templateId: 1, nodeId: 'n' }],
+    ['get_template', { templateId: 1, container: 'foreword' }],
+    ['create_template', { name: '模板', baseType: 'group' }],
+    ['create_template', { name: '模板', fromDocumentId: 1 }],
+    [
+      'create_template',
+      {
+        name: '模板',
+        fromTemplateId: 'builtin:group',
+        operations: [{ op: 'delete', nodeId: 'n' }],
+      },
+    ],
+  ]) {
+    assert.equal(
+      validCall(
+        rpc(1, 'tools/call', { name, arguments: args }),
+        tools.find((t) => t.name === name),
+      ),
+      true,
+    );
+  }
+});

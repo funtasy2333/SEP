@@ -166,16 +166,32 @@ function validCall(m, tool) {
     (!args.titleCn.trim() || (!args.templateId && !args.standardType))
   )
     return false;
+  // These template fields allow strings in the snapshot but require nonblank values.
+  for (const id of [args.templateId, args.fromTemplateId]) {
+    if (typeof id === 'string' && !id.trim()) return false;
+  }
+  if (tool.name === 'get_template' && args.nodeId && args.container)
+    return false;
+  if (
+    ['create_template', 'update_template'].includes(tool.name) &&
+    args.name !== undefined &&
+    !args.name.trim()
+  )
+    return false;
+  if (
+    tool.name === 'create_template' &&
+    !args.baseType &&
+    !args.fromDocumentId &&
+    !args.fromTemplateId
+  )
+    return false;
   if (args.nodeId !== undefined && !args.nodeId.trim()) return false;
   if (
     tool.name === 'get_node' &&
     Boolean(args.nodeId) === Boolean(args.container)
   )
     return false;
-  if (
-    tool.name === 'apply_operations' ||
-    tool.name === 'apply_template_operations'
-  ) {
+  if (args.operations !== undefined) {
     // The published operation schema describes these conditional fields in prose.
     return args.operations.every((op) => {
       if (op.op !== 'insert' && !op.nodeId?.trim()) return false;
