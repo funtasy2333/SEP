@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'path'
 
 export default defineConfig({
@@ -15,6 +16,23 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // Only the local launcher can probe this exact GET. Also check this Vite
+      // checkout's marker, since all development copies proxy to port 3000.
+      '^/api/mcp-view/instance$': {
+        target: 'http://127.0.0.1:3000',
+        changeOrigin: false,
+        rewrite: () => '/mcp/instance',
+        bypass(req, res) {
+          const ip = req.socket.remoteAddress
+          if (!res || req.method !== 'GET' || (ip !== '127.0.0.1' && ip !== '::1')) return false
+          try {
+            const id = readFileSync(resolve(__dirname, '../../.ses-run/mcp-instance'), 'utf8')
+            res.setHeader('X-SES-Editor-Instance', id)
+          } catch {
+            return false
+          }
+        },
+      },
       // 兑换票据时服务端要核对编辑器的实际 Host。仅此路由保留浏览器请求的 5173 端口。
       '^/api/mcp-view/consume$': {
         target: 'http://127.0.0.1:3000',

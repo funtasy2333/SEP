@@ -216,8 +216,8 @@ start() {
     server_job="$LABEL.server"
     bootout_service "$server_job"
     write_service_plist "$RUN/server.plist" "$server_job" "$RUN/server.log" \
-      /bin/bash -c 'cd "$1" && exec env PORT=3000 SES_LISTEN_HOST=127.0.0.1 SES_LAUNCHER=macos "SES_CLIENT_DIST=$4" "$2" "$3"' \
-      ses-server "$ROOT/packages/server" "$node_exe" "$entry" "$client_dist"
+      /bin/bash -c 'cd "$1" && exec env PORT=3000 SES_LISTEN_HOST=127.0.0.1 SES_LAUNCHER=macos "SES_CLIENT_DIST=$4" "SES_MCP_INSTANCE_FILE=$5" "SES_MCP_APPS=$6" "$2" "$3"' \
+      ses-server "$ROOT/packages/server" "$node_exe" "$entry" "$client_dist" "$RUN/mcp-instance" "${SES_MCP_APPS:-}"
     launchctl bootstrap "$(launch_domain)" "$RUN/server.plist"
     wait_ready "$server_job" "$ready_url" "$RUN/server.log"
   fi
@@ -226,7 +226,7 @@ start() {
     client_job="$LABEL.client"
     bootout_service "$client_job"
     write_service_plist "$RUN/client.plist" "$client_job" "$RUN/client.log" \
-      /bin/bash -c 'cd "$1" && exec "$2" node_modules/vite/bin/vite.js --port 5173 --strictPort' \
+      /bin/bash -c 'cd "$1" && exec "$2" node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort' \
       ses-client "$ROOT/packages/client" "$node_exe"
     launchctl bootstrap "$(launch_domain)" "$RUN/client.plist"
     wait_ready "$client_job" http://localhost:5173/ "$RUN/client.log"

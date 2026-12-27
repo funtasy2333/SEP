@@ -41,6 +41,9 @@ export function configureApp(app: NestExpressApplication): void {
   });
   app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
   app.setGlobalPrefix('api', {
-    exclude: [{ path: MCP_PATH, method: RequestMethod.ALL }],
+    exclude: [
+      { path: MCP_PATH, method: RequestMethod.ALL },
+      { path: MCP_PATH + '/instance', method: RequestMethod.GET },
+    ],
   });
 }
