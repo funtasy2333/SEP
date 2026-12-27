@@ -1,6 +1,6 @@
 'use strict';
 
-const { readFileSync } = require('node:fs');
+const { lstatSync, readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { profileFor, errorReply, isObject } = require('./discovery.cjs');
@@ -8,6 +8,17 @@ const snapshot = require('./snapshot.json');
 const endpoint = 'http://127.0.0.1:3000/mcp';
 const marker = resolve(__dirname, '../../.ses-run/mcp-instance');
 const editors = ['http://127.0.0.1:5173', 'http://[::1]:5173'];
+
+// Never wait for the installer: even a successful rollback may change the
+// document a queued call would target. An unreadable lock is not a free lock.
+function checkUpgrade(root = resolve(__dirname, '../..')) {
+  try {
+    lstatSync(resolve(root, '.ses-update/lock'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+  }
+  throw Object.assign(Error(hints['ses-upgrading']), { code: 'ses-upgrading' });
+}
 
 function matchesFile(file, id) {
   try {
@@ -104,6 +115,8 @@ async function inspect(signal, http = fetch, file = marker) {
 }
 
 const hints = {
+  'ses-upgrading':
+    'SES 正在升级或回滚，本次请求未执行。请退出 MCP 客户端，等待升级结束后重新连接并核对文档。',
   'ses-offline': 'SES 未运行，请手动启动本目录的 SES。',
   'ses-foreign':
     '无法核实本目录的 SES 服务和编辑器，请检查 3000、5173 端口并手动启动，或配置 HTTP 连接。',
@@ -161,7 +174,7 @@ function permitted(m, profile) {
   );
 }
 
-function createUpstream(hello, { http = fetch, file = marker } = {}) {
+function createUpstream(hello, { http = fetch, file = marker, root } = {}) {
   const profile = profileFor(hello.params.capabilities, snapshot);
   const version = hello.params.protocolVersion;
   const lifetime = new AbortController();
@@ -185,6 +198,7 @@ function createUpstream(hello, { http = fetch, file = marker } = {}) {
   }
 
   async function connect(runId) {
+    checkUpgrade(root);
     const r = await send(hello, { runId }, lifetime.signal, 10000);
     const id = r.headers.get('mcp-session-id');
     const reply = JSON.parse(await r.text());
@@ -199,6 +213,7 @@ function createUpstream(hello, { http = fetch, file = marker } = {}) {
     )
       throw Error('handshake');
     const target = { id, runId };
+    checkUpgrade(root);
     const ack = await send(
       { jsonrpc: '2.0', method: 'notifications/initialized' },
       target,
@@ -229,12 +244,15 @@ function createUpstream(hello, { http = fetch, file = marker } = {}) {
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         signal.throwIfAborted();
+        checkUpgrade(root);
         const { state, runId } = await inspect(signal, http, file);
         signal.throwIfAborted();
+        checkUpgrade(root);
         if (state !== 'ready') return failure(m, 'ses-' + state);
         const target = await current(runId, signal);
         signal.throwIfAborted();
         if (!matchesFile(file, runId)) return failure(m, 'ses-foreign');
+        checkUpgrade(root);
         submitted = true;
         const r = await send(m, target, signal);
         const reply = JSON.parse(await r.text());
@@ -268,9 +286,10 @@ function createUpstream(hello, { http = fetch, file = marker } = {}) {
           return reply;
         throw Error('invalid response');
       }
-    } catch {
+    } catch (error) {
       if (submitted && m.method === 'tools/call')
         return failure(m, 'outcome-unknown');
+      if (error?.code === 'ses-upgrading') return failure(m, error.code);
       if (signal.aborted) return failure(m, 'cancelled');
     }
     return failure(m, 'ses-unavailable');
@@ -295,6 +314,8 @@ function createUpstream(hello, { http = fetch, file = marker } = {}) {
   };
 }
 module.exports = {
+  checkUpgrade,
+  failure,
   permitted,
   createUpstream,
   probeInstance: async (signal) => (await inspect(signal)).state,

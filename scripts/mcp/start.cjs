@@ -4,7 +4,7 @@ const { join, resolve, win32 } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const { probeInstance } = require('./upstream.cjs');
+const { checkUpgrade, probeInstance } = require('./upstream.cjs');
 
 const base = resolve(__dirname, '../..');
 const mode = fs.existsSync(
@@ -45,6 +45,7 @@ function launch(root) {
   const [file, args] = command(process.platform);
   const log = fs.openSync(join(root, '.ses-run/mcp-start.log'), 'a');
   try {
+    checkUpgrade(root);
     const child = spawn(file, args, {
       cwd: root,
       detached: process.platform !== 'win32',
@@ -158,7 +159,9 @@ function createStarter({
       while (true) {
         signal.throwIfAborted();
         if (now() >= end || timer.aborted) fail('ses-timeout');
+        checkUpgrade(root);
         const state = await probe(active);
+        checkUpgrade(root);
         signal.throwIfAborted();
         if (now() >= end || timer.aborted) fail('ses-timeout');
         if (state === 'incompatible') fail('ses-incompatible');
@@ -197,6 +200,7 @@ function createStarter({
   }
   return async function ensureReady(mode, signal) {
     signal.throwIfAborted();
+    checkUpgrade(root);
     if (!pending || pending.controller.signal.aborted) {
       const controller = new AbortController();
       const job = { controller, waiters: 0, claimed: false };

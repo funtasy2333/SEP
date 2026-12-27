@@ -425,3 +425,56 @@ test('owner publication failure releases only the empty directory created by thi
   await assert.rejects(call(), { code: 'ses-timeout' });
   assert.equal(fs.readFileSync(join(lock, 'unknown'), 'utf8'), 'preserve');
 });
+
+test('upgrade lock keeps discovery available but rejects startup and writes without replay', async (t) => {
+  const root = mockServer(t);
+  const lock = join(root, '.ses-update/lock');
+  fs.mkdirSync(lock, { recursive: true });
+  const client = host(t, root, { apps: '1' });
+  await client.read();
+  client.send(1, 'tools/list');
+  assert.ok((await client.read()).result.tools.length);
+  client.send(2, 'resources/read', { uri: 'ui://ses/document-view' });
+  assert.deepEqual((await client.read()).result, snapshot.ui.shell);
+  const write = {
+    name: 'create_document',
+    arguments: { titleCn: '标准', standardType: 'national' },
+  };
+  for (const call of [write, { name: 'start_ses', arguments: {} }]) {
+    client.send(3, 'tools/call', call);
+    const reply = await client.read();
+    assert.equal(reply.result.isError, true);
+    const error = JSON.parse(reply.result.content[0].text);
+    assert.equal(error.code, 'ses-upgrading');
+    assert.match(error.message, /升级/);
+  }
+  assert.equal(fs.existsSync(join(root, 'events')), false);
+  fs.rmdirSync(lock);
+  fs.writeFileSync(
+    join(root, '.ses-run/mcp-instance'),
+    '31a41dc6-baf9-40bc-833f-14a62f7037ac',
+  );
+  client.send(4, 'tools/call', write);
+  assert.equal((await client.read()).result.structuredContent.id, 4);
+  await client.close();
+  assert.equal(fs.readFileSync(join(root, 'events'), 'utf8'), '4\n');
+});
+
+test('an upgrade that begins during the final probe prevents spawn', async (t) => {
+  const { createStarter } = require('./start.cjs');
+  const root = fixture(t);
+  let probes = 0;
+  const ensure = createStarter({
+    root,
+    probe: async () => {
+      if (++probes === 2)
+        fs.mkdirSync(join(root, '.ses-update/lock'), { recursive: true });
+      return 'offline';
+    },
+    launch: () => assert.fail('started during upgrade'),
+  });
+  await assert.rejects(ensure('portable', new AbortController().signal), {
+    code: 'ses-upgrading',
+  });
+  assert.equal(fs.existsSync(join(root, '.ses-run/mcp-start.lock')), false);
+});

@@ -151,6 +151,45 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:SES_E2E_ROOT 'scripts/ses-windows.ps1') start
           if ($LASTEXITCODE -ne 0) { throw 'Startup after shutdown failed' }
           Invoke-WebRequest http://127.0.0.1:5173/api/documents | Out-Null
+      - name: Download pinned Windows 0.4.1 Preview for the upgrade baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $asset = 'SES-0.4.1-preview-windows.zip'
+          gh release download v0.4.1-preview --repo funtasy2333/SEP --pattern $asset --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy Windows release download failed' }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $env:RUNNER_TEMP $asset)).Hash
+          if ($hash -ne '7830aa63bfe4ae2f322d0f0dcec285678b6ae29d419a22a14580e6a84e3ef911') {
+            throw 'Legacy Windows release SHA256 mismatch'
+          }
+      - name: Switch from the fresh ZIP to a separate 0.4.1 Preview installation
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:SES_E2E_ROOT 'scripts/ses-windows.ps1') stop
+          if ($LASTEXITCODE -ne 0) { throw 'Shutdown after offline test failed' }
+          python scripts/upgrade_e2e.py stop-fake-github --root "$env:SES_E2E_ROOT"
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh ZIP test endpoint shutdown failed' }
+          python scripts/upgrade_e2e.py assert-stopped
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh ZIP listeners still active' }
+          $destination = Join-Path $env:RUNNER_TEMP 'SES [legacy] 中文 path'
+          python -m zipfile -e (Join-Path $env:RUNNER_TEMP 'SES-0.4.1-preview-windows.zip') $destination
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy Windows ZIP extraction failed' }
+          $root = Join-Path $destination 'SES'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "SES_E2E_ROOT=$root" -Encoding utf8
+      - name: Upgrade Windows 0.4.1 Preview via the installed API and verify the new launcher
+        shell: pwsh
+        run: |
+          $root = $env:SES_E2E_ROOT
+          python scripts/upgrade_e2e.py start-fake-github --root $root --zip release-next/SES-9.9.9-preview-windows.zip --platform windows --version 9.9.9-preview
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy test endpoint startup failed' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts/ses-windows.ps1') start
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy Windows startup failed' }
+          python scripts/upgrade_e2e.py portable-smoke --root $root --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy document creation failed' }
+          python scripts/upgrade_e2e.py api-upgrade --root $root --platform windows --installed 9.9.9-preview
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy API upgrade failed' }
+          python scripts/test_mcp_package.py --smoke $root
       - name: Stop with the exit script and verify no listeners remain
         if: always()
         shell: pwsh
