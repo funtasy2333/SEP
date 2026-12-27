@@ -15,11 +15,15 @@ function fixture(t) {
   fs.mkdirSync(join(root, '.ses-run'));
   return root;
 }
-function host(t, root) {
+function host(t, root, { apps, capabilities = snapshot.ui.capabilities } = {}) {
   const child = spawn(
     process.execPath,
-    ['--require', './mock.cjs', 'scripts/ses-mcp.cjs'],
-    { cwd: root, timeout: 8000, env: { ...process.env, SES_MCP_APPS: '1' } },
+    ['--require', join(root, 'mock.cjs'), join(root, 'scripts/ses-mcp.cjs')],
+    {
+      cwd: join(root, 'scripts'),
+      timeout: 8000,
+      env: { ...process.env, SES_MCP_APPS: apps, SES_TEST_PRIVATE: undefined },
+    },
   );
   const closed = once(child, 'close');
   t.after(() => child.kill());
@@ -34,7 +38,7 @@ function host(t, root) {
   send(0, 'initialize', {
     clientInfo: { name: 'antigravity-client', version: '1' },
     protocolVersion: '2025-06-18',
-    capabilities: snapshot.ui.capabilities,
+    capabilities,
   });
   send(undefined, 'notifications/initialized');
   return {
@@ -47,7 +51,7 @@ function host(t, root) {
     },
   };
 }
-test('concurrent hosts start once and a cancelled caller never writes', async (t) => {
+function mockServer(t, appsEnabled = true) {
   const root = fixture(t);
   fs.mkdirSync(join(root, 'scripts/mcp'), { recursive: true });
   for (const name of [
@@ -86,21 +90,72 @@ test('concurrent hosts start once and a cancelled caller never writes', async (t
     join(root, 'mock.cjs'),
     `
  const fs=require('node:fs');
+ process.on('exit',()=>require('node:assert/strict').equal(process.env.SES_TEST_PRIVATE,undefined));
  global.fetch=async(url,opts)=>{
- const file='.ses-run/mcp-instance';
+ const file=__dirname+'/.ses-run/mcp-instance';
  if(!fs.existsSync(file)||url.includes('[::1]'))throw Object.assign(Error(),{cause:{code:'ECONNREFUSED'}});
- const info={...${JSON.stringify(snapshot.serverInfo)},runId:fs.readFileSync(file,'utf8'),snapshotVersion:1,portable:true,appsEnabled:true};
+ const info={...${JSON.stringify(snapshot.serverInfo)},runId:fs.readFileSync(file,'utf8'),snapshotVersion:1,portable:true,appsEnabled:${appsEnabled}};
  if(opts.method==='DELETE')return new Response(null,{status:202});
  if(!opts.body)return url.endsWith('/instance')?Response.json(info):new Response('<title>SES标准化文件编辑系统</title>',{headers:{'content-type':'text/html'}});
  const {method,id,params}=JSON.parse(opts.body);
  if(method==='notifications/initialized')return new Response(null,{status:202});
- if(method==='initialize')return Response.json({jsonrpc:'2.0',id,result:{serverInfo:${JSON.stringify(snapshot.serverInfo)},capabilities:${JSON.stringify(snapshot.ui.capabilities)},protocolVersion:params.protocolVersion}},{headers:{'mcp-session-id':'abc'}});
- fs.appendFileSync('events',String(id)+'\\n');
+ if(method==='initialize')return Response.json({jsonrpc:'2.0',id,result:{serverInfo:${JSON.stringify(snapshot.serverInfo)},capabilities:${JSON.stringify((appsEnabled ? snapshot.ui : snapshot.disabled).capabilities)},protocolVersion:params.protocolVersion}},{headers:{'mcp-session-id':'abc'}});
+ fs.appendFileSync(__dirname+'/events',String(id)+'\\n');
  return Response.json({jsonrpc:'2.0',id,result:{content:[{type:'text',text:'original'}],structuredContent:{id}}});
  };`,
   );
-  const a = host(t, root),
-    b = host(t, root);
+  return root;
+}
+
+test('offline discovery honors root .env and nonempty host overrides', async (t) => {
+  const root = mockServer(t, false);
+  fs.writeFileSync(
+    join(root, '.env'),
+    `SES_TEST_PRIVATE=secret
+# SES_MCP_APPS=1
+SES_MCP_APPS=""
+ SES_MCP_APPS = ' 0 '
+SES_MCP_APPS=1`,
+  );
+  for (const apps of [undefined, '', '1']) {
+    const client = host(t, root, { apps });
+    const profile = apps ? snapshot.ui : snapshot.disabled;
+    assert.deepEqual(
+      (await client.read()).result.capabilities,
+      profile.capabilities,
+    );
+    client.send(1, 'tools/list');
+    const tools = (await client.read()).result.tools;
+    if (apps) assert.ok(tools.some((tool) => tool.name === 'start_ses'));
+    else assert.deepEqual(tools, profile.tools);
+    await client.close();
+  }
+  assert.equal(fs.existsSync(join(root, 'events')), false);
+});
+
+test('text calls forward to a matching .env-disabled instance and refuse mismatches', async (t) => {
+  const root = mockServer(t, false);
+  fs.writeFileSync(join(root, '.env'), 'SES_MCP_APPS=0');
+  fs.writeFileSync(
+    join(root, '.ses-run/mcp-instance'),
+    '31a41dc6-baf9-40bc-833f-14a62f7037ac',
+  );
+  for (const apps of [undefined, '1']) {
+    const client = host(t, root, { apps, capabilities: {} });
+    await client.read();
+    client.send(1, 'tools/call', { name: 'list_documents', arguments: {} });
+    const text = (await client.read()).result.content[0].text;
+    if (apps) assert.equal(JSON.parse(text).code, 'ses-incompatible');
+    else assert.equal(text, 'original');
+    await client.close();
+  }
+  assert.equal(fs.readFileSync(join(root, 'events'), 'utf8'), '1\n');
+});
+
+test('concurrent hosts start once and a cancelled caller never writes', async (t) => {
+  const root = mockServer(t);
+  const a = host(t, root, { apps: '1' }),
+    b = host(t, root, { apps: '1' });
   await Promise.all([a.read(), b.read()]);
   a.send(9, 'tools/call', {
     name: 'read_view_session',

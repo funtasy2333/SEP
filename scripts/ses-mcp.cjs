@@ -1,7 +1,31 @@
 'use strict';
 
 const { once } = require('node:events');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
 const { createInterface } = require('node:readline');
+
+// Match loadEnv() in packages/server/src/main.ts without inheriting unrelated settings.
+function loadAppsFlag() {
+  if (process.env.SES_MCP_APPS) return;
+  let content;
+  try {
+    content = readFileSync(resolve(__dirname, '../.env'), 'utf8');
+  } catch {
+    return;
+  }
+  for (const line of content.split('\n')) {
+    const eq = line.indexOf('=');
+    if (eq < 0 || line.slice(0, eq).trim() !== 'SES_MCP_APPS') continue;
+    let value = line.slice(eq + 1).trim();
+    if ((value[0] === '"' || value[0] === "'") && value.endsWith(value[0]))
+      value = value.slice(1, -1);
+    process.env.SES_MCP_APPS = value;
+    if (value) return;
+  }
+}
+loadAppsFlag();
+
 const {
   discoveryReply,
   launcher,
