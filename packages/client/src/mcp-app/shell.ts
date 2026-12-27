@@ -203,9 +203,13 @@ export async function mountShell(): Promise<void> {
       data = serverChannel() === 'resource'
         ? await readResource('ses://launcher', signal)
         : (error as { launcher?: unknown })?.launcher
-    } catch { return }
-    if (signal.aborted || !data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
-        !('version' in data) || data.version !== 1 || !('tool' in data) || data.tool !== 'start_ses') return
+    } catch { /* 无资源代理时保留手动启动提示，允许下次获得焦点时刷新。 */ }
+    if (signal.aborted) return
+    if (!data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
+        !('version' in data) || data.version !== 1 || !('tool' in data) || data.tool !== 'start_ses') {
+      clearRecovery()
+      return
+    }
 
     const start = document.createElement('button')
     start.id = 'start-ses'
@@ -549,6 +553,8 @@ export async function mountShell(): Promise<void> {
     const channel = serverChannel()
     const { attempt } = state
     if (!view || !channel || busy || state.mode !== 'preview' || !state.visible) return
+    // 点击离线按钮会先让 iframe 获得焦点。自动刷新不能在 click 前移除按钮。
+    if (checkOnly && recovery) return
     clearRecovery()
     const active = () => attempt === state.attempt && state.visible && view === currentView
     const { documentId, uid } = view

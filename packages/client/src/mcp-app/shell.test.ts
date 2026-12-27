@@ -341,6 +341,32 @@ describe('授权内嵌工作台', () => {
     expect(ports[0].postMessage).toHaveBeenCalledWith({ type: 'ses:ticket', ticket: ticket() })
   })
 
+  it.each(['resource', 'app-tool'])('preserves the first click and retry on focus with %s', async channel => {
+    if (channel === 'resource') {
+      host.readServerResource.mockRejectedValueOnce(offline).mockResolvedValueOnce(capability(launcher))
+    } else {
+      host.capabilities = { serverTools: {} }
+      host.callServerTool.mockResolvedValueOnce({
+        isError: true, content: [{ text: JSON.stringify(offline.data) }], _meta: { launcher },
+      })
+    }
+    host.callServerTool.mockResolvedValue({ isError: true, content: [] })
+    await mountShell()
+    await flush()
+    const start = button('start-ses')
+    for (let count = 1; count <= 2; count++) {
+      window.dispatchEvent(new Event('focus'))
+      expect(button('start-ses')).toBe(start)
+      start.click()
+      window.dispatchEvent(new Event('focus'))
+      await flush()
+      expect(status().textContent).toContain('重试')
+      expect(host.callServerTool.mock.calls.filter(([p]) => p.name === 'start_ses')).toHaveLength(count)
+    }
+    expect(host.readServerResource).toHaveBeenCalledTimes(channel === 'resource' ? 2 : 0)
+    expect(host.callServerTool).toHaveBeenCalledTimes(channel === 'resource' ? 2 : 3)
+  })
+
   it.each(['switch', 'dispose'])('aborts app-only startup on %s and ignores late success', async action => {
     host.capabilities = { serverTools: {} }
     let finish!: () => void
