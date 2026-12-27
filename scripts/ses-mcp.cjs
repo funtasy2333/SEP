@@ -4,6 +4,10 @@ const { once } = require('node:events');
 const { createInterface } = require('node:readline');
 const {
   discoveryReply,
+  launcher,
+  startTool,
+  supportsLauncher,
+  validCall,
   profileFor,
   errorReply,
   isObject,
@@ -13,6 +17,60 @@ const snapshot = require('./mcp/snapshot.json');
 const { createUpstream, permitted } = require('./mcp/upstream.cjs');
 const pending = new Map();
 let upstream;
+let local = false;
+async function dispatch(message, tool, signal) {
+  const passive =
+    !tool ||
+    (tool._meta?.ui?.visibility?.includes('app') && tool !== startTool);
+  let started = false;
+  const notice = '已自动在后台启动 SES';
+  if (!passive) {
+    const { ensureReady, mode } = require('./mcp/start.cjs');
+    try {
+      ({ started } = await ensureReady(mode, signal));
+    } catch (e) {
+      const hints = {
+        'ses-foreign': '请检查 3000、5173 端口及本目录的 SES 实例。',
+        'ses-incompatible': 'SES 与快照不兼容，请更新同一目录的 SES。',
+        'ses-timeout': '启动超时，请检查 .ses-run/mcp-start.log。',
+      };
+      const code = Object.hasOwn(hints, e.code) ? e.code : 'ses-start-failed';
+      const text = JSON.stringify({
+        status: 503,
+        code,
+        message:
+          hints[code] ?? '启动失败，请检查 .ses-run/mcp-start.log 后重试。',
+      });
+      return {
+        jsonrpc: '2.0',
+        id: message.id,
+        result: { isError: true, content: [{ type: 'text', text }] },
+      };
+    }
+    signal.throwIfAborted();
+    if (tool === startTool)
+      return {
+        jsonrpc: '2.0',
+        id: message.id,
+        result: {
+          content: [{ type: 'text', text: started ? notice : 'SES 已就绪' }],
+        },
+      };
+  }
+  signal.throwIfAborted();
+  const reply = await upstream.forward(message, signal);
+  if (started && reply.result)
+    reply.result.content.push({ type: 'text', text: notice });
+  if (local && passive && tool && reply.result?.isError) {
+    try {
+      if (JSON.parse(reply.result.content[0].text).code === 'ses-offline')
+        reply.result._meta = { ...reply.result._meta, launcher };
+    } catch {
+      /* A non-JSON error is not an offline signal. */
+    }
+  }
+  return reply;
+}
 let clientCaps;
 let initialized = false;
 
@@ -50,6 +108,11 @@ function handleLine(line) {
     const reply = discoveryReply(message, params?.capabilities, snapshot);
     if (reply.result) {
       clientCaps = params.capabilities;
+      local = supportsLauncher(
+        profileFor(clientCaps, snapshot),
+        snapshot,
+        params.clientInfo.name,
+      );
       upstream = createUpstream(message);
     }
     return reply;
@@ -57,14 +120,22 @@ function handleLine(line) {
   if (!initialized && method !== 'ping')
     return errorReply(id, -32002, 'Server not initialized');
   if (pending.has(id)) return errorReply(id, -32600, 'Duplicate request id');
-  const reply = discoveryReply(message, clientCaps, snapshot);
+  const reply = discoveryReply(message, clientCaps, snapshot, local);
   if (reply) return reply;
-  if (!permitted(message, profileFor(clientCaps, snapshot)))
+  const profile = profileFor(clientCaps, snapshot);
+  const tool =
+    method === 'tools/call'
+      ? local && params?.name === startTool.name
+        ? startTool
+        : profile.tools.find((t) => t.name === params?.name)
+      : undefined;
+  if (tool && !validCall(message, tool))
+    return errorReply(id, -32602, 'Invalid params');
+  if (tool !== startTool && !permitted(message, profile))
     return errorReply(id, -32601, 'Method not found');
   const controller = new AbortController();
   pending.set(id, controller);
-  upstream
-    .forward(message, controller.signal)
+  dispatch(message, tool, controller.signal)
     .then((result) => {
       if (!controller.signal.aborted) write(result);
     })

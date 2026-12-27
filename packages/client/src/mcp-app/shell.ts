@@ -11,14 +11,14 @@ function failure(error: unknown): 'identity' | 'missing' | 'denied' | 'offline' 
   if (e?.data?.code === 'view-identity-mismatch' || e?.code === 'view-identity-mismatch') return 'identity'
   if (e?.code === -32002 || e?.status === 404) return 'missing'
   if (e?.status === 403 || e?.code === 'access-denied') return 'denied'
-  if (e?.code === 'ses-offline') return 'offline'
+  if (e?.code === 'ses-offline' || e?.data?.code === 'ses-offline') return 'offline'
   return 'unknown'
 }
 
-function toolError(content: unknown[]) {
+function toolError(content: unknown[], launcher: unknown) {
   const item = content?.[0] as { text?: string } | undefined
   if (typeof item?.text === 'string') {
-    try { return JSON.parse(item.text) } catch { /* 宿主可能只提供说明文本。 */ }
+    try { return { ...JSON.parse(item.text), launcher } } catch { /* 宿主可能只提供说明文本。 */ }
   }
   return new Error('Session unavailable')
 }
@@ -185,7 +185,63 @@ export async function mountShell(): Promise<void> {
     previewBlocks.replaceChildren()
   }
 
+  let recovery: AbortController | undefined
+  function clearRecovery() {
+    recovery?.abort()
+    recovery = undefined
+    document.querySelector('#start-ses')?.remove()
+  }
+
+  async function offerStart(error: unknown) {
+    clearRecovery()
+    const view = currentView
+    if (!view || editorPort || !app.getHostCapabilities()?.serverTools) return
+    const controller = recovery = new AbortController()
+    const { signal } = controller
+    let data: unknown
+    try {
+      data = serverChannel() === 'resource'
+        ? await readResource('ses://launcher', signal)
+        : (error as { launcher?: unknown })?.launcher
+    } catch { return }
+    if (signal.aborted || !data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
+        !('version' in data) || data.version !== 1 || !('tool' in data) || data.tool !== 'start_ses') return
+
+    const start = document.createElement('button')
+    start.id = 'start-ses'
+    start.type = 'button'
+    start.textContent = '启动 SES'
+    retry.before(start)
+    status.textContent = 'SES 当前离线。'
+    start.onclick = async () => {
+      if (signal.aborted || start.disabled || busy) return
+      start.disabled = true
+      busy = true
+      updateActions()
+      status.textContent = '正在后台启动 SES…'
+      try {
+        const result = await app.callServerTool({ name: 'start_ses', arguments: {} }, { timeout: 305000, signal })
+        if (signal.aborted) return
+        if (result.isError) throw new Error('Startup failed')
+        busy = false
+        clearRecovery()
+        const target = embedTarget(view)
+        if (target) void embed(view, target)
+        else {
+          status.textContent = ''
+          void loadPreview()
+        }
+      } catch {
+        if (signal.aborted) return
+        busy = start.disabled = false
+        updateActions()
+        status.textContent = '未能启动 SES，请重试或手动启动。'
+      }
+    }
+  }
+
   function clearView() {
+    clearRecovery()
     window.clearTimeout(deadline)
     stopPreview()
     revisions.textContent = ''
@@ -219,14 +275,21 @@ export async function mountShell(): Promise<void> {
       case 'identity': invalidateView(); return true
       case 'missing': invalidateView('文档不存在或已删除，请重新打开文档。'); return true
       case 'denied': status.textContent = '宿主拒绝访问，请检查授权。'; break
-      case 'offline': status.textContent = 'SES 当前离线，请手动启动后重试。'; break
+      case 'offline':
+        status.textContent = 'SES 当前离线，请手动启动后重试。'
+        if (state.mode === 'connecting') {
+          window.clearTimeout(deadline)
+          change({ type: 'preview', attempt: state.attempt })
+        }
+        void offerStart(error)
+        break
       default: return false
     }
     return false
   }
 
-  async function readResource(uri: string): Promise<unknown> {
-    const { contents } = await app.readServerResource({ uri }, { timeout: 5000 })
+  async function readResource(uri: string, signal?: AbortSignal): Promise<unknown> {
+    const { contents } = await app.readServerResource({ uri }, { timeout: 5000, ...(signal && { signal }) })
     const item = contents.find(item => item.uri === uri && item.mimeType === 'application/json')
     if (!item || !('text' in item)) throw new Error('Invalid resource')
     return JSON.parse(item.text)
@@ -241,7 +304,7 @@ export async function mountShell(): Promise<void> {
     const result = await app.callServerTool({
       name: VIEW_SESSION_TOOL, arguments: { documentId, uid, ...(nonce && { nonce }) },
     }, { timeout: 5000 })
-    if (result.isError) throw toolError(result.content)
+    if (result.isError) throw toolError(result.content, result._meta?.launcher)
     return nonce ? result._meta?.viewTicket : result.structuredContent
   }
 
@@ -273,6 +336,7 @@ export async function mountShell(): Promise<void> {
   }
 
   async function embed(view: ViewResult, url: URL) {
+    clearRecovery()
     stopPreview()
     change({ type: 'connect' })
     const { attempt } = state
@@ -485,6 +549,7 @@ export async function mountShell(): Promise<void> {
     const channel = serverChannel()
     const { attempt } = state
     if (!view || !channel || busy || state.mode !== 'preview' || !state.visible) return
+    clearRecovery()
     const active = () => attempt === state.attempt && state.visible && view === currentView
     const { documentId, uid } = view
     busy = true
@@ -506,7 +571,7 @@ export async function mountShell(): Promise<void> {
         const result = await app.callServerTool({
           name: VIEW_PREVIEW_TOOL, arguments: { documentId, uid, ...(cursor && { cursor }) },
         }, { timeout: 5000 })
-        if (result.isError) throw toolError(result.content)
+        if (result.isError) throw toolError(result.content, result._meta?.launcher)
         data = result.structuredContent
       } else {
         const base = `ses://document-preview/${documentId}/${encodeURIComponent(uid)}`
@@ -528,7 +593,8 @@ export async function mountShell(): Promise<void> {
       previewStatus.title = source
       previewStatus.textContent = page.blocks.length ? '只读预览' : '只读预览 · 暂无正文'
     } catch (error) {
-      if (active() && !handleFailure(error)) previewStatus.textContent = '无法刷新只读预览，可重试或打开工作台。'
+      if (active() && !handleFailure(error)) previewStatus.textContent = failure(error) === 'offline'
+        ? '预览离线' : '无法刷新只读预览，可重试或打开工作台。'
     } finally {
       if (attempt === state.attempt) {
         busy = false

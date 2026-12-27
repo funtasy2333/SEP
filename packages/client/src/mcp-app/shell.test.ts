@@ -313,6 +313,60 @@ describe('授权内嵌工作台', () => {
     vi.useRealTimers()
   })
 
+  const launcher = { version: 1, tool: 'start_ses' }
+  const offline = { data: { code: 'ses-offline' } }
+  const capability = (value: unknown) => ({
+    contents: [{ uri: 'ses://launcher', mimeType: 'application/json', text: JSON.stringify(value) }],
+  })
+
+  it('probes only after explicit offline and retries startup before a fresh status and ticket', async () => {
+    host.readServerResource.mockRejectedValueOnce(offline).mockResolvedValueOnce(capability(launcher))
+    await mountShell()
+    await flush()
+    expect(host.readServerResource.mock.calls.map(([p]) => p.uri)).toEqual(['ses://status/10/document-test', 'ses://launcher'])
+    expect(host.callServerTool).not.toHaveBeenCalled()
+    host.callServerTool.mockResolvedValueOnce({ isError: true }).mockResolvedValueOnce({ content: [] })
+    button('start-ses').click()
+    await flush()
+    expect(status().textContent).toContain('重试')
+    button('start-ses').click()
+    await flush()
+    sendHello()
+    await flush()
+    expect(host.callServerTool).toHaveBeenCalledTimes(2)
+    expect(host.callServerTool.mock.calls[0][0]).toEqual({ name: 'start_ses', arguments: {} })
+    expect(host.readServerResource.mock.calls.slice(2).map(([p]) => p.uri)).toEqual([
+      'ses://status/10/document-test', 'ses://view-session/10/document-test?nonce=' + nonce,
+    ])
+    expect(ports[0].postMessage).toHaveBeenCalledWith({ type: 'ses:ticket', ticket: ticket() })
+  })
+
+  it.each(['switch', 'dispose'])('aborts app-only startup on %s and ignores late success', async action => {
+    host.capabilities = { serverTools: {} }
+    let finish!: () => void
+    host.callServerTool.mockResolvedValueOnce({ isError: true, content: [{ text: JSON.stringify(offline.data) }], _meta: { launcher } })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ content: [] }) }))
+    await mountShell()
+    await flush()
+    button('start-ses').click()
+    button('start-ses').click()
+    if (action === 'dispose') await host.teardown!()
+    else host.sendResult({ content: [], structuredContent: { ...view, uid: 'other' } })
+    expect(host.callServerTool.mock.calls[1][1].signal.aborted).toBe(true)
+    finish()
+    await flush()
+    expect(host.callServerTool).toHaveBeenCalledTimes(2)
+    expect(frame()).toBeNull()
+  })
+
+  it.each([null, { ...launcher, extra: true }, { ...launcher, tool: 'other' }])('requires exact local capability %o', async value => {
+    host.readServerResource.mockRejectedValueOnce(offline).mockResolvedValueOnce(capability(value))
+    await mountShell()
+    await flush()
+    expect(status().textContent).toContain('手动启动')
+    expect(button('start-ses')).toBeNull()
+  })
+
   async function openEditor() {
     await mountShell()
     await flush()

@@ -17,7 +17,7 @@ const hello = rpc('init', 'initialize', {
 const call = (id, name = 'create_document') =>
   rpc(id, 'tools/call', {
     name,
-    arguments: { titleCn: '标准' },
+    arguments: { titleCn: '标准', standardType: 'national' },
     _meta: { progressToken: id },
   });
 const instance = {

@@ -32,7 +32,12 @@ async function replay(t, messages, enabled = '1') {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, 'mcp'));
   copyFileSync(join(__dirname, '../ses-mcp.cjs'), join(cwd, 'ses-mcp.cjs'));
-  for (const file of ['discovery.cjs', 'upstream.cjs', 'snapshot.json']) {
+  for (const file of [
+    'discovery.cjs',
+    'upstream.cjs',
+    'snapshot.json',
+    'start.cjs',
+  ]) {
     copyFileSync(join(__dirname, file), join(cwd, 'mcp', file));
   }
   writeFileSync(
@@ -200,4 +205,71 @@ test('many large static replies survive backpressure and EOF in order', async (t
     replies.map((r) => r.id),
     Array.from({ length: 25 }, (_, i) => i),
   );
+});
+
+test('only verified UI clients discover local app-only startup and malformed calls never probe', async (t) => {
+  for (const name of ['codex-mcp-client', 'antigravity-client', 'WorkBuddy']) {
+    const hello = init();
+    hello.params.clientInfo.name = name;
+    const [, list, resource, ...invalid] = await replay(t, [
+      hello,
+      ready,
+      rpc(1, 'tools/list'),
+      rpc(2, 'resources/read', { uri: 'ses://launcher' }),
+      ...[
+        { name: 'start_ses', arguments: { cmd: 'ignored' } },
+        { name: 'create_document', arguments: {} },
+        { name: 'create_document', arguments: { titleCn: ' ' } },
+        { name: 'open_document_view', arguments: { documentId: 0 } },
+        { name: 'export_document', arguments: { documentId: 1, format: 'no' } },
+        { name: 'list_documents', _meta: 1 },
+        { name: 'get_node', arguments: { documentId: 1 } },
+        {
+          name: 'apply_operations',
+          arguments: {
+            documentId: 1,
+            baseRevision: 0,
+            operations: [{ op: 'delete' }],
+          },
+        },
+        { name: 'start_ses', params: 'wrong' },
+        {
+          name: 'apply_operations',
+          arguments: { documentId: 1, baseRevision: 0, operations: [{}] },
+        },
+      ].map((p, i) => rpc(10 + i, 'tools/call', p)),
+    ]);
+    const tools = list.result.tools;
+    if (name === 'WorkBuddy') {
+      assert.ok(resource.error);
+    } else {
+      const local = tools.pop();
+      assert.equal(local.name, 'start_ses');
+      assert.deepEqual(local._meta.ui.visibility, ['app']);
+      assert.deepEqual(JSON.parse(resource.result.contents[0].text), {
+        version: 1,
+        tool: 'start_ses',
+      });
+    }
+    assert.deepEqual(tools, require('./snapshot.json').ui.tools);
+    assert.equal(invalid.length, 10);
+    assert.ok(invalid.every((v) => v.error));
+  }
+});
+
+test('validation follows nested schema constraints before considering startup', () => {
+  const { validCall } = require('./discovery.cjs');
+  const tool = require('./snapshot.json').ui.tools.find(
+    (t) => t.name === 'update_document_metadata',
+  );
+  const valid = (meta) =>
+    validCall(
+      rpc(1, 'tools/call', {
+        name: tool.name,
+        arguments: { documentId: 1, baseRevision: 0, meta },
+      }),
+      tool,
+    );
+  assert.equal(valid({}), false);
+  assert.equal(valid({ titleCn: '标准' }), true);
 });
