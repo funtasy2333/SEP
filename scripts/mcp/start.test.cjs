@@ -336,3 +336,37 @@ test('a failed final check suppresses ready and allows a clean retry', async (t)
     started: false,
   });
 });
+
+test('owner publication failure releases only the empty directory created by this attempt', async (t) => {
+  const { createStarter } = require('./start.cjs');
+  const root = fixture(t),
+    lock = join(root, '.ses-run/mcp-start.lock');
+  let state = 'offline',
+    now = 0;
+  const ensure = createStarter({
+    root,
+    probe: async () => state,
+    launch: async () => {
+      state = 'ready';
+      return 0;
+    },
+    now: () => now,
+    sleep: async () => {
+      now += 1000;
+    },
+  });
+  const call = () => ensure('portable', new AbortController().signal);
+  const ioError = Object.assign(Error('write failed'), { code: 'ENOSPC' });
+  const mock = t.mock.method(fs, 'writeFileSync', () => {
+    throw ioError;
+  });
+  await assert.rejects(call(), ioError);
+  mock.mock.restore();
+  assert.equal(fs.existsSync(lock), false);
+  assert.deepEqual(await call(), { started: true });
+  state = 'offline';
+  fs.mkdirSync(lock);
+  fs.writeFileSync(join(lock, 'unknown'), 'preserve');
+  await assert.rejects(call(), { code: 'ses-timeout' });
+  assert.equal(fs.readFileSync(join(lock, 'unknown'), 'utf8'), 'preserve');
+});

@@ -32,7 +32,8 @@ async function dispatch(message, tool, signal) {
       const hints = {
         'ses-foreign': '请检查 3000、5173 端口及本目录的 SES 实例。',
         'ses-incompatible': 'SES 与快照不兼容，请更新同一目录的 SES。',
-        'ses-timeout': '启动超时，请检查 .ses-run/mcp-start.log。',
+        'ses-timeout':
+          '启动超时，请检查 .ses-run/mcp-start.log 和 .ses-run/mcp-start.lock。若无法确认锁的持有进程已退出，请勿删除锁。',
       };
       const code = Object.hasOwn(hints, e.code) ? e.code : 'ses-start-failed';
       const text = JSON.stringify({

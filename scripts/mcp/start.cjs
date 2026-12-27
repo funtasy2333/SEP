@@ -118,7 +118,17 @@ function acquire(lock) {
     reap(lock);
     return;
   }
-  fs.writeFileSync(join(lock, owner), '', { flag: 'wx' });
+  try {
+    fs.writeFileSync(join(lock, owner), '', { flag: 'wx' });
+  } catch (error) {
+    // Only undo our mkdir. Never remove a marker we failed to publish.
+    try {
+      fs.rmdirSync(lock);
+    } catch {
+      // A nonempty or inaccessible lock must be inspected manually.
+    }
+    throw error;
+  }
   return () => release(lock, owner);
 }
 
