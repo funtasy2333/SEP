@@ -45,7 +45,7 @@
 
 - **SES 文档包**：导入与导出 `.ses` 文件，携带当前正文与文件设置，导出时可选包含「全部历史快照」或仅「最新稿」，格式与身份规则见 [SES 文档包格式](docs/ses-package-format.md)
 - **DOCX 标准稿导出**：按 GB/T 1.1—2020 排版，生成章条结构、原生编号、奇偶分节、书眉页码、自适应目次（根据正文层级与字数自动调整）和 1 磅 DrawingML 终结线，支持图、表（跨页续表与重复表头）、主公式与行内公式（OMML）、条文脚注与表注/表脚注、横排节及六类标准封面，编辑器与服务端/MCP 产出一致；实施规格见 [WP7 DOCX 规格](docs/wp7-docx-delivery.md)
-- **PDF 版式预览**：0.4.2 Preview 暂停 PDF 导出。
+- **PDF 版式预览**：0.5.0 Preview 暂停 PDF 导出。
 - DOCX 真实标准文稿交付验收已完成，详见 [WP7.6 最终验收记录](docs/wp7.6-final-acceptance.md)。
 - 增删章条后请重新导出 DOCX，再用 Word 更新目次页码。正式交付前请核对续表、长脚注分页、横排页的条文脚注分隔线及封面素材。
 
@@ -58,7 +58,7 @@ Agent 可以在 SES 中新建、读取、修改、套用模板、校验和导出
 
 #### 方式一：安装 SES 标准化专家一体化插件（推荐支持插件的宿主）
 
-> **安装前检查**：插件的 MCP 桥接需要 SES 安装目录中有 `scripts/ses-mcp.cjs`。已发布的 0.4.2 Preview 压缩包缺少该脚本。使用该版本时，请按方式二通过 HTTP 直连。要用插件桥接，请使用包含启动器及配套脚本的完整构建。
+> **安装前检查**：SES 0.5.0 Preview 的三个安装包均已包含插件桥接所需的 `scripts/ses-mcp.cjs` 和配套脚本。请先完整解压 SES，再单独安装插件。若仍使用 0.4.2 Preview 发布包，请升级至 0.5.0 Preview，或按方式二通过 HTTP 直连。
 
 仓库内置独立维护的一体化插件 [`plugins/ses-standard-expert`](plugins/ses-standard-expert/README.md)，原生支持 **Codex**、**Claude Code**、**Antigravity**、**WorkBuddy（CodeBuddy）** 与 **Open Agent Plugins v1.1.0** 五种宿主规范（可由 `pnpm plugin:package` 构建 6 种发行包）：
 
@@ -80,7 +80,7 @@ Agent 可以在 SES 中新建、读取、修改、套用模板、校验和导出
 
 ##### 推荐用 stdio 按需启动
 
-本机 Agent 与 SES 应在同一台电脑、同一用户环境中运行。**先检查 SES 目录是否有 `ses-mcp.command` 或 `ses-mcp.cmd`。** 下方已发布的 0.4.2 Preview 压缩包尚未包含这些启动器与一体化插件（可使用源码构建或等待后续发布包，0.4.2 Preview 压缩包可继续用 HTTP）。请使用含入口和配套脚本的完整构建，勿单独复制入口。每个 Agent 只配置一种连接，保留原有工具授权。
+请在同一台电脑上用同一用户运行 Agent 和 SES。完整解压后，在 SES 目录中找到对应的启动器，Windows 使用 `ses-mcp.cmd`，macOS 使用 `ses-mcp.command`。启动器依赖同目录下的 `scripts/`，请勿单独复制。每个 Agent 只配置一种连接，保留原有工具授权。
 
 按客户端格式合并 `ses`，把示例路径替换成实际绝对路径。macOS 示例适用于可执行的 `ses-mcp.command`。
 
@@ -173,13 +173,13 @@ SEP/
 
 ### 下载使用（推荐）
 
-当前已发布版本为 [SES 0.4.2 Preview](https://github.com/funtasy2333/SEP/releases/tag/v0.4.2-preview)。请根据操作系统下载对应压缩包，**完整解压到可写的本地目录后再启动，不要直接在压缩包内运行脚本**。
+当前已发布版本为 [SES 0.5.0 Preview](https://github.com/funtasy2333/SEP/releases/tag/v0.5.0-preview)。请根据操作系统下载对应压缩包，**完整解压到可写的本地目录后再启动，不要直接在压缩包内运行脚本**。
 
 | 操作系统 | 下载 | 启动 | 退出 |
 | -------- | ---- | ---- | ---- |
-| Windows 10/11（64 位 x64，自包含） | [SES-0.4.2-preview-windows.zip](https://github.com/funtasy2333/SEP/releases/download/v0.4.2-preview/SES-0.4.2-preview-windows.zip) | 双击 `启动SES.cmd` | 双击 `退出SES.cmd` |
-| macOS（Apple Silicon arm64，自包含） | [SES-0.4.2-preview-macos-arm64.zip](https://github.com/funtasy2333/SEP/releases/download/v0.4.2-preview/SES-0.4.2-preview-macos-arm64.zip) | 双击 `启动SES.command` | 双击 `退出SES.command` |
-| macOS（通用源码包 / Intel） | [SES-0.4.2-preview-macos.zip](https://github.com/funtasy2333/SEP/releases/download/v0.4.2-preview/SES-0.4.2-preview-macos.zip) | 双击 `启动SES.command` | 双击 `退出SES.command` |
+| Windows 10/11（64 位 x64，自包含） | [SES-0.5.0-preview-windows.zip](https://github.com/funtasy2333/SEP/releases/download/v0.5.0-preview/SES-0.5.0-preview-windows.zip) | 双击 `启动SES.cmd` | 双击 `退出SES.cmd` |
+| macOS（Apple Silicon arm64，自包含） | [SES-0.5.0-preview-macos-arm64.zip](https://github.com/funtasy2333/SEP/releases/download/v0.5.0-preview/SES-0.5.0-preview-macos-arm64.zip) | 双击 `启动SES.command` | 双击 `退出SES.command` |
+| macOS（通用源码包 / Intel） | [SES-0.5.0-preview-macos.zip](https://github.com/funtasy2333/SEP/releases/download/v0.5.0-preview/SES-0.5.0-preview-macos.zip) | 双击 `启动SES.command` | 双击 `退出SES.command` |
 
 Windows x64 与 macOS Apple Silicon 自包含发布包已内置 Node.js 24.24.0、已构建前后端和生产依赖，**完整解压后即可离线启动，无需安装 Node.js、pnpm、Git 或 Python**。通用 macOS 源码包首次启动需联网安装依赖并构建。
 
@@ -195,8 +195,8 @@ Windows x64 与 macOS Apple Silicon 自包含发布包已内置 Node.js 24.24.0�
 
 #### macOS
 
-- **Apple Silicon（M 系列，推荐）**：下载 `SES-0.4.2-preview-macos-arm64.zip`，解压后在 Finder 中双击 `启动SES.command` 即可离线启动；启动成功后窗口会自动关闭，并在首次成功启动时自动在桌面与 `~/Applications` 创建 `SES.app` 快捷方式（失败时保留窗口提示）。使用结束后双击 `退出SES.command` 或在网页「设置」中点击「退出 SES」。
-- **Intel Mac / 通用源码包**：需先安装 [Node.js 24.24.0（macOS 安装包）](https://nodejs.org/dist/v24.24.0/node-v24.24.0.pkg) 与 `npm install -g pnpm@10.33.0`，再下载解压 `SES-0.4.2-preview-macos.zip` 并双击 `启动SES.command`（首次启动将联网安装依赖并构建）。
+- **Apple Silicon（M 系列，推荐）**：下载 `SES-0.5.0-preview-macos-arm64.zip`，解压后在 Finder 中双击 `启动SES.command` 即可离线启动；启动成功后窗口会自动关闭，并在首次成功启动时自动在桌面与 `~/Applications` 创建 `SES.app` 快捷方式（失败时保留窗口提示）。使用结束后双击 `退出SES.command` 或在网页「设置」中点击「退出 SES」。
+- **Intel Mac / 通用源码包**：需先安装 [Node.js 24.24.0（macOS 安装包）](https://nodejs.org/dist/v24.24.0/node-v24.24.0.pkg) 与 `npm install -g pnpm@10.33.0`，再下载解压 `SES-0.5.0-preview-macos.zip` 并双击 `启动SES.command`（首次启动将联网安装依赖并构建）。
 
 如果提示脚本没有执行权限，请在终端进入解压后的 SES 目录执行以下命令，再双击启动：
 
