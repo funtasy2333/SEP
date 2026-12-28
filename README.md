@@ -50,44 +50,64 @@
 
 Agent 可以在 SES 中新建、读取、修改、校验和导出文档。你可以在编辑器里继续编辑同一份文档。
 
-#### 支持的 Agent
+可在支持自定义本地 MCP 的 Codex、Claude Code、Antigravity、Gemini Desktop、WorkBuddy、豆包工作、千问办公等客户端中尝试接入。每款客户端的配置格式与卡片能力可能不同。
 
-| 图标 | 名称 |
-|:---:|---|
-| 💻 | Codex |
-| ✳️ | Claude Code |
-| 🚀 | Antigravity |
-| ✨ | Gemini Desktop |
-| 🤝 | WorkBuddy |
-| 🫘 | 豆包工作 |
-| 💠 | 千问办公 |
+#### 让 Agent 帮忙配置
 
-接入需要使用支持自定义 Streamable HTTP MCP 服务的本地客户端或本地会话。先在同一台电脑上启动 SES，并保持服务端运行。以下示例使用默认端口 `3000`，如已修改 `PORT`，请替换为实际端口。
+把下面的路径换成本机实际目录后发给 Agent。
 
-#### 方式一：让 Agent 帮你配置
+> 请在当前客户端配置名为 ses 的本地 MCP，保留其他服务和原有授权。先检查我的 SES 目录「/Users/alice/Applications/SES」。有本平台的 ses-mcp 入口就用绝对路径配置 stdio，否则使用 Streamable HTTP 连接 http://127.0.0.1:3000/mcp。只启用一种方式，生效后用 list_documents 验证，告诉我结果。
 
-把下面这段提示词发给本机的 Agent：
+#### 推荐用 stdio 按需启动
 
-> 请帮我把本机运行的 SES 添加到当前 Agent 的 MCP 配置中，服务名为 ses，使用 Streamable HTTP 连接 http://127.0.0.1:3000/mcp。请按当前客户端的配置格式添加，保留已有的 MCP 服务和工具授权设置。配置生效后，请调用 ses 的只读工具 list_documents 验证连接，并告诉我是否成功。
+本机 Agent 与 SES 应在同一台电脑、同一用户环境中运行。**先检查 SES 目录是否有 `ses-mcp.command` 或 `ses-mcp.cmd`。** 下方已发布的 0.4.2 Preview 压缩包没有这些入口，可继续用 HTTP。请使用含入口和配套脚本的完整构建，勿单独复制入口。每个 Agent 只配置一种连接，保留原有工具授权。
 
-#### 方式二：用 JSON 配置 Streamable HTTP
+按客户端格式合并 `ses`，把示例路径替换成实际绝对路径。macOS 示例适用于可执行的 `ses-mcp.command`。
 
-如果客户端使用 `mcpServers` 和 `type: "http"`，可在 MCP 设置中合并下面的 `ses` 条目。其他配置格式可用方式一。
+```json
+{
+  "mcpServers": {
+    "ses": { "command": "/Users/alice/Applications/SES/ses-mcp.command", "args": [] }
+  }
+}
+```
+
+Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中，含空格的路径也应作为一个参数传入。
 
 ```json
 {
   "mcpServers": {
     "ses": {
-      "type": "http",
-      "url": "http://127.0.0.1:3000/mcp"
+      "command": "C:\\Windows\\System32\\cmd.exe",
+      "args": ["/d", "/c", "C:\\Users\\Alice\\My SES\\ses-mcp.cmd"]
     }
   }
 }
 ```
 
-保存后重新连接，让 Agent 调用 `list_documents`。返回文档列表即表示接入成功，空列表也表示连接正常。
+便携版使用内置 Node，可离线运行。源码版须让 Agent 找到 Node.js ≥20.19.0，首次安装依赖和构建需联网，建议预装 Node.js 24.24.0 和 pnpm 10.33.0。工具调用超时建议分别留到 120 秒、360 秒以上。若客户端超时不可调，可先手动启动 SES。
 
-`export_document` 可以向本机允许的目录写入文件，建议保留逐次确认。工具列表与权限说明见[本地接入 MCP](docs/wp9-mcp-local-setup.md)，设计背景见 [WP9 人机共写方案](docs/wp9-ai-coauthoring.md)。
+连接、列工具、预取卡片和恢复历史不会启动 SES。首次调用 `list_documents` 等业务工具会按需后台启动，请核对客户端的本地命令和工具授权。退出 Agent 后 SES 继续运行，结束时运行同目录的「退出SES」。
+
+#### 备选用 Streamable HTTP 直连
+
+先手动启动 SES，停机后也需手动恢复。支持以下配置格式的客户端可合并此条目。修改过 `PORT` 时换成实际端口。
+
+```json
+{
+  "mcpServers": {
+    "ses": { "type": "http", "url": "http://127.0.0.1:3000/mcp" }
+  }
+}
+```
+
+#### 验证与使用
+
+重新连接后请 Agent 调用 `list_documents`，空列表也表示连接正常。可再要求「打开文档 1，附工作台链接，不改正文」。新版本通过 `open_document_view` 提供卡片或链接。内嵌编辑取决于宿主授权、嵌套页面和本地访问能力，受限时用只读预览或工作台链接。终端只验收文本和链接。
+
+2026-12-25 的 macOS HTTP 测试中，Codex Desktop 26.1218.51550 可预览和引用，嵌入受阻。Antigravity 和 WorkBuddy 有部分引用或加载记录。三款桌面端的完整编辑、保存与重开仍待逐项验收，详见[宿主记录](docs/issue-163-hosts.md)。
+
+`export_document` 可写入本机允许目录，建议保留逐次确认。详见[授权、故障排查与回退](docs/wp9-mcp-local-setup.md)和 [WP9 人机共写方案](docs/wp9-ai-coauthoring.md)。
 
 ### 版本管理
 

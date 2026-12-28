@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:table-layout": "node browser-tests/table-fit.mjs",
+    "test:mcp-app": "node browser-tests/mcp-app.mjs",
     "test:context-shelf": "node browser-tests/context-shelf.mjs"
   },
   "dependencies": {

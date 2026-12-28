@@ -1,4 +1,6 @@
-# #163 · 宿主实测记录（Codex & Antigravity）
+# #163 · 宿主实测记录（Codex、Antigravity、WorkBuddy）
+
+当前构建的结果、缺口和复测方法见[第 11 节](#11-当前验收范围)。第 1～10 节保留各阶段的测试条件和当时结论。
 
 2026-12-23 · [实施计划 T01](https://github.com/funtasy2333/SEP/issues/163#issuecomment-7983272518) · SEP 主线 `f1d30c1`（0.4.1 Preview）· Linux x86_64 · Codex CLI / app-server 0.159.2 · Node 24.19.0 · MCP SDK 1.32.3。
 
@@ -259,3 +261,76 @@ macOS，WorkBuddy 5.13.2，本机 Streamable HTTP。用户实测的三个合成�
 **全屏和引用。** 测试卡片的 `ui/initialize` 自报 WorkBuddy 5.13.2。请求全屏返回 `inline`，视口维持 752×300，因此只在该版本的内联模式隐藏入口。通过 `ui/update-model-context` 添加 A、B 后两个标签并存，清空请求返回成功后截图仍可见两个标签。单独发送 B 时，模型回复了条文、与标签一致的核验码、节点和仅存在于结构化数据中的检查码。卡片据此采用追加方式，保留用户手动发送，不提供自动替换或撤销。正文变化后应在 WorkBuddy 输入框中核对旧标签。
 
 运行 `node packages/client/browser-tests/mcp-preview.mjs` 可在合成宿主中复测 750×294 和 320×240 的确认弹窗、校验提示、内容溢出和全屏往返。测试会保留内联高度限制并改变宿主视口，检查全屏状态下的可用高度。该测试不验证真实宿主是否接受切换请求。
+
+## 11. 当前验收范围
+
+2026-12-27 至 28 日，本地集成基线 `defed709`，版本字段 0.4.2。已发布的同版本 Preview ZIP 缺少新入口。旧版记录见第 1～10 节，不能替代当前构建的桌面复测。
+
+### 可复现的本机检查
+
+- 在安装依赖、Playwright Chromium 和构建所需工具后运行下列命令。启动时要求 5173、13183 端口空闲。脚本使用临时数据库和本机回环，结束时清理进程和测试目录。分别预占两个端口复测，均以 `EADDRINUSE` 退出，既有监听收到零请求。
+- [服务端用例](../packages/server/src/mcp/view-e2e.spec.ts)和原有 MCP 端到端套件合计 12 项通过。先从同一个节点齐全的文档打开两次，核对一次 REST 手改和一次 MCP 写入，版本增量为 2，只有一条 AI 历史。关闭两个 SSE 流后订阅数回到基线。
+- [Chromium 模拟宿主](../packages/client/browser-tests/mcp-app.mjs)在跨源沙箱中使用真实外壳、编辑器、HTTP、SSE 和 SQLite。400、600、800 px 均完成深色主题、全屏往返、「宜」改「应」后立即引用、取消再确认、基于已保存版本修改一次、检查客户端名和高亮、重开历史、制造冲突并确认重新加载。600 px 使用 App 工具代理。另验证禁止嵌套时只读预览、拒绝发送后复制、无代理时仅保留地址、服务重启后断流恢复、归档、删除和同 ID 同版本换库拒绝。确认发送只到本地测试宿主。
+- [Codex 后端探针](../spike/mcp-apps/codex.mjs)使用临时 HOME 和本地模拟响应。CLI 0.180.0-alpha.5.1、app-server 0.180.0 通过 stdio 和 HTTP 各自有、无 UI 声明的四组探针，HTML、JSON、私有元数据及 CSP 能透传，模型请求中无 App 专用探针。
+
+```bash
+pnpm build
+pnpm --filter @ses/server test --runInBand --runTestsByPath src/mcp/view-e2e.spec.ts src/mcp/mcp-e2e.spec.ts
+pnpm --filter @ses/client test:mcp-app
+```
+
+### 便携版与升级
+
+macOS 27.2.1 arm64，Node 24.24.0，pnpm 10.33.0。2026-12-27 在含中文和空格的目录测试，PATH 移除全局 Node 和 pnpm。读取外壳（未压缩 UTF-8 共 183169 字节）后 3000、5173 仍空闲。重新打包的 `defed709` 在模拟升级锁期间可以发现，业务工具返回 `ses-upgrading`，未创建运行目录。移除测试锁后首次业务调用约 1.36 秒启动。断开 stdio 后 SES 常驻，文档保存、DOCX 导出和隔离快捷方式检查通过，退出后释放端口。未切断整机公网。
+
+在 `0a33746f` 以校验过 SHA-256 的 macOS v0.4.1-preview 便携包为起点，经本地模拟更新源升级至测试包 9.9.11-preview。注入损坏入口的 9.9.12-preview 后回滚至 9.9.11，状态为 `rolled-back/done`。核对了 uid、revision 1、正文、一条历史、配置、快捷方式、入口和快照。测试版本未发布。Windows v0.4.1 资产和执行器仅做静态复核，缺原生新装、升级和失败回滚结果。
+
+### 第 6 节逐项证据
+
+编号对应 [Issue #163](https://github.com/funtasy2333/SEP/issues/163) 第 6 节。下表记录测试覆盖，桌面授权和交互需要在下一节另行验收。
+
+| 编号 | 验收点 | 证据与边界 |
+| --- | --- | --- |
+| 1 | 单卡片工作流 | [仅打开工具绑定 UI](../packages/server/src/mcp/view-resources.spec.ts)、[重复打开零写入](../packages/server/src/mcp/view-e2e.spec.ts)。实际 Agent 收尾次数待验。 |
+| 2 | 发现不启动 | [预取、历史、无依赖发现](../scripts/mcp/discovery.test.cjs)，另见上方 macOS 端口记录。 |
+| 3 | 历史版本 | [最初版本与当前版本、缺 uid 拒绝](../packages/client/src/mcp-app/shell.test.ts) |
+| 4 | 能力协商 | [同一服务区分文本和 UI](../packages/server/src/mcp/view-snapshot.spec.ts) |
+| 5 | 资源类型 | [HTML、MIME、大小及 CSP](../packages/server/src/mcp/view-resources.spec.ts)、[JSON 与工具代理](../packages/client/src/mcp-app/shell.test.ts) |
+| 6 | 授权与超时 | [区分拒绝、离线及五秒超时](../packages/client/src/mcp-app/shell.test.ts)，实机授权待验。 |
+| 7 | 回填与确认 | [选区和取消不发、确认至多一次](../packages/client/src/mcp-app/shell.test.ts)，原生交互见第 10 节历史记录。 |
+| 8 | 文档身份 | [校验 uid 和归档](../packages/server/src/mcp/view-security.spec.ts)、[换库和删除](../packages/client/browser-tests/mcp-app.mjs) |
+| 9 | 令牌隔离 | [票据重放与私有字段](../packages/server/src/mcp/view-security.spec.ts)、[链接和文本](../packages/server/src/mcp/view-result.spec.ts)、[离线快照](../packages/server/src/mcp/view-snapshot.spec.ts)。真实宿主日志未逐一审计。 |
+| 10 | 握手与嵌入 | [错误窗口、来源和授权](../packages/client/src/mcp-embed/handshake.test.ts) |
+| 11 | 地址及预览 | [自定义外链](../packages/server/src/mcp/view-result.spec.ts)、[不可信文本](../packages/client/src/mcp-app/preview.test.ts) |
+| 12 | 命令边界 | [启动器固定脚本、忽略外部参数](../scripts/mcp/start.test.cjs) |
+| 13 | 保存后引用 | [等待保存、再次输入或冲突时取消](../packages/client/src/views/EditorView.quote.test.ts) |
+| 14 | 目标定位 | [重复文本与跨节点](../packages/client/src/mcp-embed/quote.test.ts)、[前言容器](../packages/client/src/views/EditorView.quote.test.ts) |
+| 15 | 销毁恢复 | [正常销毁](../packages/client/src/mcp-app/shell.test.ts)、[强制回收恢复已记录草稿](../packages/client/src/mcp-embed/drafts.test.ts) |
+| 16 | 多卡片资源 | [隐藏停轮询](../packages/client/src/mcp-app/shell.test.ts)、[多流释放](../packages/server/src/mcp/view-e2e.spec.ts) |
+| 17 | 显式启动 | [被动读不启动](../scripts/mcp/upstream.test.cjs)、[启动按钮条件](../packages/client/src/mcp-app/shell.test.ts) |
+| 18 | 并发与取消 | [双进程只启动一次、取消不写入](../scripts/mcp/start.test.cjs) |
+| 19 | 协议与身份 | [逐行 JSON](../scripts/mcp/discovery.test.cjs)、[真实客户端名](../packages/server/src/mcp/view-e2e.spec.ts) |
+| 20 | 会话恢复 | [仅明确失效时重握手，响应丢失不重放](../scripts/mcp/upstream.test.cjs) |
+| 21 | 发行与更新 | [包结构](../scripts/test_mcp_package.py)、[回滚](../scripts/test_apply_update.py)，原生 macOS 记录见上，Windows 未验。 |
+| 22 | 高亮归因 | [三秒高亮](../packages/client/src/mcp-embed/highlight.test.ts)、[跳版不误标](../packages/client/src/views/EditorView.externalChange.test.ts) |
+| 23 | 窄屏 | [三档宽度下的保存、引用和冲突处理](../packages/client/browser-tests/mcp-app.mjs)，仅模拟宿主。 |
+
+### 桌面端 12 格矩阵
+
+本次构建尚未在下列真实客户端中跑完流程。旧版 macOS HTTP 的 Codex 策略拦截、Antigravity 原生引用和 WorkBuddy 编辑页加载记录详见第 10 节。没有依据把任一格标为不适用。
+
+| 宿主 | macOS stdio | macOS HTTP | Windows stdio | Windows HTTP |
+| --- | --- | --- | --- | --- |
+| Codex | 未测 | 未测 | 未测 | 未测 |
+| Antigravity | 未测 | 未测 | 未测 | 未测 |
+| WorkBuddy | 未测 | 未测 | 未测 | 未测 |
+
+每格独立保存一份 ProbeRecord，记录日期、系统及宿主版本、SES 提交、传输、授权提示、成功路径、失败原因、复现步骤和脱敏截图。结果选「完整编辑」「只读预览」「文本链接」「不可用」，不适用时附平台依据。使用隔离目录和测试稿按下列顺序操作。
+
+1. 停机时连接、枚举、预取、开历史。stdio 不应启动，HTTP 应提示断线。首次调用或手动启动时记录耗时、授权和窗口。
+2. 新建文档，批量起草两条，打开第二条。检查单卡、标题、定位、链接。把「宜」改为「应」后立即引用，核对版本。取消一次，再确认一次。
+3. 仅改目标句，检查客户端名、历史、SSE、高亮。另一窗口并发写入，检查冲突和保留副本路径。强制回收后打开草稿。内嵌冲突对话框没有工作台的「另存为副本」，须另验复制和恢复草稿另存 JSON 的可用性。
+4. 分别拒绝嵌套、资源、消息和外链。切换主题、全屏、400/600/800 px。停机开旧卡片，核对资源读取未自启，重启后核对 uid。
+5. 退出宿主后确认服务常驻，再用「退出SES」停服并核对进程与锁。
+
+**发布边界**　仅报告已验证的本地功能。三款宿主完整编辑目标及 Windows 原生升级仍未完成，不据此关闭 Issue。误启动、误读写、泄露、未经确认发送、重复写入、无提示丢草稿、HTTP 回归或无法回滚均阻止发布。发生异常按[接入文档](wp9-mcp-local-setup.md)保留草稿并回退。
