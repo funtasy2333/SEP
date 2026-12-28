@@ -256,7 +256,7 @@
         >
           <span class="ec-glyph">W</span>
           <span class="ec-label">DOCX</span>
-          <span class="ec-sub">{{ exportingFormat === 'docx' ? '正在生成…' : '符合 GB/T 1.1 排版' }}</span>
+          <span class="ec-sub">{{ exportingFormat === 'docx' ? '正在生成…' : '按 GB/T 1.1—2020 排版' }}</span>
         </button>
         <button
           v-if="PDF_EXPORT_ENABLED && capabilities.htmlToPdf"

@@ -55,7 +55,8 @@ Apple Silicon 自包含包使用 `-macos-arm64.zip` 文件名，内置原生 arm
 如果脚本没有执行权限，在终端进入该目录后运行：
 
 ```bash
-chmod +x 启动SES.command 退出SES.command ses-mcp.command scripts/ses-local.sh scripts/ses-desktop.sh
+chmod +x 启动SES.command 退出SES.command scripts/ses-local.sh scripts/ses-desktop.sh
+if [ -f ses-mcp.command ]; then chmod +x ses-mcp.command; fi
 ```
 
 ## 2. 手动配置时的版本要求

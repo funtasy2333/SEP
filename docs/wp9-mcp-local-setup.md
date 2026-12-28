@@ -80,11 +80,11 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 | `list_documents` | 列出文档摘要（id、标题、阶段、revision、updatedAt、archivedAt），支持 `query` / `includeArchived` / `limit` 过滤 | 是 |
 | `create_document` | 按指定标准类型或 `templateId` 新建文档，生成封面、前言和前三章骨架，返回 `documentId`、`revision` 和 `editorUrl` 等信息 | 否 |
 | `get_document_metadata` | 读取标题、阶段和元数据（含 revision） | 是 |
-| `update_document_metadata` | 按 revision 部分更新标题、阶段或元数据 | 否 |
+| `update_document_metadata` | 按 `baseRevision` 部分更新标题、阶段或元数据（默认关闭） | 否 |
 | `get_outline` | 结构树（支持 `maxDepth`、`include` 分层浏览）；在编文档 nodeId 缺失或重复时默认会先补齐并保存（revision 可能加 1），传 `readOnly: true` 仅内存补齐 | 否* |
 | `get_node` | 读取节点或容器（前言、引言、参考文献）内容，支持 `view: "summary"` 先读摘要、`view: "full"` 读完整结构；默认同样会先补齐 nodeId | 否* |
 | `apply_operations` | 批量插入、替换、删除、移动节点及表格局部修改（`patch_table`），带 `baseRevision`，整批全有或全无；记为「AI 修改」，人可在版本面板回滚 | 否 |
-| `validate_document` | 只读检查：文档问题 `problems`、各格式的导出前检查 `exports` 及智能校验质量报告 `quality`（支持 `summaryOnly: true` 或 `maxIssues` 先看摘要） | 是 |
+| `validate_document` | 只读检查：文档问题 `problems`、各格式的导出前检查 `exports` 及智能校验质量报告 `quality`（`summaryOnly: true` 返回摘要，`maxIssues` 限制明细条数） | 是 |
 | `export_document` | 导出 docx / xml / html / json；返回下载地址，可选保存到本机的允许目录 | 否 |
 | `get_authoring_reference` | 写作说明分层参考：无参返回精简索引，传 `topic` / `topics` 按主题读取，传 `topic: "full"` 返回全文 | 是 |
 | `list_templates` | 列出内置模板和自定义模板，查看标识、版本和只读状态 | 是 |
@@ -92,7 +92,7 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 | `create_template` | 新建自定义模板，或从已有模板、文档派生 | 否 |
 | `update_template` | 修改自定义模板的名称、默认元信息和封面版式等设置 | 否 |
 | `apply_template_operations` | 批量插入、替换、删除或移动自定义模板的正文节点 | 否 |
-| `apply_template` | 为已有在编文档套用或切换模板（保留正文、前言与 `titleCn`，带 `baseRevision`） | 否 |
+| `apply_template` | 为已有在编文档套用或切换模板（默认开放，仅在用户明确要求时调用，需传 `baseRevision`） | 否 |
 
 \* 只读审查时，`get_outline` 和 `get_node` 都须传 `readOnly: true`（包括容器和摘要）。此时仅在内存中补齐 id，不改变正文和 revision（归档文档始终仅在内存中补齐）。若返回 `nodeIdsRepaired: true`，临时 id 可在同一修订版内用于只读定位。获准修改后，先按默认模式重新读取并核对正式 id 和 revision。默认读取前会检查在编文档的 nodeId：缺失的补齐、重复的重新生成并保存（revision 加 1，发 system 事件，不生成版本记录），所以这两个工具在 MCP 的 annotations 里标为非只读（`readOnlyHint: false`，`destructiveHint: false`，`idempotentHint: true`）。nodeId 完整时不写库；补齐一次后重复调用结果相同。
 
@@ -102,7 +102,7 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 2. `get_outline`（浏览时优先传 `maxDepth: 1` 或 `2`）→ `get_node`（定位时可先传 `view: "summary"`，修改前读默认完整结构）读到要改的位置；
 3. `apply_operations` 写入，`baseRevision` 取最近一次读取或写入返回的 `revision`；
 4. 收到 409 说明文档已被人或其他 AI 改过：**重新读取**，在新内容的基础上重新生成操作，不要只换上新的 `revision` 重发；
-5. 写完用 `validate_document` 检查（可先传 `summaryOnly: true`，有问题再读详情）：`problems` 逐项修正，`exports` 里要用的格式都是 `ok` 后再出件；
+5. 写完调用 `validate_document`，可先传 `summaryOnly: true` 查看 `problemSummary`、`quality.summary` 和 `exports`。发现问题时去掉 `summaryOnly` 再读明细，逐项修正，确认目标格式的 `ok` 为 `true` 后再出件。
 6. `export_document` 出件。不给 `outputPath` 只返回 `downloadUrl`（在浏览器中打开即可下载）；用户要文件时，把 `outputPath` 设为文件名（如 `规范.docx`），文件会保存到服务端的导出目录（默认是用户主目录下的 `SES-exports`，见 4.2），返回的 `savedTo` 是实际路径。
 7. 打开文档或成功完成新建、导入、批量修改时，收尾调用一次 `open_document_view`，附上返回的 `editorUrl`。导入沿用新建和批量写入工具。多文档任务只展示指定的主文档，未指定时展示最后成功的一份。
 
@@ -110,16 +110,20 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 
 返回值要点：
 
-- `validate_document` → `{ revision, problems, exports: { docx, pdf, xml, html }, quality }`。`problems` 与 `apply_operations` 返回的问题同一来源（没有 `introduced`）；`exports.*` 是 `{ ok: true }` 或 `{ ok: false, source, message, problems }`，判断与 `export_document` 导出前的检查完全相同；`pdf` 另有 `available`（PDF 管线是否可用，与 `/api/convert/capabilities` 一致）。json 导出不做导出前检查，不在其中；传入 `summaryOnly: true` 或 `maxIssues` 时会按上限截断或仅返回统计摘要；
+- `validate_document` 默认返回 `{ revision, problems, exports: { docx, pdf, xml, html }, quality }`。`problems` 与 `apply_operations` 返回的问题同源，不含 `introduced`。各格式的导出前检查与 `export_document` 一致，返回 `{ ok: true }` 或 `{ ok: false, source, message, problems }`。`pdf.available` 另表示 PDF 管线是否可用。JSON 导出无需预检。
+  - 传 `summaryOnly: true` 时，`problemSummary` 返回问题总数和各级数量，`quality` 保留 `profile`、`rulesVersion`、`summary` 和 `coverage`。响应省略 `problems` 和 `quality.issues`，预检失败的格式用 `problemCount` 代替问题列表。
+  - 需要部分明细时，省略 `summaryOnly` 并传 `maxIssues`，分别限制 `problems`、`quality.issues` 和各格式的问题列表长度。发生截断时，查看 `truncated` 和 `problemSummary`。
 - `export_document` → `{ format, filename, size, warnings, downloadUrl, savedTo? }`。文件内容不在结果里。`warnings` 与 REST 导出响应头 `X-SES-Export-Warnings` 同一来源（但不截断）；`downloadUrl` 用的是本次请求的 Host，即客户端连接服务端用的地址（按本文接入就是 `http://127.0.0.1:3000/...`）；`savedTo` 是文件实际保存的绝对路径。
 
-元数据写入默认关闭。部署者可在服务端启动环境或仓库根目录的 `.env` 中把 `SES_MCP_ALLOW_METADATA_WRITE` 设为 `1` 或 `true`。该开关适用于该服务端的所有 MCP 客户端。读取工具始终可用。
+`update_document_metadata` 默认关闭。部署者可在服务端启动环境或仓库根目录的 `.env` 中把 `SES_MCP_ALLOW_METADATA_WRITE` 设为 `1` 或 `true`。该开关适用于该服务端的所有 MCP 客户端。读取工具始终可用。
 
-先用 `get_document_metadata` 读取文档设置，再把返回的 `revision` 作为 `baseRevision` 调用 `update_document_metadata`。例如，传入 `{ "documentId": 1, "baseRevision": 0, "meta": { "titleCn": "新名称", "titleEn": "" } }` 可修改中文名并清除英文名。省略的字段保留原值。只给 `meta.titleCn` 时，列表标题会同步。版本面板记录的是 `apply_operations` 的正文修改。
+先用 `get_document_metadata` 读取文档设置，再把返回的 `revision` 作为 `baseRevision` 调用 `update_document_metadata`。例如，传入 `{ "documentId": 1, "baseRevision": 0, "meta": { "titleCn": "新名称", "titleEn": "" } }` 可修改中文名并清除英文名。省略的字段保留原值。只给 `meta.titleCn` 时，列表标题会同步。版本面板可将正文回退至某批 `apply_operations` 修改前的快照，之后的正文修改也会被撤销。`update_document_metadata` 和 `apply_template` 不生成这类快照。
 
 ### 按模板起草和编辑文档
 
-在 MCP 中，`create_document` 用 `standardType` 选择内置模板（或用 `templateId` 指定模板），并用 `titleCn` 指定中文标题。可选类型有国家标准（`national`）、行业标准（`industry`）、地方标准（`local`）、团体标准（`group`）、企业标准（`enterprise`）和指导性技术文件（`guidance`）。已知发布单位、起草单位时，可分别传入 `issuer`、`applicant`。若需要将**已有文档**切换为另一套内置或自定义模板，可在用户明确要求时调用 `apply_template`（传入 `documentId`、`templateId` 与最新 `baseRevision`，会保留已有正文、前言与中文名称）。
+在 MCP 中，`create_document` 用 `standardType` 选择内置模板（或用 `templateId` 指定模板），并用 `titleCn` 指定中文标题。可选类型有国家标准（`national`）、行业标准（`industry`）、地方标准（`local`）、团体标准（`group`）、企业标准（`enterprise`）和指导性技术文件（`guidance`）。已知发布单位、起草单位时，可分别传入 `issuer`、`applicant`。
+
+**已有文档切换模板**时，仅在用户明确要求后调用 `apply_template`，传入 `documentId`、`templateId` 与最新 `baseRevision`。该工具默认开放，不受 `SES_MCP_ALLOW_METADATA_WRITE` 控制。它保留已有正文、前言与中文名称，但可更改标准类别、封面版式和元数据。`metaMode` 默认为 `fill_empty`，也可选择 `layout_only` 或 `overwrite`。
 
 例如，把下面这段话发给 Agent：
 
@@ -189,7 +193,7 @@ Agent 可先用 `create_document` 创建文档，再用 `get_outline` 找到模�
 | `SES_LISTEN_HOST` | `127.0.0.1` | 服务端监听的地址，默认只接受本机连接；设为 `0.0.0.0` 等非回环地址允许局域网访问（REST 接口没有鉴权，启动时会打警告），见 4.1。空白按未设置处理。不要用 `HOST` |
 | `SES_MCP_APPS` | 开启 | 设为 `0` 关闭 App 能力协商与卡片资源，保留 `open_document_view` 文本和链接。服务和 stdio 启动器需保持一致 |
 | `SES_EDITOR_BASE_URL` | `http://localhost:5173` | `open_document_view`、`create_document` 返回的 `editorUrl` 的前缀（编辑器的地址）；空白按未设置处理，末尾的 `/` 会去掉 |
-| `SES_MCP_ALLOW_METADATA_WRITE` | 关闭 | `1` / `true` 显式启用所有 MCP 客户端的元数据写入 |
+| `SES_MCP_ALLOW_METADATA_WRITE` | 关闭 | `1` / `true` 为所有 MCP 客户端启用 `update_document_metadata`。此开关不控制 `apply_template` |
 | `SES_MCP_ALLOW_FILE_WRITE` | 允许 | `0` / `false` 时禁用 `outputPath`，见 4.2 |
 | `SES_MCP_OUTPUT_DIRS` | 空（只允许 `~/SES-exports`） | `outputPath` 允许写入的目录；多个目录用 `:`（Windows 用 `;`）分隔，每项必须是绝对路径，相对路径与空项忽略；相对路径与文件名相对于第一个目录解析。未配置或没有有效项时只允许默认导出目录，见 4.2 |
 

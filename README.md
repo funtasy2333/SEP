@@ -6,7 +6,7 @@
 
 **Standards Editor System** — 面向标准化组织的在线文档编辑系统，实现标准文件的高效、规范化编写和管理。
 
-系统以 **GB/T 1.1-2020**《标准化工作导则》为编写和排版依据，提供所见即所得的编辑体验和结构化的文档管理能力；XML 导出、导入与版本快照已统一切换到 **GB/T 46687.2—2026**，方案见 [XML实施方案](docs/wp8-xml46687.md)。
+系统以 **GB/T 1.1—2020**《标准化工作导则》为编写和排版依据，提供所见即所得的编辑体验和结构化的文档管理能力；XML 导出、导入与版本快照已统一切换到 **GB/T 46687.2—2026**，方案见 [XML实施方案](docs/wp8-xml46687.md)。
 
 现阶段聚焦内容编写、文档结构、格式检查、引用管理及第2部分XML交换。GB/T 46687.1—2025、GB/T 46687.3—2026暂作背景资料，不据此增加技术对象、属性、关系或可执行规则的语义建模任务；WP6/WP8范围不扩大。
 
@@ -44,25 +44,27 @@
 ### 文档导出
 
 - **SES 文档包**：导入与导出 `.ses` 文件，携带当前正文与文件设置，导出时可选包含「全部历史快照」或仅「最新稿」，格式与身份规则见 [SES 文档包格式](docs/ses-package-format.md)
-- **DOCX 标准稿导出**：从零生成符合 GB/T 1.1-2020 的章条结构、原生编号、奇偶分节、书眉页码、自适应目次（根据正文层级与字数自动调整）和 1 磅 DrawingML 终结线，支持图、表（跨页续表与重复表头）、主公式与行内公式（OMML）、条文脚注与表注/表脚注、横排节及六类标准封面，编辑器与服务端/MCP 产出一致；实施规格见 [WP7 DOCX 规格](docs/wp7-docx-delivery.md)
+- **DOCX 标准稿导出**：按 GB/T 1.1—2020 排版，生成章条结构、原生编号、奇偶分节、书眉页码、自适应目次（根据正文层级与字数自动调整）和 1 磅 DrawingML 终结线，支持图、表（跨页续表与重复表头）、主公式与行内公式（OMML）、条文脚注与表注/表脚注、横排节及六类标准封面，编辑器与服务端/MCP 产出一致；实施规格见 [WP7 DOCX 规格](docs/wp7-docx-delivery.md)
 - **PDF 版式预览**：0.4.2 Preview 暂停 PDF 导出。
-- DOCX 中的目次页码由 Word 更新；增删章条后需重新导出以更新目次条目（见 [WP7 DOCX 规格](docs/wp7-docx-delivery.md)）
-- DOCX 真实文稿交付验收已完成（覆盖全流程编辑导出、图/公式后跨页续表接排及 Windows Word 严格兼容性验证）；续表与长脚注分页建议在 Word 中复核，部分封面素材正式交付前请按需核对（阶段性样稿测量记录见 [WP7.6 验收记录](docs/wp7.6-delivery-validation.md)）
+- DOCX 真实标准文稿交付验收已完成，详见 [WP7.6 最终验收记录](docs/wp7.6-final-acceptance.md)。
+- 增删章条后请重新导出 DOCX，再用 Word 更新目次页码。正式交付前请核对续表、长脚注分页、横排页的条文脚注分隔线及封面素材。
 
 ### AI 共写（一体化插件、MCP 与批处理）
 
 Agent 可以在 SES 中新建、读取、修改、套用模板、校验和导出文档，人可以在编辑器或对话内嵌视图里继续编辑同一份文档。
 
-- **对话内嵌视图与选区引用**：支持 MCP Apps 的宿主调用 `open_document_view` 时可加载 `ui://ses/document-view` 卡片，经一次性会话票据握手进入内嵌编辑器（支持跨销毁本地草稿恢复），受宿主策略限制时自动降级为只读预览或工作台链接；编辑器内划选文字点击「添加到对话」可携带 `documentId`、`uid`、`revision` 与 `nodeId` 精确锚点（已适配 Antigravity、Codex、WorkBuddy 原生引用标签及通用确认弹窗）。
-- **AI 修改追溯与高亮**：每批 AI 写入自动记入版本历史（「AI 修改」，支持查看单批差异与一键回滚）；已打开的编辑器通过 SSE 自动同步最新内容，并对本次变更节点提供约 3 秒高亮提示（存在本地未保存输入时弹出冲突保护，不会静默覆盖）。
+- **对话内嵌视图与选区引用**：支持 MCP Apps 的宿主调用 `open_document_view` 时可加载 `ui://ses/document-view` 卡片，经一次性会话票据握手进入内嵌编辑器（宿主保留本地存储时，重开卡片可恢复已记录的草稿），受宿主策略限制时自动降级为只读预览或工作台链接；编辑器内划选文字点击「添加到对话」可携带 `documentId`、`uid`、`revision` 与 `nodeId` 精确锚点（已适配 Antigravity、Codex、WorkBuddy 原生引用标签及通用确认弹窗）。
+- **AI 修改追溯与高亮**：通过 `apply_operations` 提交的每批正文修改自动记为「AI 修改」，可查看该批差异并回退至修改前的正文快照。已打开的编辑器通过 SSE 同步内容，变更节点高亮约 3 秒。本地有未保存的输入时，编辑器会提示冲突。
 
 #### 方式一：安装 SES 标准化专家一体化插件（推荐支持插件的宿主）
+
+> **安装前检查**：插件的 MCP 桥接需要 SES 安装目录中有 `scripts/ses-mcp.cjs`。已发布的 0.4.2 Preview 压缩包缺少该脚本。使用该版本时，请按方式二通过 HTTP 直连。要用插件桥接，请使用包含启动器及配套脚本的完整构建。
 
 仓库内置独立维护的一体化插件 [`plugins/ses-standard-expert`](plugins/ses-standard-expert/README.md)，原生支持 **Codex**、**Claude Code**、**Antigravity**、**WorkBuddy（CodeBuddy）** 与 **Open Agent Plugins v1.1.0** 五种宿主规范（可由 `pnpm plugin:package` 构建 6 种发行包）：
 
 - 集成 **191 页可离线检索的标准化概念蒸馏库**（支持按需挂载外部本地标准原文目录与用户可写经验库）
 - 内置 **专业工作流技能**（统一入口 `standard-expert`、标准起草 `standard-editor`、标准体系构建 `standard-system-construct`、技术审查 `standard-review`、经验沉淀 `standard-review-trainer`、文档格式审查 `doc-format-review`）与分层按需读取的 **`ses-editor` 编辑技能**
-- 自动桥接单一 **`ses` MCP 服务**（离线快照发现不唤醒后端，首次业务调用按需启动，保留 MCP Apps 卡片能力）并提供 **`bin/ses-batch` CLI 批处理工具**（支持只读读取、批量校验、批量导出及带 `--dry-run` 与 `--state-file` 幂等重试的批量修改）
+- 自动桥接单一 **`ses` MCP 服务**（离线快照发现不唤醒后端，首次业务调用按需启动，保留 MCP Apps 卡片能力）并提供 **`bin/ses-batch` CLI 批处理工具**（支持只读查询、批量校验、批量导出及带 `--dry-run` 与 `--state-file` 幂等重试的批量修改）
 
 > 安装并启用一体化插件后，插件已自动注册 `ses` MCP 服务，**请勿**在同一宿主中重复手动添加下方 `ses` MCP 配置。安装、迁移检测与知识目录配置详见 [一体化插件说明](plugins/ses-standard-expert/README.md)。
 
@@ -123,7 +125,7 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 
 重新连接后请 Agent 调用 `list_documents`，空列表也表示连接正常。可再要求「打开文档 1，附工作台链接，不改正文」。新版本通过 `open_document_view` 提供卡片或链接。内嵌编辑取决于宿主授权、嵌套页面和本地访问能力，受限时用只读预览或工作台链接。终端只验收文本和链接。
 
-macOS HTTP 历史实测中，Codex Desktop 可预览和原生引用（嵌入受宿主策略限制自动转预览），Antigravity 和 WorkBuddy 支持卡片渲染与原生引用；各桌面宿主在双平台两种传输下的完整矩阵记录见 [宿主实测记录](docs/issue-163-hosts.md)。
+macOS HTTP 历史实测已验证部分宿主的卡片预览、编辑器加载和原生选区引用。Codex Desktop 在当时的宿主策略下只能预览和引用。Codex、Antigravity 和 WorkBuddy 在 macOS、Windows 上通过 stdio 和 HTTP 完成编辑、保存与重开的流程仍待逐项验证，详见[宿主实测记录](docs/issue-163-hosts.md)。
 
 `export_document` 可写入本机允许目录，建议保留逐次确认。完整工具清单、权限与排障详见 [本地接入 MCP](docs/wp9-mcp-local-setup.md) 和 [WP9 人机共写方案](docs/wp9-ai-coauthoring.md)。
 
@@ -131,7 +133,7 @@ macOS HTTP 历史实测中，Codex Desktop 可预览和原生引用（嵌入受�
 
 - 手动版本快照保存与按阶段演进的版本编号
 - 支持标准文件全生命周期 7 个阶段：工作草案 → 征求意见稿 → 送审讨论稿 → 送审稿 → 报批稿 → 公示稿 → 发布稿
-- 区分版本来源（人工保存、AI 修改、导入），支持任意版本历史浏览、结构化差异比对以及单批 AI 修改差异查看与一键回滚
+- 区分版本来源（人工保存、AI 修改、导入），支持浏览历史、比较结构化差异及回退至指定正文快照
 
 ### 交叉引用与智能校验
 
@@ -199,7 +201,8 @@ Windows x64 与 macOS Apple Silicon 自包含发布包已内置 Node.js 24.24.0�
 如果提示脚本没有执行权限，请在终端进入解压后的 SES 目录执行以下命令，再双击启动：
 
 ```bash
-chmod +x 启动SES.command 退出SES.command ses-mcp.command scripts/ses-local.sh scripts/ses-desktop.sh
+chmod +x 启动SES.command 退出SES.command scripts/ses-local.sh scripts/ses-desktop.sh
+if [ -f ses-mcp.command ]; then chmod +x ses-mcp.command; fi
 ```
 
 macOS 源码包沿用原有依赖来源配置，不包含 Windows 的自动镜像切换逻辑。
