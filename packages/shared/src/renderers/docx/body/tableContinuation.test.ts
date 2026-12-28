@@ -677,4 +677,130 @@ describe('整份文档：自动续表与位置未知回退', () => {
     expect(() => assertWellFormed(pkg)).not.toThrow()
     expect(() => assertChildOrder(pkg)).not.toThrow()
   })
+
+  it('竖排高图（800×1200）后紧接长表时自动续表，不回退自然分页', () => {
+    const doc: IRDoc = {
+      schemaVersion: 1,
+      meta: { standardType: 'gb', stdCode: 'GB/T 12345—2026', title: '图后接表' },
+      front: { foreword: [], introduction: [] },
+      body: [{
+        kind: 'chapter', id: 'ch-1', secType: 'general', title: [{ text: '技术要求' }], children: [
+          { kind: 'figure', id: 'fig-tall', caption: [{ text: '竖排流程图' }], orientation: 'portrait', src: 'asset:fig-tall', notes: [] },
+          unique('tbl-after-fig', '参数表', longRows()),
+        ],
+      }],
+      appendices: [],
+      bibliography: [],
+    }
+    const { labels } = resolve(doc)
+    const { pkg, numbered } = renderDocxTraced(doc, labels, {
+      ...OPTIONS,
+      images: { 'fig-tall': { base64: 'aGVsbG8=', contentType: 'image/png', widthPx: 800, heightPx: 1200 } },
+    })
+    const xml = pkg.parts['word/document.xml']!
+    expect(pkg.warnings.map((w) => w.code)).not.toContain('table-flow-natural-fallback')
+    expect(xml).toContain('SesTblCapCont')
+    expect(xml).toContain(`${labels['tbl-after-fig']!.label}　`)
+    expect(xml).toContain('（续）')
+    expect(() => assertWellFormed(pkg)).not.toThrow()
+    expect(() => assertChildOrder(pkg)).not.toThrow()
+    expect(() => assertNumberingConsistency(pkg, numbered, labels, new Map())).not.toThrow()
+  })
+
+  it('横向附录标题与 16:9 图（1600×900）后紧接长表时自动续表，不回退自然分页', () => {
+    const doc: IRDoc = {
+      schemaVersion: 1,
+      meta: { standardType: 'gb', stdCode: 'GB/T 12345—2026', title: '横向附录图后接表' },
+      front: { foreword: [], introduction: [] },
+      body: [{
+        kind: 'chapter', id: 'ch-1', secType: 'general', title: [{ text: '范围' }],
+        children: [{ kind: 'paragraph', id: 'ch-p1', content: [{ text: '正文。' }] }],
+      }],
+      appendices: [{
+        kind: 'appendix', id: 'app-a', normative: false, orientation: 'landscape', title: [{ text: '流程与参数' }],
+        children: [
+          { kind: 'figure', id: 'fig-land', caption: [{ text: '系统框图' }], orientation: 'portrait', src: 'asset:fig-land', notes: [] },
+          unique('tbl-app-after-fig', '附录参数表', longRows()),
+        ],
+      }],
+      bibliography: [],
+    }
+    const { labels } = resolve(doc)
+    const { pkg, numbered } = renderDocxTraced(doc, labels, {
+      ...OPTIONS,
+      images: { 'fig-land': { base64: 'aGVsbG8=', contentType: 'image/png', widthPx: 1600, heightPx: 900 } },
+    })
+    const xml = pkg.parts['word/document.xml']!
+    expect(pkg.warnings.map((w) => w.code)).not.toContain('table-flow-natural-fallback')
+    expect(xml).toContain('SesAppTblCapCont')
+    expect(xml).toContain(`${labels['tbl-app-after-fig']!.label}　`)
+    expect(xml).toContain('（续）')
+    expect(() => assertWellFormed(pkg)).not.toThrow()
+    expect(() => assertChildOrder(pkg)).not.toThrow()
+    expect(() => assertNumberingConsistency(pkg, numbered, labels, new Map())).not.toThrow()
+  })
+
+  it('临近页底的竖排图带两行图题后紧接长表时自动续表，不回退自然分页', () => {
+    const filler = Array.from({ length: 24 }, (_, i) => ({
+      kind: 'paragraph' as const, id: `filler-${i}`, content: [{ text: `前文说明段落 ${i + 1}。` }],
+    }))
+    const doc: IRDoc = {
+      schemaVersion: 1,
+      meta: { standardType: 'gb', stdCode: 'GB/T 12345—2026', title: '页底两行图题后接表' },
+      front: { foreword: [], introduction: [] },
+      body: [{
+        kind: 'chapter', id: 'ch-1', secType: 'general', title: [{ text: '技术要求' }], children: [
+          ...filler,
+          { kind: 'figure', id: 'fig-near-bottom', caption: [{ text: '很长的图题说明文字'.repeat(8) }], orientation: 'portrait', src: 'asset:fig-near-bottom', notes: [] },
+          unique('tbl-after-cap2', '参数表', longRows()),
+        ],
+      }],
+      appendices: [],
+      bibliography: [],
+    }
+    const { labels } = resolve(doc)
+    const { pkg, numbered } = renderDocxTraced(doc, labels, {
+      ...OPTIONS,
+      images: { 'fig-near-bottom': { base64: 'aGVsbG8=', contentType: 'image/png', widthPx: 400, heightPx: 400 } },
+    })
+    const xml = pkg.parts['word/document.xml']!
+    expect(pkg.warnings.map((w) => w.code)).not.toContain('table-flow-natural-fallback')
+    expect(xml).toContain('SesTblCapCont')
+    expect(xml).toContain(`${labels['tbl-after-cap2']!.label}　`)
+    expect(xml).toContain('（续）')
+    expect(() => assertWellFormed(pkg)).not.toThrow()
+    expect(() => assertChildOrder(pkg)).not.toThrow()
+    expect(() => assertNumberingConsistency(pkg, numbered, labels, new Map())).not.toThrow()
+  })
+
+  it('章标题+条标题+竖排高图（800×1200）后紧接长表时自动续表，不回退自然分页', () => {
+    const doc: IRDoc = {
+      schemaVersion: 1,
+      meta: { standardType: 'gb', stdCode: 'GB/T 12345—2026', title: '标题链加高图后接表' },
+      front: { foreword: [], introduction: [] },
+      body: [{
+        kind: 'chapter', id: 'ch-1', secType: 'general', title: [{ text: '试验方法' }], children: [{
+          kind: 'clause', id: 'cl-1', level: 1, titled: true, title: [{ text: '试验流程' }], children: [
+            { kind: 'figure', id: 'fig-heading-tall', caption: [{ text: '试验流程图' }], orientation: 'portrait', src: 'asset:fig-heading-tall', notes: [] },
+            unique('tbl-after-heading-fig', '试验结果表', longRows()),
+          ],
+        }],
+      }],
+      appendices: [],
+      bibliography: [],
+    }
+    const { labels } = resolve(doc)
+    const { pkg, numbered } = renderDocxTraced(doc, labels, {
+      ...OPTIONS,
+      images: { 'fig-heading-tall': { base64: 'aGVsbG8=', contentType: 'image/png', widthPx: 800, heightPx: 1200 } },
+    })
+    const xml = pkg.parts['word/document.xml']!
+    expect(pkg.warnings.map((w) => w.code)).not.toContain('table-flow-natural-fallback')
+    expect(xml).toContain('SesTblCapCont')
+    expect(xml).toContain(`${labels['tbl-after-heading-fig']!.label}　`)
+    expect(xml).toContain('（续）')
+    expect(() => assertWellFormed(pkg)).not.toThrow()
+    expect(() => assertChildOrder(pkg)).not.toThrow()
+    expect(() => assertNumberingConsistency(pkg, numbered, labels, new Map())).not.toThrow()
+  })
 })
