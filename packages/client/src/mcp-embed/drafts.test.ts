@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { reactive } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { checkpoint, probeDraftStorage, removeDraft, restore, type Draft } from './drafts'
 
@@ -36,6 +37,17 @@ it('recovers committed snapshots after abrupt disposal without writing to the se
     expect(recovered).toContainEqual({ ...draft, kind, payload: { value: kind } })
   }
   expect(put).not.toHaveBeenCalled()
+})
+
+it('snapshots reactive table column widths nested inside editor JSON', async () => {
+  const colwidth = reactive([120, 180])
+  const payload = { type: 'doc', content: [{ type: 'tableCell', attrs: { colwidth } }] }
+  const pending = checkpoint({ ...draft, payload })
+  colwidth[0] = 240
+  await pending
+  expect(await restore(ref)).toMatchObject([
+    { payload: { content: [{ attrs: { colwidth: [120, 180] } }] } },
+  ])
 })
 
 it('isolates cards, document ids and database identities on restore and delete', async () => {
