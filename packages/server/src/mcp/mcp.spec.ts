@@ -1864,6 +1864,66 @@ describe('MCP 工具', () => {
       expect(valSummary.body.exports).toBeDefined();
       expect(valSummary.body.quality.issues).toBeUndefined();
     });
+
+    it('validate_document 的 summaryOnly 与 maxIssues 会限制 exports.<format>.problems', async () => {
+      const id = await createSampleDoc();
+      const outline = await mcp.call('get_outline', { documentId: id });
+      const scopeId = outline.body.outline.body[0].nodeId as string;
+
+      const seeded = await mcp.call('apply_operations', {
+        documentId: id,
+        baseRevision: outline.body.revision,
+        operations: [
+          {
+            op: 'insert',
+            parent: scopeId,
+            position: 'end',
+            content: [
+              {
+                kind: 'paragraph',
+                content: [{ text: '删除线一', marks: [{ type: 'strike' }] }],
+              },
+              {
+                kind: 'paragraph',
+                content: [{ text: '删除线二', marks: [{ type: 'strike' }] }],
+              },
+              {
+                kind: 'paragraph',
+                content: [{ text: '删除线三', marks: [{ type: 'strike' }] }],
+              },
+            ],
+          },
+        ],
+      });
+      expect(seeded.isError).toBe(false);
+
+      const full = await mcp.call('validate_document', { documentId: id });
+      expect(full.isError).toBe(false);
+      expect(full.body.exports.docx.ok).toBe(false);
+      const fullCount = full.body.exports.docx.problems.length as number;
+      expect(fullCount).toBeGreaterThanOrEqual(3);
+      expect(full.body.truncated).toBeUndefined();
+
+      const summary = await mcp.call('validate_document', {
+        documentId: id,
+        summaryOnly: true,
+      });
+      expect(summary.isError).toBe(false);
+      expect(summary.body.exports.docx.ok).toBe(false);
+      expect(summary.body.exports.docx.problemCount).toBe(fullCount);
+      expect(summary.body.exports.docx.problems).toBeUndefined();
+
+      const limited = await mcp.call('validate_document', {
+        documentId: id,
+        maxIssues: 1,
+      });
+      expect(limited.isError).toBe(false);
+      expect(limited.body.exports.docx.ok).toBe(false);
+      expect(limited.body.exports.docx.problems).toHaveLength(1);
+      expect(limited.body.exports.docx.problemCount).toBe(fullCount);
+      expect(limited.body.exports.docx.truncated).toBe(true);
+      expect(limited.body.truncated.exportProblems).toBe(true);
+    });
   });
 
   // ---------------------------------------------------------------------------

@@ -126,17 +126,43 @@ export function downloadBaseUrl(host: string | undefined): string {
 /** 导出前检查的结论 → validate_document 返回的形状。 */
 function exportCheckResult(
   failure: ExportGuardFailure | null,
+  options?: { summaryOnly?: boolean; maxIssues?: number },
 ):
   | { ok: true }
-  | { ok: false; source: string; message: string; problems: unknown[] } {
-  return failure === null
-    ? { ok: true }
-    : {
-        ok: false,
-        source: failure.source,
-        message: failure.message,
-        problems: failure.problems,
-      };
+  | {
+      ok: false;
+      source: string;
+      message: string;
+      problems?: unknown[];
+      problemCount?: number;
+      truncated?: boolean;
+    } {
+  if (failure === null) return { ok: true };
+  if (options?.summaryOnly) {
+    return {
+      ok: false,
+      source: failure.source,
+      message: failure.message,
+      problemCount: failure.problems.length,
+    };
+  }
+  const maxIssues = options?.maxIssues;
+  if (maxIssues !== undefined && failure.problems.length > maxIssues) {
+    return {
+      ok: false,
+      source: failure.source,
+      message: failure.message,
+      problems: failure.problems.slice(0, maxIssues),
+      problemCount: failure.problems.length,
+      truncated: true,
+    };
+  }
+  return {
+    ok: false,
+    source: failure.source,
+    message: failure.message,
+    problems: failure.problems,
+  };
 }
 
 /**
@@ -635,14 +661,15 @@ export class McpToolsService {
     const summaryOnly = optionalBoolean(args, 'summaryOnly') ?? false;
     const maxIssues = optionalIntegerInRange(args, 'maxIssues', 1);
     const validation = await this.exportService.validateForExport(documentId);
+    const exportOptions = { summaryOnly, maxIssues };
     const exports = {
-      docx: exportCheckResult(validation.checks.docx),
+      docx: exportCheckResult(validation.checks.docx, exportOptions),
       pdf: {
-        ...exportCheckResult(validation.checks.pdf),
+        ...exportCheckResult(validation.checks.pdf, exportOptions),
         available: validation.pdfAvailable,
       },
-      xml: exportCheckResult(validation.checks.xml),
-      html: exportCheckResult(validation.checks.html),
+      xml: exportCheckResult(validation.checks.xml, exportOptions),
+      html: exportCheckResult(validation.checks.html, exportOptions),
     };
     const countBySeverity = (severity: string) =>
       validation.problems.filter((p) => p.severity === severity).length;
@@ -673,10 +700,19 @@ export class McpToolsService {
       maxIssues !== undefined && validation.quality.issues.length > maxIssues
         ? validation.quality.issues.slice(0, maxIssues)
         : validation.quality.issues;
+    const exportProblemsTruncated =
+      maxIssues !== undefined &&
+      [
+        validation.checks.docx,
+        validation.checks.pdf,
+        validation.checks.xml,
+        validation.checks.html,
+      ].some((check) => check !== null && check.problems.length > maxIssues);
     const truncated =
       maxIssues !== undefined &&
       (problems.length < validation.problems.length ||
-        qualityIssues.length < validation.quality.issues.length);
+        qualityIssues.length < validation.quality.issues.length ||
+        exportProblemsTruncated);
     return jsonResult({
       revision: validation.revision,
       problems,
@@ -692,6 +728,7 @@ export class McpToolsService {
               problems: validation.problems.length > problems.length,
               qualityIssues:
                 validation.quality.issues.length > qualityIssues.length,
+              exportProblems: exportProblemsTruncated,
             },
           }
         : {}),
