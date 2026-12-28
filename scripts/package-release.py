@@ -45,6 +45,9 @@ def runtime_files(platform):
                 'scripts/apply-update.cjs', 'scripts/ses-upgrade.ps1', 'scripts/run-detached.cjs'] if platform == 'windows'
                else ['启动SES.command', '退出SES.command', 'scripts/ses-local.sh', 'scripts/ses-desktop.sh', 'scripts/ses.icns',
                      'scripts/backup-db.cjs', 'scripts/build-state.cjs', 'scripts/check-sqlite.cjs', 'scripts/apply-update.cjs', 'scripts/ses-upgrade.sh'])
+    entries.extend(['ses-mcp.cmd' if platform == 'windows' else 'ses-mcp.command', 'scripts/ses-mcp.cjs',
+                    'scripts/mcp/discovery.cjs', 'scripts/mcp/start.cjs', 'scripts/mcp/upstream.cjs',
+                    'scripts/mcp/snapshot.json'])
     files.update({name: ROOT / name for name in entries})
     return files
 
@@ -71,10 +74,14 @@ def build_info(version, commit):
 
 
 def instructions(platform, version=VERSION, portable=False):
+    entry = 'ses-mcp.cmd' if platform == 'windows' else 'ses-mcp.command'
+    mcp = f'本地 MCP 客户端可通过 `{entry}` 的绝对路径连接（stdio）。升级前先退出使用此入口的 MCP 客户端。若提示文件被占用，请完全退出客户端，等待回滚完成后重新升级。'
     common = f'''# SES {version.replace('-preview', '')} Preview
 
 标准化文件编辑系统。此包包含 SES 程序源码和启动文件，首次启动需要联网安装依赖并构建，未捆绑系统运行时或第三方依赖。
 请将 ZIP 完整解压到可写的本地目录，进入 `SES` 文件夹后再启动。Preview 为预览版本。
+
+{mcp}
 
 '''
     if portable:
@@ -92,6 +99,8 @@ def instructions(platform, version=VERSION, portable=False):
 在网页右上角「设置」中可重建快捷方式或开启「开机后台自启」。用完后双击「退出SES.{launch}」，也可以在网页的「设置 → 升级 / 退出」中退出。关闭网页后，服务仍在后台运行。编辑器地址为 {client_url}，MCP 地址为 http://127.0.0.1:3000/mcp。
 
 文档保存在 `packages/server/data/ses.db`，启动备份位于 `output/startup-backups/`，日志位于 `.ses-run/`。
+
+{mcp}
 
 通过「设置 → 升级 / 退出」中的「稳定版」联网下载并安装新版。新版发布包包含完整运行环境。升级会备份数据库，新版启动失败时会恢复原版本和文档。使用「每次提交」通道会下载源码并联网构建。{source_requirements}不支持降级。
 '''

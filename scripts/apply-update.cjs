@@ -37,11 +37,17 @@ const PACKAGES = ['client', 'server', 'shared', 'io'];
 const SKIP_SUFFIXES = ['.test.ts', '.spec.ts', '.snap', '.md', '.tsbuildinfo'];
 const AUTHORING_SOURCE = 'docs/wp9-authoring-reference.md';
 const AUTHORING_TARGET = 'packages/server/resources/authoring-reference.md';
+const MCP_FILES = ['scripts/ses-mcp.cjs', 'scripts/mcp/discovery.cjs', 'scripts/mcp/start.cjs',
+  'scripts/mcp/upstream.cjs', 'scripts/mcp/snapshot.json'];
+const MCP_ENTRIES = {
+  windows: ['ses-mcp.cmd', ...MCP_FILES],
+  macos: ['ses-mcp.command', ...MCP_FILES],
+};
 const ENTRIES = {
-  windows: ['启动SES.cmd', '退出SES.cmd', 'scripts/ses-windows.ps1', 'scripts/ses-desktop.ps1', 'scripts/ses.ico',
+  windows: [...MCP_ENTRIES.windows, '启动SES.cmd', '退出SES.cmd', 'scripts/ses-windows.ps1', 'scripts/ses-desktop.ps1', 'scripts/ses.ico',
     'scripts/backup-db.cjs', 'scripts/build-state.cjs', 'scripts/check-sqlite.cjs',
     'scripts/start-service.cjs', 'scripts/apply-update.cjs', 'scripts/ses-upgrade.ps1', 'scripts/run-detached.cjs'],
-  macos: ['启动SES.command', '退出SES.command', 'scripts/ses-local.sh', 'scripts/ses-desktop.sh', 'scripts/ses.icns',
+  macos: [...MCP_ENTRIES.macos, '启动SES.command', '退出SES.command', 'scripts/ses-local.sh', 'scripts/ses-desktop.sh', 'scripts/ses.icns',
     'scripts/backup-db.cjs', 'scripts/build-state.cjs', 'scripts/check-sqlite.cjs', 'scripts/apply-update.cjs', 'scripts/ses-upgrade.sh'],
 };
 const LAUNCHER_SCRIPT = { windows: 'scripts/ses-windows.ps1', macos: 'scripts/ses-local.sh' };
@@ -70,6 +76,7 @@ const BUNDLED_RUNTIME_FILES = [
 // 通用工具
 // ---------------------------------------------------------------------------
 class UpdateError extends Error {}
+class RuntimeBusyError extends UpdateError {}
 
 function fail(message) {
   throw new UpdateError(message);
@@ -349,6 +356,21 @@ function resolveStaging(staging, platform, plan) {
   } else {
     fail('无法识别压缩包类型：既不是 SES 发布包（缺少 ses-build.json），也不是源码归档');
   }
+  // Keep legacy non-portable archives usable, but never install a partial launcher.
+  if (portable || MCP_ENTRIES[platform].some(name => files.has(name))) {
+    for (const name of MCP_ENTRIES[platform]) {
+      const source = files.get(name)?.from;
+      if (!source || !fs.lstatSync(source).isFile() || !isUnder(fs.realpathSync(top), fs.realpathSync(source))) {
+        fail(`MCP 启动器缺少有效文件：${name}`);
+      }
+    }
+    const snapshot = readJson(files.get('scripts/mcp/snapshot.json').from, 'MCP 快照');
+    const shell = snapshot?.ui?.shell?.contents?.[0];
+    if (shell?.uri !== 'ui://ses/document-view' || shell.mimeType !== 'text/html;profile=mcp-app' ||
+        typeof shell.text !== 'string' || !shell.text || Buffer.byteLength(shell.text) >= 256000) {
+      fail('MCP 快照中的内联外壳无效');
+    }
+  }
   return { kind, top, files, buildInfo, portable };
 }
 
@@ -423,6 +445,21 @@ function cmdApply(args) {
   const manifestFile = path.join(rollbackDir, 'manifest.json');
   const manifest = { version: 1, createdAt: new Date().toISOString(), kind, applied: false, entries };
   writeJson(manifestFile, manifest);
+
+  // Windows may allow a directory rename even when the running image cannot
+  // be deleted. Probe without truncating it before moving ANY installed files.
+  if (process.platform === 'win32' && replaced.includes(BUNDLED_RUNTIME)) {
+    const node = path.join(targets.get(BUNDLED_RUNTIME), 'node.exe');
+    try {
+      if (!fs.lstatSync(node).isFile()) fail('内置 node.exe 不是普通文件');
+      fs.closeSync(fs.openSync(node, 'r+'));
+    } catch (error) {
+      if (error instanceof UpdateError) throw error;
+      if (error.code !== 'ENOENT') {
+        throw new RuntimeBusyError(`内置 node.exe 被占用或不可写，请退出使用 SES 的 MCP 客户端，等待回滚完成后重试（${error.code}）。`);
+      }
+    }
+  }
 
   // 1) 整目录替换：旧目录整体移入 rollback。
   for (const dir of replaced) {
@@ -648,7 +685,7 @@ if (require.main === module) {
     command(args);
   } catch (error) {
     process.stderr.write(`apply-update: ${error instanceof UpdateError ? error.message : error.stack || error}\n`);
-    process.exitCode = 1;
+    process.exitCode = error instanceof RuntimeBusyError ? 2 : 1;
   }
 }
 

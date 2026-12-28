@@ -109,7 +109,13 @@ def assert_doc(args):
     remembered = json.loads(doc_file(args.root).read_text(encoding='utf-8'))
     status, body = request(f'{SERVER}/api/documents/{remembered["id"]}')
     require(status == 200, f'document {remembered["id"]} is gone: HTTP {status}')
-    require(json.loads(body)['title'] == remembered['title'], 'document title changed')
+    doc = json.loads(body)
+    for key in ('title', 'uid', 'revision', 'content'):
+        if key in remembered:
+            require(doc[key] == remembered[key], f'document {key} changed')
+    if 'versions' in remembered:
+        _, versions = request(f'{SERVER}/api/versions/document/{doc["id"]}')
+        require(json.loads(versions) == remembered['versions'], 'version history changed')
     log(f'document {remembered["id"]} is intact')
 
 
@@ -138,12 +144,20 @@ def portable_smoke(args):
     request(url, 'PUT', {'baseRevision': json.loads(original)['revision'], 'content': content})
     _, saved = request(url)
     require(json.loads(saved)['content'] == content, 'the document content was not saved')
+    doc = json.loads(saved)
+    require(doc.get('uid'), 'missing document uid')
+    request(f'{client}/api/versions', 'POST', {'documentId': doc['id'], 'versionNo': '1.0', 'content': content})
+    _, versions = request(f'{client}/api/versions/document/{doc["id"]}')
+    remembered.update(uid=doc['uid'], revision=doc['revision'], content=content, versions=json.loads(versions))
+    require(remembered['versions'], 'missing version history')
+    doc_file(root).write_text(json.dumps(remembered), encoding='utf-8')
     _, deep_link = request(f'{client}/editor/{remembered["id"]}', headers={'Accept': 'text/html'})
     require(deep_link == html, 'editor deep link did not return the built page')
     _, docx = request(f'{url}/export/docx')
     with zipfile.ZipFile(io.BytesIO(docx)) as document:
         require('word/document.xml' in document.namelist(), 'the DOCX has no document.xml')
-    log('portable editor, document save, and DOCX export passed')
+    check_shortcuts(root, args.platform, 'create-shortcuts')
+    log('portable editor, document save, DOCX export and sandbox shortcuts passed')
 
 
 def assert_service(platform):
@@ -157,8 +171,32 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 
+def check_shortcuts(root, platform, action):
+    # Keep both the desktop and all other system folders inside the CI fixture.
+    env = os.environ.copy()
+    env.pop('PSModulePath', None)
+    for key in ('DESKTOP', 'APPLICATIONS', 'START_MENU', 'STARTUP', 'LAUNCH_AGENTS'):
+        folder = root / '.ses-run/e2e-shortcuts' / key
+        folder.mkdir(parents=True, exist_ok=True)
+        env[f'SES_{key}_DIR'] = str(folder)
+    command = (['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(root / 'scripts/ses-desktop.ps1')]
+               if platform == 'windows' else ['/bin/bash', str(root / 'scripts/ses-desktop.sh')])
+    status = json.loads(subprocess.check_output([*command, action], env=env, timeout=60))
+    require(status['desktopShortcut'] and status['startMenuShortcut'], 'desktop shortcuts lost their target')
+
+
+def install_state(root, platform):
+    if (root / '.ses-run/e2e-shortcuts').is_dir():
+        check_shortcuts(root, platform, 'status')
+    launcher = 'scripts/ses-windows.ps1' if platform == 'windows' else 'scripts/ses-local.sh'
+    require((root / launcher).is_file(), 'desktop launcher target is missing')
+    return [(root / name).read_bytes() if (root / name).exists() else None
+            for name in ('.env', '.ses-run/shortcuts-initialized.json')]
+
+
 def upgrade(args):
     root = Path(args.root).resolve()
+    previous = install_state(root, args.platform)
     upd = root / '.ses-update'
     run = root / '.ses-run'
     upd.mkdir(exist_ok=True)
@@ -210,6 +248,7 @@ def upgrade(args):
     require(backups, 'no pre-upgrade database backup was kept')
     assert_service(args.platform)
     assert_doc(args)
+    require(previous == install_state(root, args.platform), 'environment or shortcut state changed')
     log(f'upgrade scenario "{args.expect}" passed')
 
 
@@ -388,6 +427,7 @@ def print_diagnostics(root, info):
 def api_upgrade(args):
     """The real path: the SES server downloads the package and launches the executor, which stops the server itself."""
     root = Path(args.root).resolve()
+    previous = install_state(root, args.platform)
     status, body = request(f'{SERVER}/api/system/info')
     info = json.loads(body)
     log(f'info: {json.dumps(info, ensure_ascii=False)}')
@@ -446,6 +486,7 @@ def api_upgrade(args):
     require(list((root / 'output' / 'upgrade-backups').glob('ses-before-upgrade-*/ses.db')), 'no pre-upgrade database backup was kept')
     assert_service(args.platform)
     assert_doc(args)
+    require(previous == install_state(root, args.platform), 'environment or shortcut state changed')
     log('upgrade through the API passed')
 
 

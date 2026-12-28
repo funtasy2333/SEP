@@ -38,6 +38,9 @@ function Invoke-SesApply([string[]]$Arguments) {
 function Invoke-SesApplier([string[]]$Arguments) {
     $applier = if ($script:Applier) { $script:Applier } else { $script:Apply }
     & $script:Node $applier @Arguments | Out-Host
+    if ($LASTEXITCODE -eq 2 -and $Arguments[0] -eq 'apply') {
+        throw 'Bundled node.exe is in use or not writable. Exit MCP clients using SES and retry after rollback.'
+    }
     if ($LASTEXITCODE -ne 0) { throw "apply-update.cjs $($Arguments[0]) exited with code $LASTEXITCODE" }
 }
 

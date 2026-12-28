@@ -12,6 +12,8 @@ const SOURCE_DIRS = [
 ];
 
 const EXTRA_FILES = [
+  'scripts/mcp/snapshot.json',
+  'scripts/mcp/build-shell.mjs',
   'pnpm-lock.yaml',
   'package.json',
   'tsconfig.base.json',

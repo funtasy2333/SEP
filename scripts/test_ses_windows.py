@@ -1,6 +1,7 @@
-"""Run actual PowerShell network fallback against a local HTTP server."""
+"""Test PowerShell network fallback and Windows portable upgrades in temporary directories."""
 import hashlib
 import http.server
+import json
 import os
 from pathlib import Path
 import shutil
@@ -178,6 +179,105 @@ class Downloads(unittest.TestCase):
                 if ($env:SES_CLIENT_DIST -ne 'C:\stale\.ses-runtime\client') { throw "SES_CLIENT_DIST was not restored: $env:SES_CLIENT_DIST" }
             """)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+
+@unittest.skipUnless(os.name == 'nt', 'Requires native Windows executable locking')
+class PortableUpgrade(unittest.TestCase):
+    def test_held_mcp_client_then_retry_and_rollback(self):
+        from test_apply_update import NODE, snapshot, write, write_plan
+        from test_mcp_package import MCP, portable, offline_smoke
+        with tempfile.TemporaryDirectory(prefix='SES [测试] 中文 ') as tmp:
+            base = Path(tmp)
+            archive = portable(base, 'windows', native=True)
+            root = base / 'SES'
+            upd = root / '.ses-update'
+            node = root / '.ses-runtime/node.exe'
+            node.parent.mkdir(parents=True)
+            shutil.copy2(NODE, node)
+            for name in MCP | {'ses-mcp.cmd'}:
+                write(root / name, (ROOT / name).read_bytes())
+            write(root / '.ses-runtime/previous', 'old runtime')
+            write(root / 'ses-build.json', '{"version":"0.4.1-preview"}')
+            write(root / '.env', 'KEY=unchanged')
+            write(root / 'packages/server/data/ses.db', 'documents')
+            write(root / '.ses-run/shortcuts-initialized.json', '{}')
+            skip = ('.ses-update', '.ses-run', 'output')
+            before = snapshot(root, skip=skip)
+
+            def upgrade(expect, fail_after='', start='exit 0'):
+                (upd / 'lock').mkdir(parents=True)
+                shutil.copy2(archive, upd / 'download.zip')
+                shutil.copy2(ROOT / 'scripts/ses-upgrade.ps1', upd)
+                # Fail if the executor uses the old copy for apply or rollback.
+                previous = (ROOT / 'scripts/apply-update.cjs').read_text(encoding='utf-8')
+                write(upd / 'apply-update.cjs', previous.replace("'use strict';",
+                      "'use strict'; if (['apply', 'rollback'].includes(process.argv[2])) process.exit(77);"))
+                write_plan(root, 'windows', node=str(node), channel='stable', fromVersion='0.4.1-preview')
+                result = subprocess.run([PWSH, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                                         str(upd / 'ses-upgrade.ps1'), '-Root', str(root)],
+                                        env={**os.environ, 'SES_UPGRADE_STOP_CMD': 'exit 0', 'SES_UPGRADE_START_CMD': start,
+                                             'SES_APPLY_TEST_FAIL_AFTER': fail_after},
+                                        capture_output=True, timeout=180)
+                status = json.loads((root / '.ses-run/upgrade-status.json').read_text(encoding='utf-8-sig'))
+                self.assertEqual(status['state'], expect, result.stdout + result.stderr)
+                self.assertEqual(result.returncode == 0, expect == 'succeeded')
+                self.assertFalse((upd / 'lock').exists())
+                self.assertEqual((root / '.ses-run/shortcuts-initialized.json').read_bytes(), b'{}')
+                self.assertTrue(list((root / 'output/upgrade-backups').glob('ses-before-upgrade-*/ses.db')))
+                return status
+
+            with subprocess.Popen([str(node), str(root / 'scripts/ses-mcp.cjs')],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as host:
+                try:
+                    host.stdin.write(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+                    host.stdin.flush()
+                    self.assertIn('result', json.loads(host.stdout.readline()))
+                    self.assertIn('MCP', upgrade('rolled-back')['message'])
+                    self.assertIsNone(host.poll())
+                    self.assertEqual(before, snapshot(root, skip=skip))
+                finally:
+                    host.stdin.close()
+                    host.wait(timeout=15)
+            upgrade('rolled-back', fail_after='5')
+            self.assertEqual(before, snapshot(root, skip=skip))
+            # Reconnect during validation of the newly installed runtime. Keep
+            # stdin open like a real host. The previous version must then restart.
+            write(upd / 'detect-node.cjs', "require('node:fs').writeFileSync('.ses-update/node-started', 'yes')")
+            upgrade('rolled-back', start=r"""
+                $root = $env:SES_UPGRADE_ROOT
+                if (Test-Path -LiteralPath (Join-Path $root '.ses-runtime/previous')) { exit 0 }
+                if (!(Test-Path -LiteralPath (Join-Path $root '.ses-update/lock'))) { exit 2 }
+                if (!(Test-Path -LiteralPath (Join-Path $root '.ses-runtime/server/dist/main.js'))) { exit 3 }
+                $psi = New-Object System.Diagnostics.ProcessStartInfo
+                $psi.FileName = $env:ComSpec
+                $psi.Arguments = '/d /v:off /c ses-mcp.cmd'
+                $psi.WorkingDirectory = $root
+                $psi.UseShellExecute = $false
+                $psi.RedirectStandardInput = $true
+                $psi.RedirectStandardOutput = $true
+                $psi.RedirectStandardError = $true
+                $psi.EnvironmentVariables['NODE_OPTIONS'] = '--require=./.ses-update/detect-node.cjs'
+                $client = [Diagnostics.Process]::Start($psi)
+                try {
+                    if (!$client.WaitForExit(8000)) { throw 'MCP reconnect held the new runtime' }
+                    if ($client.ExitCode -ne 1 -or $client.StandardOutput.ReadToEnd() -ne '' -or
+                        $client.StandardError.ReadToEnd() -notmatch 'upgrade in progress') { throw 'Unexpected reconnect result' }
+                } finally {
+                    $client.StandardInput.Close()
+                    if (!$client.WaitForExit(5000)) { $client.Kill() }
+                    $client.Dispose()
+                }
+                [IO.File]::WriteAllText((Join-Path $root 'packages/server/data/ses.db'), 'failed migration')
+                [IO.File]::WriteAllText((Join-Path $root '.ses-update/reconnect-blocked'), 'yes')
+                exit 1
+            """)
+            self.assertTrue((upd / 'reconnect-blocked').exists())
+            self.assertFalse((upd / 'node-started').exists())
+            self.assertEqual(before, snapshot(root, skip=skip))
+            offline_smoke(root)
+            upgrade('succeeded')
+            self.assertFalse((root / '.ses-runtime/previous').exists())
+            offline_smoke(root)
 
 
 if __name__ == '__main__':
