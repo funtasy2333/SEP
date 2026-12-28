@@ -4,8 +4,11 @@
 
 ## 1. 选择连接方式
 
+- **一体化插件（推荐）**：[plugins/ses-standard-expert/README.md](../plugins/ses-standard-expert/README.md) 支持 Codex、Claude Code、Antigravity、WorkBuddy 与 Open Agent Plugins v1.1.0，整合标准化知识、审查工作流、`ses-editor` 技能、`ses` MCP 服务桥接与 CLI 批处理（`bin/ses-batch`）。安装插件后**不要**再手动重复注册 `ses` MCP 服务。
 - 本地 stdio 按需启动适合带有新版入口的 macOS 和 Windows 安装目录，配置后可直接进入第 2 节。
 - HTTP 适合手动管理服务、使用自定义端口或仅有旧版安装包的用户。发行包可双击「启动SES」，源码开发可按以下步骤启动。
+
+> **`content` 与 `structuredContent` 兼容策略**：日常业务工具（`list_documents`、`get_outline`、`get_node`、`validate_document`、`open_document_view` 等）继续同时返回单行紧凑 JSON 的 `content[0].text` 与结构化 `structuredContent`，兼顾纯文本客户端与 MCP Apps 卡片；`get_authoring_reference` 返回纯 Markdown 文本（无 `structuredContent`）；App 专用预览/会话工具仅返回短文本摘要与 `structuredContent`。
 
 ### 手动运行源码服务
 
@@ -83,14 +86,14 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 | `apply_operations` | 批量插入、替换、删除、移动，带 `baseRevision`，整批全有或全无；记为「AI 修改」，人可在版本面板回滚 | 否 |
 | `validate_document` | 只读检查：文档问题 `problems`，以及 各格式的导出前检查及质量报告 `exports` | 是 |
 | `export_document` | 导出 docx / xml / html / json；返回下载地址，可选保存到本机的允许目录 | 否 |
-| `get_authoring_reference` | 写作说明全文（写作片段格式、GB/T 1.1 约定） | 是 |
+| `get_authoring_reference` | 写作说明分层参考：无参返回精简索引，传 `topic` / `topics` 按主题读取，传 `topic: "full"` 返回全文 | 是 |
 | `list_templates` | 列出内置模板和自定义模板，查看标识、版本和只读状态 | 是 |
 | `get_template` | 读取模板设置和正文结构，或按节点、容器读取内容 | 是 |
 | `create_template` | 新建自定义模板，或从已有模板、文档派生 | 否 |
 | `update_template` | 修改自定义模板的名称、默认元信息和封面版式等设置 | 否 |
 | `apply_template_operations` | 批量插入、替换、删除或移动自定义模板的正文节点 | 否 |
 
-\* 读取前会检查文档的 nodeId：缺失的补齐、重复的重新生成并保存（revision 加 1，发 system 事件，不生成版本记录），所以这两个工具在 MCP 的 annotations 里标为非只读（`readOnlyHint: false`，`destructiveHint: false`，`idempotentHint: true`）。nodeId 完整时不写库；补齐一次后重复调用结果相同。
+\* 只读审查时，`get_outline` 和 `get_node` 都须传 `readOnly: true`（包括容器和摘要）。此时仅在内存中补齐 id，不改变正文和 revision。若返回 `nodeIdsRepaired: true`，临时 id 可在同一修订版内用于只读定位。获准修改后，先按默认模式重新读取并核对正式 id 和 revision。默认读取前会检查文档的 nodeId：缺失的补齐、重复的重新生成并保存（revision 加 1，发 system 事件，不生成版本记录），所以这两个工具在 MCP 的 annotations 里标为非只读（`readOnlyHint: false`，`destructiveHint: false`，`idempotentHint: true`）。nodeId 完整时不写库；补齐一次后重复调用结果相同。
 
 典型流程（`initialize` 返回的说明里也有同样的要点）：
 
@@ -196,7 +199,7 @@ Agent 可先用 `create_document` 创建文档，再用 `get_outline` 找到模�
 - **会话保存在内存里**：服务端重启后，客户端原来的会话失效（服务端返回 404），客户端需要重新 `initialize`。Claude Code 2.1.296 实测会自动重新建立会话；其他客户端未验证。会话空闲 24 小时失效，同时最多 100 个，满了淘汰最久未使用的；
 - PDF 导出暂时关闭，返回 503（`pdf-export-disabled`）；
 - `export_document` 不支持指定 DOCX 的创建时间（`docProps/core.xml` 里是导出时刻），两次导出的 DOCX 只有这一处不同；
-- 若 `validate_document` 报告 `missing-id`，说明文档里有节点还没有 nodeId（多见于只在首页新建、从未在编辑器里打开过的文档）。`validate_document` 是只读的，不会补；先调用一次 `get_outline`（会补齐并保存）再校验；
+- 若 `validate_document` 报告 `missing-id`，说明文档里有节点还没有 nodeId（多见于只在首页新建、从未在编辑器里打开过的文档）。`validate_document` 是只读的，不会补；获准修改后才可调用默认 `get_outline`（会补齐并保存）再校验；
 - `problems` 与 `warnings` 不限条数；问题很多的文档，结果会很长；
 - `outputPath` 的目录限制只在 Linux 上完整测试过。Windows 的 `;` 分隔与盘符绝对路径的解析有单元测试（用 `path.win32` 在 Linux 上验证），但 Windows 上的 `realpath`、符号链接与权限行为未验证；
 - `outputPath` 的父目录不存在时先报 400（`parent-not-found`），不在允许目录内才报 403，所以调用方能从返回码区分出允许目录之外某个目录是否存在。这是检查顺序的结果（先确认目录，再用其真实路径判断是否在允许范围内），目录是否存在在本机上本来就不是秘密。

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "ses": {
+      "type": "stdio",
+      "command": "./bin/ses-plugin-mcp",
+      "args": [],
+      "cwd": "${PLUGIN_ROOT}",
+      "env": {
+        "SES_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "SES_PLUGIN_DATA": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

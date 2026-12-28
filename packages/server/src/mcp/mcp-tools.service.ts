@@ -17,8 +17,11 @@ import {
 } from '@ses/io';
 import {
   APPLY_TEMPLATE_META_MODES,
+  AUTHORING_REFERENCE_TOPICS,
   DocumentStage,
+  MAX_AUTHORING_TOPICS_PER_CALL,
   createNewDocument,
+  getAuthoringReferenceContent,
   instantiateTemplateDocument,
   type CreateDocumentDto,
   type DocumentMeta,
@@ -52,15 +55,20 @@ import {
 import {
   DOCUMENT_STAGES,
   EXPORT_FORMATS,
+  NODE_VIEWS,
+  OUTLINE_SECTIONS,
   STANDARD_TYPES,
   TOOL_NAMES,
   type ExportFormat,
   type McpToolName,
+  type OutlineSection,
 } from './mcp-tool-definitions';
 import {
   assertOnlyKeys,
   optionalBoolean,
   optionalEnum,
+  optionalEnumArray,
+  optionalIntegerInRange,
   optionalNonEmptyString,
   optionalString,
   parseDocumentId,
@@ -118,17 +126,43 @@ export function downloadBaseUrl(host: string | undefined): string {
 /** 导出前检查的结论 → validate_document 返回的形状。 */
 function exportCheckResult(
   failure: ExportGuardFailure | null,
+  options?: { summaryOnly?: boolean; maxIssues?: number },
 ):
   | { ok: true }
-  | { ok: false; source: string; message: string; problems: unknown[] } {
-  return failure === null
-    ? { ok: true }
-    : {
-        ok: false,
-        source: failure.source,
-        message: failure.message,
-        problems: failure.problems,
-      };
+  | {
+      ok: false;
+      source: string;
+      message: string;
+      problems?: unknown[];
+      problemCount?: number;
+      truncated?: boolean;
+    } {
+  if (failure === null) return { ok: true };
+  if (options?.summaryOnly) {
+    return {
+      ok: false,
+      source: failure.source,
+      message: failure.message,
+      problemCount: failure.problems.length,
+    };
+  }
+  const maxIssues = options?.maxIssues;
+  if (maxIssues !== undefined && failure.problems.length > maxIssues) {
+    return {
+      ok: false,
+      source: failure.source,
+      message: failure.message,
+      problems: failure.problems.slice(0, maxIssues),
+      problemCount: failure.problems.length,
+      truncated: true,
+    };
+  }
+  return {
+    ok: false,
+    source: failure.source,
+    message: failure.message,
+    problems: failure.problems,
+  };
 }
 
 /**
@@ -205,8 +239,23 @@ export class McpToolsService {
   }
 
   private async listDocuments(args: ToolArgs): Promise<CallToolResult> {
-    assertOnlyKeys(args, []);
-    const summaries = await this.documents.findSummaries();
+    assertOnlyKeys(args, ['query', 'includeArchived', 'limit']);
+    const query = optionalString(args, 'query')?.trim().toLowerCase();
+    const includeArchived = optionalBoolean(args, 'includeArchived') ?? true;
+    const limit = optionalIntegerInRange(args, 'limit', 1);
+    let summaries = await this.documents.findSummaries();
+    if (!includeArchived) {
+      summaries = summaries.filter((doc) => doc.archivedAt === null);
+    }
+    if (query) {
+      summaries = summaries.filter((doc) =>
+        doc.title.toLowerCase().includes(query),
+      );
+    }
+    const total = summaries.length;
+    if (limit !== undefined && summaries.length > limit) {
+      summaries = summaries.slice(0, limit);
+    }
     return jsonResult({
       documents: summaries.map((doc) => ({
         id: doc.id,
@@ -216,6 +265,9 @@ export class McpToolsService {
         updatedAt: doc.updatedAt.toISOString(),
         archivedAt: doc.archivedAt?.toISOString() ?? null,
       })),
+      ...(limit !== undefined && total > summaries.length
+        ? { total, truncated: true }
+        : {}),
     });
   }
 
@@ -407,25 +459,187 @@ export class McpToolsService {
   }
 
   private async getOutline(args: ToolArgs): Promise<CallToolResult> {
-    assertOnlyKeys(args, ['documentId']);
-    return jsonResult(await this.ops.outline(parseDocumentId(args.documentId)));
+    assertOnlyKeys(args, ['documentId', 'maxDepth', 'include', 'readOnly']);
+    const id = parseDocumentId(args.documentId);
+    const maxDepth = optionalIntegerInRange(args, 'maxDepth', 1, 6);
+    const include = optionalEnumArray(args, 'include', OUTLINE_SECTIONS);
+    const readOnly = optionalBoolean(args, 'readOnly') ?? false;
+    const raw = await this.ops.outline(id, { persistRepairs: !readOnly });
+
+    const pruneItems = (items: unknown[], depth: number): unknown[] =>
+      items.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const record = item as Record<string, unknown>;
+        if (!Array.isArray(record.children)) return record;
+        if (maxDepth !== undefined && depth >= maxDepth) {
+          const { children, ...rest } = record;
+          return { ...rest, childCount: children.length };
+        }
+        return { ...record, children: pruneItems(record.children, depth + 1) };
+      });
+
+    const selected = include
+      ? new Set<OutlineSection>(include)
+      : undefined;
+    const outline: Record<string, unknown> = {};
+    for (const section of OUTLINE_SECTIONS) {
+      if (selected && !selected.has(section)) continue;
+      const value = raw.outline[section];
+      if (section === 'body' || section === 'appendices') {
+        outline[section] = pruneItems(value as unknown[], 1);
+      } else if (
+        (section === 'foreword' || section === 'introduction') &&
+        value &&
+        typeof value === 'object' &&
+        Array.isArray((value as Record<string, unknown>).items)
+      ) {
+        const rec = value as Record<string, unknown>;
+        outline[section] = {
+          ...rec,
+          items: pruneItems(rec.items as unknown[], 1),
+        };
+      } else {
+        outline[section] = value;
+      }
+    }
+
+    return jsonResult({
+      revision: raw.revision,
+      outline,
+      ...(raw.nodeIdsRepaired ? { nodeIdsRepaired: true } : {}),
+    });
+  }
+
+  private extractExcerpt(value: unknown, maxLen = 140): string {
+    const parts: string[] = [];
+    let length = 0;
+    const append = (text: string) => {
+      const part = text.slice(0, maxLen + 1 - length);
+      parts.push(part);
+      length += part.length;
+    };
+    const walk = (node: unknown): void => {
+      if (length > maxLen) return;
+      if (typeof node === 'string') return append(node);
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          if (length > maxLen) break;
+          walk(item);
+        }
+        return;
+      }
+      if (!node || typeof node !== 'object') return;
+      const rec = node as Record<string, unknown>;
+      if (typeof rec.text === 'string') return append(rec.text);
+      if (typeof rec.latex === 'string') return append(rec.latex);
+      for (const key of ['ref', 'title', 'caption', 'term', 'content', 'definition', 'items', 'children']) {
+        if (key in rec) walk(rec[key]);
+      }
+    };
+    walk(value);
+    const flat = parts.join(' ').replace(/\s+/g, ' ').trim();
+    return flat.length > maxLen ? `${flat.slice(0, maxLen - 1)}…` : flat;
   }
 
   private async getNode(args: ToolArgs): Promise<CallToolResult> {
-    assertOnlyKeys(args, ['documentId', 'nodeId', 'container']);
+    assertOnlyKeys(args, [
+      'documentId',
+      'nodeId',
+      'container',
+      'view',
+      'includeTableLayout',
+      'readOnly',
+    ]);
     const documentId = parseDocumentId(args.documentId);
     const nodeId = optionalNonEmptyString(args, 'nodeId', '节点 id');
     const container = optionalNonEmptyString(args, 'container', '容器名');
+    const view = optionalEnum(args, 'view', NODE_VIEWS) ?? 'full';
+    const options = { persistRepairs: !optionalBoolean(args, 'readOnly') };
+    const includeTableLayout = optionalBoolean(args, 'includeTableLayout') ?? true;
     if ((nodeId === undefined) === (container === undefined)) {
       throw new BadRequestException(
         'nodeId 与 container 必须恰好给出一个：读取节点用 nodeId，读取前言、引言或参考文献用 container',
       );
     }
-    return jsonResult(
-      nodeId !== undefined
-        ? await this.ops.node(documentId, nodeId)
-        : await this.ops.container(documentId, container!),
+
+    if (nodeId !== undefined) {
+      const { node, ...meta } = await this.ops.node(documentId, nodeId, options);
+      if (view === 'summary') {
+        const { ir, tableLayout, ...rest } = node;
+        const irRec = ir as unknown as Record<string, unknown>;
+        const rawChildren = Array.isArray(irRec.children)
+          ? (irRec.children as Array<Record<string, unknown>>)
+          : undefined;
+        const title =
+          'title' in irRec
+            ? this.extractExcerpt(irRec.title, 80)
+            : 'caption' in irRec
+              ? this.extractExcerpt(irRec.caption, 80)
+              : 'term' in irRec
+                ? this.extractExcerpt(irRec.term, 80)
+                : undefined;
+        return jsonResult({
+          ...meta,
+          node: {
+            ...rest,
+            ...(title ? { title } : {}),
+            textExcerpt: this.extractExcerpt(irRec, 200),
+            ...(rawChildren
+              ? {
+                  childCount: rawChildren.length,
+                  childrenSummary: rawChildren.slice(0, 20).map((child) => ({
+                    ...(typeof child.id === 'string' ? { nodeId: child.id } : {}),
+                    kind: child.kind,
+                    excerpt: this.extractExcerpt(child, 80),
+                  })),
+                }
+              : {}),
+            ...(tableLayout
+              ? {
+                  tableLayoutSummary: {
+                    rowCount: tableLayout.rowCount,
+                    colCount: tableLayout.colCount,
+                    headerRowCount: tableLayout.headerRowCount,
+                    noteCount: tableLayout.notes.length,
+                    footnoteCount: tableLayout.footnotes.length,
+                  },
+                }
+              : {}),
+          },
+        });
+      }
+      if (!includeTableLayout && node.tableLayout) {
+        const { tableLayout: _omitted, ...nodeWithoutLayout } = node;
+        return jsonResult({ ...meta, node: nodeWithoutLayout });
+      }
+      return jsonResult({ ...meta, node });
+    }
+
+    const { container: body, ...meta } = await this.ops.container(
+      documentId,
+      container!,
+      options,
     );
+    if (view === 'summary') {
+      const { nodes, ...rest } = body;
+      return jsonResult({
+        ...meta,
+        container: {
+          ...rest,
+          nodeCount: nodes.length,
+          items: nodes.slice(0, 50).map((item) => {
+            const rec = item as unknown as Record<string, unknown>;
+            return {
+              ...(typeof rec.id === 'string' ? { nodeId: rec.id } : {}),
+              kind: rec.kind,
+              excerpt: this.extractExcerpt(rec, 120),
+            };
+          }),
+          ...(nodes.length > 50 ? { truncated: true } : {}),
+        },
+      });
+    }
+    return jsonResult({ ...meta, container: body });
   }
 
   /**
@@ -453,23 +667,82 @@ export class McpToolsService {
    * 所以这里的 exports 与真正导出时的导出前检查不会分叉。本工具不经过 `DocumentOpsService`（那条路径会补 nodeId 并写库）。
    */
   private async validateDocument(args: ToolArgs): Promise<CallToolResult> {
-    assertOnlyKeys(args, ['documentId']);
-    const validation = await this.exportService.validateForExport(
-      parseDocumentId(args.documentId),
-    );
+    assertOnlyKeys(args, ['documentId', 'summaryOnly', 'maxIssues']);
+    const documentId = parseDocumentId(args.documentId);
+    const summaryOnly = optionalBoolean(args, 'summaryOnly') ?? false;
+    const maxIssues = optionalIntegerInRange(args, 'maxIssues', 1);
+    const validation = await this.exportService.validateForExport(documentId);
+    const exportOptions = { summaryOnly, maxIssues };
+    const exports = {
+      docx: exportCheckResult(validation.checks.docx, exportOptions),
+      pdf: {
+        ...exportCheckResult(validation.checks.pdf, exportOptions),
+        available: validation.pdfAvailable,
+      },
+      xml: exportCheckResult(validation.checks.xml, exportOptions),
+      html: exportCheckResult(validation.checks.html, exportOptions),
+    };
+    const countBySeverity = (severity: string) =>
+      validation.problems.filter((p) => p.severity === severity).length;
+    const problemSummary = {
+      total: validation.problems.length,
+      error: countBySeverity('error'),
+      warning: countBySeverity('warning'),
+      info: countBySeverity('info'),
+    };
+    if (summaryOnly) {
+      return jsonResult({
+        revision: validation.revision,
+        problemSummary,
+        exports,
+        quality: {
+          profile: validation.quality.profile,
+          rulesVersion: validation.quality.rulesVersion,
+          summary: validation.quality.summary,
+          coverage: validation.quality.coverage,
+        },
+      });
+    }
+    const problems =
+      maxIssues !== undefined && validation.problems.length > maxIssues
+        ? validation.problems.slice(0, maxIssues)
+        : validation.problems;
+    const qualityIssues =
+      maxIssues !== undefined && validation.quality.issues.length > maxIssues
+        ? validation.quality.issues.slice(0, maxIssues)
+        : validation.quality.issues;
+    const exportProblemsTruncated =
+      maxIssues !== undefined &&
+      [
+        validation.checks.docx,
+        validation.checks.pdf,
+        validation.checks.xml,
+        validation.checks.html,
+      ].some((check) => check !== null && check.problems.length > maxIssues);
+    const truncated =
+      maxIssues !== undefined &&
+      (problems.length < validation.problems.length ||
+        qualityIssues.length < validation.quality.issues.length ||
+        exportProblemsTruncated);
     return jsonResult({
       revision: validation.revision,
-      problems: validation.problems,
-      quality: validation.quality,
-      exports: {
-        docx: exportCheckResult(validation.checks.docx),
-        pdf: {
-          ...exportCheckResult(validation.checks.pdf),
-          available: validation.pdfAvailable,
-        },
-        xml: exportCheckResult(validation.checks.xml),
-        html: exportCheckResult(validation.checks.html),
-      },
+      problems,
+      quality:
+        qualityIssues.length < validation.quality.issues.length
+          ? { ...validation.quality, issues: qualityIssues }
+          : validation.quality,
+      exports,
+      ...(truncated
+        ? {
+            problemSummary,
+            truncated: {
+              problems: validation.problems.length > problems.length,
+              qualityIssues:
+                validation.quality.issues.length > qualityIssues.length,
+              exportProblems: exportProblemsTruncated,
+            },
+          }
+        : {}),
     });
   }
 
@@ -582,9 +855,23 @@ export class McpToolsService {
   }
 
   private getAuthoringReference(args: ToolArgs): Promise<CallToolResult> {
-    assertOnlyKeys(args, []);
+    assertOnlyKeys(args, ['topic', 'topics']);
+    const topic = optionalEnum(args, 'topic', AUTHORING_REFERENCE_TOPICS);
+    const topics = optionalEnumArray(
+      args,
+      'topics',
+      AUTHORING_REFERENCE_TOPICS,
+      MAX_AUTHORING_TOPICS_PER_CALL,
+    );
+    if (topic !== undefined && topics !== undefined) {
+      throw new BadRequestException('topic 与 topics 不能同时指定');
+    }
+    const text = getAuthoringReferenceContent(authoringReference, {
+      ...(topic !== undefined ? { topic } : {}),
+      ...(topics !== undefined ? { topics } : {}),
+    });
     return Promise.resolve({
-      content: [{ type: 'text', text: authoringReference }],
+      content: [{ type: 'text', text }],
     });
   }
 

@@ -5,3 +5,11 @@
 *.cmd text eol=crlf
 *.command text eol=lf
 *.sh text eol=lf
+
+# Keep POSIX plugin launchers and generated references stable on Windows checkouts.
+/plugins/ses-standard-expert/bin/ses-batch text eol=lf
+/plugins/ses-standard-expert/bin/ses-plugin-mcp text eol=lf
+/plugins/ses-standard-expert/skills/ses-editor/references/authoring/*.md text eol=lf
+/docs/wp9-authoring-reference.md text eol=lf
+/scripts/mcp/snapshot.json text eol=lf
+/plugins/ses-standard-expert/scripts/snapshot.json text eol=lf

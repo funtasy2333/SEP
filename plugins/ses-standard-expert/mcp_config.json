@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ses": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/ses-plugin-mcp.cjs"
+      ],
+      "env": {
+        "SES_PLUGIN_ROOT": "${PLUGIN_ROOT}"
+      }
+    }
+  }
+}

@@ -13,13 +13,10 @@ import {
   readNode,
   type DocIndex,
   type DocumentOperationWarning,
-  type DocumentOutline,
   type DocumentProblem,
   type OperationEffect,
   type ParentRef,
-  type ReadContainerInfo,
   type ReadContainerResult,
-  type ReadNodeInfo,
   type ReadNodeResult,
 } from '@ses/io';
 import type { Changes, PMJsonNode } from '@ses/shared';
@@ -123,12 +120,20 @@ export const READABLE_CONTAINERS = [
  */
 export const MAX_NORMALIZE_ATTEMPTS = 3;
 
+/** 读取结构树、节点或容器时的可选参数。 */
+export interface DocumentReadOptions {
+  /** 是否将缺失/重复 nodeId 的修复持久化回库；默认 true。设为 false 时仅在内存中预览，不写库、不递增 revision。 */
+  persistRepairs?: boolean;
+}
+
 /** 读取接口与 operations 接口共同基于的文档状态。 */
 interface PreparedDocument {
   revision: number;
   stage: string;
   /** 已按生产 schema 校验、nodeId 完整且唯一的 PM JSON。 */
   content: PMJsonNode;
+  /** 本次读取或规范化过程中是否修复了缺失/重复的 nodeId。 */
+  nodeIdsRepaired: boolean;
 }
 
 export interface OperationsResult {
@@ -204,27 +209,34 @@ export class DocumentOpsService {
     private readonly versions: VersionService,
   ) {}
 
-  async outline(
-    id: number,
-  ): Promise<{ revision: number; outline: DocumentOutline }> {
-    const { revision, content } = await this.prepare(id, '读取');
-    return { revision, outline: buildOutline(content) };
+  private async prepareRead(id: number, options?: DocumentReadOptions) {
+    const { revision, content, nodeIdsRepaired } = await this.prepare(
+      id,
+      '读取',
+      options,
+    );
+    return {
+      content,
+      revision,
+      ...(options?.persistRepairs === false && nodeIdsRepaired
+        ? { nodeIdsRepaired: true }
+        : {}),
+    };
   }
 
-  async node(
-    id: number,
-    nodeId: string,
-  ): Promise<{ revision: number; node: ReadNodeInfo }> {
-    const { revision, content } = await this.prepare(id, '读取');
+  async outline(id: number, options?: DocumentReadOptions) {
+    const { content, ...meta } = await this.prepareRead(id, options);
+    return { ...meta, outline: buildOutline(content) };
+  }
+
+  async node(id: number, nodeId: string, options?: DocumentReadOptions) {
+    const { content, ...meta } = await this.prepareRead(id, options);
     const result = readNode(content, nodeId);
     if (!result.ok) throw readFailure(result);
-    return { revision, node: result.node };
+    return { ...meta, node: result.node };
   }
 
-  async container(
-    id: number,
-    name: string,
-  ): Promise<{ revision: number; container: ReadContainerInfo }> {
+  async container(id: number, name: string, options?: DocumentReadOptions) {
     if (!(READABLE_CONTAINERS as readonly string[]).includes(name)) {
       throw new BadRequestException({
         statusCode: 400,
@@ -233,10 +245,10 @@ export class DocumentOpsService {
         code: 'invalid-container',
       });
     }
-    const { revision, content } = await this.prepare(id, '读取');
+    const { content, ...meta } = await this.prepareRead(id, options);
     const result = readContainer(content, name);
     if (!result.ok) throw readFailure(result);
-    return { revision, container: result.container };
+    return { ...meta, container: result.container };
   }
 
   /**
@@ -330,8 +342,7 @@ export class DocumentOpsService {
    *
    * 库内内容缺失或重复 nodeId 时（API 直接写入的内容；编辑器保存的总是完整的），与编辑器打开文档时一致：
    * 规范化（补齐缺失的、重新生成重复的）并立即持久化——revision 加 1，发布 system 事件，不生成版本记录。
-   * 必须持久化：规范化生成的是随机 id，只在内存里补的话每次读到的 id 都不同，AI 拿着上一次读到的 id 来写，
-   * 永远找不到节点。
+   * 仅预览和归档读取例外：使用同一 revision 内稳定的临时 id，便于从目录定位节点，不能用于写入。
    *
    * 持久化用条件 UPDATE（基于刚读到的 revision）。失败说明别人抢先写了：重新读取再判断，
    * 最多 {@link MAX_NORMALIZE_ATTEMPTS} 次，用尽后返回 409。
@@ -344,7 +355,10 @@ export class DocumentOpsService {
   private async prepare(
     id: number,
     action: '读取' | '修改',
+    options?: DocumentReadOptions,
   ): Promise<PreparedDocument> {
+    const persistRepairs =
+      action === '修改' ? true : (options?.persistRepairs ?? true);
     for (let attempt = 1; ; attempt++) {
       const doc = await this.documents.findOne(id);
       if (doc.archivedAt && action === '修改') throw archivedConflict();
@@ -355,7 +369,14 @@ export class DocumentOpsService {
       let normalized: NormalizedContent;
       try {
         let sequence = 0;
-        normalized = normalizeContentDetailed(doc.content, doc.archivedAt ? () => `archive-${id}-${doc.revision}-${++sequence}` : undefined);
+        normalized = normalizeContentDetailed(
+          doc.content,
+          doc.archivedAt
+            ? () => `archive-${id}-${doc.revision}-${++sequence}`
+            : !persistRepairs
+              ? () => `preview-${id}-${doc.revision}-${++sequence}`
+              : undefined,
+        );
       } catch (error) {
         if (!(error instanceof EditorContentError)) throw error;
         // 只记录问题类别与 JSON Pointer，不记录节点类型、消息或正文。
@@ -369,11 +390,13 @@ export class DocumentOpsService {
       }
       const { content } = normalized;
 
-      if (doc.archivedAt) {
-        return { revision: doc.revision, stage: doc.stage, content };
-      }
-      if (!normalized.nodeIdsRepaired) {
-        return { revision: doc.revision, stage: doc.stage, content };
+      if (doc.archivedAt || !persistRepairs || !normalized.nodeIdsRepaired) {
+        return {
+          revision: doc.revision,
+          stage: doc.stage,
+          content,
+          nodeIdsRepaired: normalized.nodeIdsRepaired,
+        };
       }
       try {
         const saved = await this.documents.update(
@@ -385,7 +408,12 @@ export class DocumentOpsService {
         this.logger.log(
           `文档 #${id} 的 nodeId 已规范化并保存，revision ${saved.revision}`,
         );
-        return { revision: saved.revision, stage: saved.stage, content };
+        return {
+          revision: saved.revision,
+          stage: saved.stage,
+          content,
+          nodeIdsRepaired: true,
+        };
       } catch (error) {
         if (!(error instanceof ConflictException)) throw error;
         if ((error.getResponse() as { code?: string }).code === 'document-archived') {

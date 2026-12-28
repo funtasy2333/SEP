@@ -122,3 +122,42 @@ export function optionalEnum<T extends string>(
     ? undefined
     : parseEnum(args[key], key, allowed);
 }
+
+/** 可选的正整数（或指定上下界）。 */
+export function optionalIntegerInRange(
+  args: ToolArgs,
+  key: string,
+  min: number,
+  max?: number,
+): number | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < min ||
+    (max !== undefined && value > max)
+  ) {
+    const range = max !== undefined ? `${min}~${max}` : `≥${min}`;
+    throw invalid(`参数「${key}」必须是 ${range} 的整数`);
+  }
+  return value;
+}
+
+/** 可选的枚举数组（非空，按输入 Schema 限制总长度，再去重）。 */
+export function optionalEnumArray<T extends string>(
+  args: ToolArgs,
+  key: string,
+  allowed: readonly T[],
+  maxItems?: number,
+): T[] | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw invalid(`参数「${key}」必须是非空数组`);
+  }
+  if (maxItems !== undefined && value.length > maxItems) {
+    throw invalid(`参数「${key}」最多包含 ${maxItems} 项`);
+  }
+  return [...new Set(value.map((item) => parseEnum(item, key, allowed)))];
+}

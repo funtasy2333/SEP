@@ -37,7 +37,7 @@ jobs:
           python-version: '3.12'
       - name: Install XML validation tools
         run: |
-          pip install lxml
+          pip install lxml python-docx
           sudo apt-get update
           sudo apt-get install -y libxml2-utils
 
@@ -48,6 +48,10 @@ jobs:
         run: |
           node scripts/mcp/build-shell.mjs --check
           node --test scripts/mcp/*.test.cjs
+      - name: Test SES plugin runtime, document inspection and all six archives
+        run: |
+          node --test scripts/plugin/*.test.cjs
+          python3 -m unittest discover -s scripts -p 'test_package_plugin.py'
       - name: Typecheck shared
         run: pnpm --filter @ses/shared exec tsc --noEmit -p .
       - name: Typecheck io

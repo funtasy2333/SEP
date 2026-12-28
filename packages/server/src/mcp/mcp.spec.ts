@@ -413,6 +413,22 @@ describe('MCP 工具', () => {
         '在对话正文附上可点击的 editorUrl 工作台 Markdown 链接',
       );
       expect(instructions).toMatch(/主文档.*未指定.*最后成功.*其余.*链接/);
+      // 四条分层读取与校验策略
+      expect(instructions).toContain('浅层目录');
+      expect(instructions).toContain('view: "summary"');
+      expect(instructions).toContain('目标节点完整数据');
+      expect(instructions).toContain('summaryOnly: true');
+    });
+
+    it('get_outline / get_node / validate_document 描述明确分层读取与校验摘要优先策略', async () => {
+      const { tools } = await mcp.client.listTools();
+      const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+      expect(byName.get_outline.description).toContain('浅层目录');
+      expect(byName.get_outline.description).toContain('省略则默认全部展开');
+      expect(byName.get_node.description).toContain('view:"summary"');
+      expect(byName.get_node.description).toContain('默认 view:"full"');
+      expect(byName.validate_document.description).toContain('summaryOnly:true');
+      expect(byName.validate_document.description).toContain('发现问题或导出受阻');
     });
 
     it('export_document 的描述与 outputPath 参数说明：只能写到允许目录、只给文件名即可、savedTo 是实际路径', async () => {
@@ -552,7 +568,11 @@ describe('MCP 工具', () => {
         expect(tool.inputSchema.type).toBe('object');
         expect((tool.inputSchema as any).additionalProperties).toBe(false);
       }
-      expect(schema('list_documents').properties).toEqual({});
+      expect(schema('list_documents').properties).toMatchObject({
+        query: { type: 'string' },
+        includeArchived: { type: 'boolean' },
+        limit: { type: 'integer', minimum: 1 },
+      });
       expect(schema('open_document_view')).toMatchObject({
         required: ['documentId'],
         properties: {
@@ -560,7 +580,10 @@ describe('MCP 工具', () => {
           nodeId: { type: 'string', minLength: 1 },
         },
       });
-      expect(schema('get_authoring_reference').properties).toEqual({});
+      expect(Object.keys(schema('get_authoring_reference').properties)).toEqual([
+        'topic',
+        'topics',
+      ]);
 
       const create = schema('create_document');
       expect(create.required).toEqual(['titleCn']);
@@ -601,6 +624,9 @@ describe('MCP 工具', () => {
         'documentId',
         'nodeId',
         'container',
+        'view',
+        'includeTableLayout',
+        'readOnly',
       ]);
       expect(getNode.properties.container.enum).toEqual([
         'foreword',
@@ -653,7 +679,11 @@ describe('MCP 工具', () => {
 
       const validate = schema('validate_document');
       expect(validate.required).toEqual(['documentId']);
-      expect(Object.keys(validate.properties)).toEqual(['documentId']);
+      expect(Object.keys(validate.properties)).toEqual([
+        'documentId',
+        'summaryOnly',
+        'maxIssues',
+      ]);
 
       const exportSchema = schema('export_document');
       expect(exportSchema.required).toEqual(['documentId', 'format']);
@@ -1133,7 +1163,7 @@ describe('MCP 工具', () => {
     });
 
     it('多余参数 400', async () => {
-      const result = await mcp.call('list_documents', { limit: 5 });
+      const result = await mcp.call('list_documents', { unknownParam: 5 });
       expect(result.isError).toBe(true);
       expect(result.body.status).toBe(400);
     });
@@ -1266,6 +1296,79 @@ describe('MCP 工具', () => {
         expect(result.isError).toBe(true);
         expect(result.body.status).toBe(400);
       }
+    });
+
+    it('get_node readOnly:true 可复用预览 id，完整、摘要及查找失败都不保存修复', async () => {
+      const id = await createSampleDoc(
+        doc(chapter(null, '范围', para('dup', '甲'), para('dup', '乙'))) as never,
+      );
+      const before = await t.documents.findOne(id);
+      const events = collectEvents(id);
+      const update = jest.spyOn(t.documents, 'update');
+      const args = { documentId: id, readOnly: true };
+      const preview = await mcp.call('get_outline', args);
+      const nodeId = preview.body.outline.body[0].nodeId as string;
+      for (const view of ['summary', 'full']) {
+        const node = await mcp.call('get_node', { ...args, nodeId, view });
+        expect(node.body).toMatchObject({
+          revision: 0,
+          nodeIdsRepaired: true,
+          node: { nodeId },
+        });
+        const container = await mcp.call('get_node', {
+          ...args,
+          container: 'foreword',
+          view,
+        });
+        expect(container.body).toMatchObject({
+          revision: 0,
+          nodeIdsRepaired: true,
+          container: { exists: false },
+        });
+      }
+      const missing = await mcp.call('get_node', { ...args, nodeId: 'absent' });
+      expect(missing.body.status).toBe(404);
+      expect(update).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+      expect(await t.documents.findOne(id)).toMatchObject({
+        revision: 0,
+        content: before.content,
+      });
+      const normal = await mcp.call('get_node', { documentId: id, nodeId: 'dup' });
+      expect(normal.body.revision).toBe(1);
+      expect(normal.body).not.toHaveProperty('nodeIdsRepaired');
+    });
+
+    it('get_outline readOnly:true：不补写库内 nodeId、不递增 revision、不发事件，且后续默认读取仍会修复', async () => {
+      const bare = () =>
+        doc(chapter(null, '范围', para(null, '没有 nodeId 的段落。'))) as never;
+      const id = await createSampleDoc(bare());
+      const events = collectEvents(id);
+      const update = jest.spyOn(t.documents, 'update');
+
+      const preview = await mcp.call('get_outline', {
+        documentId: id,
+        readOnly: true,
+      });
+      expect(preview.isError).toBe(false);
+      expect(preview.body.revision).toBe(0);
+      expect(preview.body.nodeIdsRepaired).toBe(true);
+      expect(preview.body.outline.body[0].nodeId).toMatch(/^preview-/);
+      expect(update).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+      const stored = await t.documents.findOne(id);
+      expect(stored.revision).toBe(0);
+      expect(normalizeContentDetailed(stored.content).nodeIdsRepaired).toBe(
+        true,
+      );
+
+      // 默认读取仍保持原有规范化持久化行为。
+      const repaired = await mcp.call('get_outline', { documentId: id });
+      expect(repaired.isError).toBe(false);
+      expect(repaired.body.revision).toBe(1);
+      expect(repaired.body.nodeIdsRepaired).toBeUndefined();
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(events).toHaveLength(1);
     });
 
     it('nodeId 缺失的文档：get_outline 首次读取补齐并保存（revision 加 1、发 system 事件、无版本记录），之后重复读取不再写库、结果相同', async () => {
@@ -1715,27 +1818,189 @@ describe('MCP 工具', () => {
 
   // ---------------------------------------------------------------------------
   describe('get_authoring_reference', () => {
-    it('原样返回 docs/wp9-authoring-reference.md 全文（与磁盘文件逐字相同）', async () => {
+    it('无参返回精简索引；topic=full 原样返回 docs/wp9-authoring-reference.md 全文；支持按主题与多主题读取', async () => {
       const onDisk = readFileSync(AUTHORING_REFERENCE_PATH, 'utf-8');
       expect(onDisk.length).toBeGreaterThan(10_000);
 
-      const result = await mcp.client.callTool({
+      const indexResult = await mcp.client.callTool({
         name: 'get_authoring_reference',
         arguments: {},
       });
-      expect(result.isError).toBeFalsy();
-      const content = result.content as Array<{ type: string; text: string }>;
-      expect(content).toHaveLength(1);
-      expect(content[0].type).toBe('text');
-      expect(content[0].text).toBe(onDisk);
-      // 不是 JSON 包装，也没有 structuredContent
-      expect(result.structuredContent).toBeUndefined();
+      expect(indexResult.isError).toBeFalsy();
+      const indexContent = indexResult.content as Array<{
+        type: string;
+        text: string;
+      }>;
+      expect(indexContent).toHaveLength(1);
+      expect(indexContent[0].type).toBe('text');
+      expect(indexContent[0].text).toContain('# 写作参考索引');
+      expect(Buffer.byteLength(indexContent[0].text, 'utf8')).toBeLessThan(4096);
+      expect(indexResult.structuredContent).toBeUndefined();
+
+      const fullResult = await mcp.client.callTool({
+        name: 'get_authoring_reference',
+        arguments: { topic: 'full' },
+      });
+      expect(fullResult.isError).toBeFalsy();
+      const fullContent = fullResult.content as Array<{
+        type: string;
+        text: string;
+      }>;
+      expect(fullContent[0].text).toBe(onDisk);
+      expect(fullResult.structuredContent).toBeUndefined();
+
+      const tableResult = await mcp.client.callTool({
+        name: 'get_authoring_reference',
+        arguments: { topics: ['paragraph', 'table'] },
+      });
+      expect(tableResult.isError).toBeFalsy();
+      const tableText = (tableResult.content as Array<{ text: string }>)[0].text;
+      expect(tableText).toContain('### 4.1 段落');
+      expect(tableText).toContain('### 4.3 表');
+      expect(tableText).toContain('## 9. 局部表格操作');
+      expect(tableText).not.toContain('### 4.11 参考文献条目');
     });
 
-    it('多余参数 400', async () => {
+    it('多余参数或同时传 topic/topics 返回 400', async () => {
+      const oversized = await mcp.call('get_authoring_reference', {
+        topics: Array(7).fill('paragraph'),
+      });
+      expect(oversized.body.status).toBe(400);
       const result = await mcp.call('get_authoring_reference', { lang: 'en' });
       expect(result.isError).toBe(true);
       expect(result.body.status).toBe(400);
+
+      const both = await mcp.call('get_authoring_reference', {
+        topic: 'paragraph',
+        topics: ['list'],
+      });
+      expect(both.isError).toBe(true);
+      expect(both.body.status).toBe(400);
+    });
+  });
+
+  describe('返回值精简可选参数', () => {
+    it('list_documents 支持 query / includeArchived / limit', async () => {
+      await t.documents.create({
+        title: 'Alpha 标准',
+        meta,
+        stage: 'working_draft',
+        content: canonical(sampleDocument()),
+      });
+      await t.documents.create({
+        title: 'Beta 规范',
+        meta,
+        stage: 'working_draft',
+        content: canonical(sampleDocument()),
+      });
+      const res = await mcp.call('list_documents', {
+        query: 'alpha',
+        includeArchived: false,
+        limit: 1,
+      });
+      expect(res.isError).toBe(false);
+      expect(res.body.documents.length).toBeGreaterThanOrEqual(1);
+      expect(
+        res.body.documents.every((d: { title: string }) =>
+          d.title.toLowerCase().includes('alpha'),
+        ),
+      ).toBe(true);
+      expect(res.body.documents.length).toBeLessThanOrEqual(1);
+    });
+
+    it('get_outline 支持 maxDepth / include；get_node 支持 view=summary；validate_document 支持 summaryOnly/maxIssues', async () => {
+      const id = await createSampleDoc();
+      const outline = await mcp.call('get_outline', {
+        documentId: id,
+        maxDepth: 1,
+        include: ['body'],
+      });
+      expect(outline.isError).toBe(false);
+      expect(Object.keys(outline.body.outline)).toEqual(['body']);
+      const scope = outline.body.outline.body[0];
+      expect(scope.nodeId).toBeTruthy();
+      expect(scope.children).toBeUndefined();
+      expect(typeof scope.childCount).toBe('number');
+
+      const summaryNode = await mcp.call('get_node', {
+        documentId: id,
+        nodeId: scope.nodeId,
+        view: 'summary',
+      });
+      expect(summaryNode.isError).toBe(false);
+      expect(summaryNode.body.node.ir).toBeUndefined();
+      expect(summaryNode.body.node.nodeId).toBe(scope.nodeId);
+      expect(typeof summaryNode.body.node.textExcerpt).toBe('string');
+
+      const valSummary = await mcp.call('validate_document', {
+        documentId: id,
+        summaryOnly: true,
+      });
+      expect(valSummary.isError).toBe(false);
+      expect(valSummary.body.problems).toBeUndefined();
+      expect(valSummary.body.problemSummary).toBeDefined();
+      expect(valSummary.body.exports).toBeDefined();
+      expect(valSummary.body.quality.issues).toBeUndefined();
+    });
+
+    it('validate_document 的 summaryOnly 与 maxIssues 会限制 exports.<format>.problems', async () => {
+      const id = await createSampleDoc();
+      const outline = await mcp.call('get_outline', { documentId: id });
+      const scopeId = outline.body.outline.body[0].nodeId as string;
+
+      const seeded = await mcp.call('apply_operations', {
+        documentId: id,
+        baseRevision: outline.body.revision,
+        operations: [
+          {
+            op: 'insert',
+            parent: scopeId,
+            position: 'end',
+            content: [
+              {
+                kind: 'paragraph',
+                content: [{ text: '删除线一', marks: [{ type: 'strike' }] }],
+              },
+              {
+                kind: 'paragraph',
+                content: [{ text: '删除线二', marks: [{ type: 'strike' }] }],
+              },
+              {
+                kind: 'paragraph',
+                content: [{ text: '删除线三', marks: [{ type: 'strike' }] }],
+              },
+            ],
+          },
+        ],
+      });
+      expect(seeded.isError).toBe(false);
+
+      const full = await mcp.call('validate_document', { documentId: id });
+      expect(full.isError).toBe(false);
+      expect(full.body.exports.docx.ok).toBe(false);
+      const fullCount = full.body.exports.docx.problems.length as number;
+      expect(fullCount).toBeGreaterThanOrEqual(3);
+      expect(full.body.truncated).toBeUndefined();
+
+      const summary = await mcp.call('validate_document', {
+        documentId: id,
+        summaryOnly: true,
+      });
+      expect(summary.isError).toBe(false);
+      expect(summary.body.exports.docx.ok).toBe(false);
+      expect(summary.body.exports.docx.problemCount).toBe(fullCount);
+      expect(summary.body.exports.docx.problems).toBeUndefined();
+
+      const limited = await mcp.call('validate_document', {
+        documentId: id,
+        maxIssues: 1,
+      });
+      expect(limited.isError).toBe(false);
+      expect(limited.body.exports.docx.ok).toBe(false);
+      expect(limited.body.exports.docx.problems).toHaveLength(1);
+      expect(limited.body.exports.docx.problemCount).toBe(fullCount);
+      expect(limited.body.exports.docx.truncated).toBe(true);
+      expect(limited.body.truncated.exportProblems).toBe(true);
     });
   });
 

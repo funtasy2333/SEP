@@ -1,5 +1,28 @@
 'use strict';
 
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+
+// Match loadEnv() in packages/server/src/main.ts without inheriting unrelated settings.
+function loadAppsFlag() {
+  if (process.env.SES_MCP_APPS) return;
+  let content;
+  try {
+    content = readFileSync(resolve(__dirname, '../../.env'), 'utf8');
+  } catch {
+    return;
+  }
+  for (const line of content.split('\n')) {
+    const eq = line.indexOf('=');
+    if (eq < 0 || line.slice(0, eq).trim() !== 'SES_MCP_APPS') continue;
+    let value = line.slice(eq + 1).trim();
+    if ((value[0] === '"' || value[0] === "'") && value.endsWith(value[0]))
+      value = value.slice(1, -1);
+    process.env.SES_MCP_APPS = value;
+    if (value) return;
+  }
+}
+
 function profileFor(caps, snapshot) {
   if (process.env.SES_MCP_APPS?.trim() === '0') return snapshot.disabled;
   const mimeTypes = caps?.extensions?.['io.modelcontextprotocol/ui']?.mimeTypes;
@@ -108,9 +131,17 @@ function matches(value, s) {
     case undefined:
       return true;
     case 'integer':
-      return Number.isSafeInteger(value) && value >= (s.minimum ?? -Infinity);
+      return (
+        Number.isSafeInteger(value) &&
+        value >= (s.minimum ?? -Infinity) &&
+        value <= (s.maximum ?? Infinity)
+      );
     case 'number':
-      return Number.isFinite(value) && value >= (s.minimum ?? -Infinity);
+      return (
+        Number.isFinite(value) &&
+        value >= (s.minimum ?? -Infinity) &&
+        value <= (s.maximum ?? Infinity)
+      );
     case 'boolean':
       return typeof value === 'boolean';
     case 'null':
@@ -126,6 +157,7 @@ function matches(value, s) {
       return (
         Array.isArray(value) &&
         value.length >= (s.minItems ?? 0) &&
+        value.length <= (s.maxItems ?? Infinity) &&
         (!s.items || value.every((item) => matches(item, s.items)))
       );
     case 'object':
@@ -173,6 +205,12 @@ function validCall(m, tool) {
   if (tool.name === 'get_template' && args.nodeId && args.container)
     return false;
   if (
+    tool.name === 'get_authoring_reference' &&
+    args.topic !== undefined &&
+    args.topics !== undefined
+  )
+    return false;
+  if (
     ['create_template', 'update_template'].includes(tool.name) &&
     args.name !== undefined &&
     !args.name.trim()
@@ -208,6 +246,7 @@ function validCall(m, tool) {
 }
 
 module.exports = {
+  loadAppsFlag,
   discoveryReply,
   profileFor,
   errorReply,
