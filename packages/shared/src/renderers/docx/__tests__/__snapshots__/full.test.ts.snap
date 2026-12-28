@@ -29,11 +29,11 @@ SesFrontTitle │ — │ 前言
 SesPara │ — │ 本文件按照GB/T 1.1—2020的规定起草。
 SesNote │ 注： │ 前言中的注。
 — │ — │
-§ type=nextPage pgNumType=upperRoman start=— orient=— refs=4
+§ type=nextPage pgNumType=upperRoman start=— orient=— refs=0
 SesFrontTitle │ — │ 引言
 SesPara │ — │ 引言内容。
 — │ — │
-§ type=nextPage pgNumType=upperRoman start=— orient=— refs=4
+§ type=nextPage pgNumType=upperRoman start=— orient=— refs=0
 SesBodyTitle │ — │ 标准化文件编辑系统
 SesChapter │ 1 │ 范围
 SesPara │ — │ 本文件规定了……
@@ -82,7 +82,7 @@ SesWhereItem │ — │ m⇥——质量
 SesWhereItem │ — │ c⇥——光速。
 SesPara │ — │ 引用文献[1]。
 — │ — │
-§ type=oddPage pgNumType=decimal start=1 orient=— refs=4
+§ type=oddPage pgNumType=decimal start=1 orient=— refs=0
 SesAppendix │ 附录A │
 SesAppendixKind │ — │ （规范性）
 SesAppendixTitle │ — │ 附加技术内容
@@ -99,16 +99,16 @@ SesAppTblCap │ 表A.1 │ 附录表
 ┆SesFormula │ — │ x = y
 ┆SesFormula │ — │ ⇥（A.1）
 — │ — │
-§ type=nextPage pgNumType=decimal start=— orient=— refs=4
+§ type=nextPage pgNumType=decimal start=— orient=— refs=0
 SesAppendix │ 附录B │
 SesAppendixKind │ — │ （资料性）
 SesAppendixTitle │ — │ 资料性附录
 SesPara │ — │ 资料性内容。
 — │ — │
-§ type=nextPage pgNumType=decimal start=— orient=— refs=4
+§ type=nextPage pgNumType=decimal start=— orient=— refs=0
 SesBibTitle │ — │ 参考文献
 SesBibEntry │ [1] │ ISO/IEC Directives, Part 2
 SesBibEntry │ [2] │ GB/T 20000.1—2014 标准化工作指南
 SesEndMark │ — │ 〔图〕
-§ type=nextPage pgNumType=decimal start=— orient=— refs=4"
+§ type=nextPage pgNumType=decimal start=— orient=— refs=0"
 `;

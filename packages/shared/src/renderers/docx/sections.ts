@@ -78,26 +78,61 @@ export interface HeaderFooterRelIds {
   footer2: string
   frontHeader1?: string
   frontHeader2?: string
-  /** 封面背面/封底专用空白页眉/页脚部件（打断 ECMA-376 §17.10.5 非首节同前节继承，保证不显示页眉页脚与水印） */
-  emptyHeader?: string
-  emptyFooter?: string
+  /** 封面背面/封底专用空白页眉/页脚部件（奇偶页各独立部件与 r:id，打断 ECMA-376 §17.10.5 同前节继承） */
+  emptyHeaderOdd?: string
+  emptyHeaderEven?: string
+  emptyFooterOdd?: string
+  emptyFooterEven?: string
 }
 
-function sectPrXml(props: SectionProps, relIds: HeaderFooterRelIds): string {
-  const children: XmlChild[] = []
-  if (props.headerFooterMode === 'empty' && relIds.emptyHeader && relIds.emptyFooter) {
-    children.push(['headerReference', `<w:headerReference w:type="default" r:id="${relIds.emptyHeader}"/>`])
-    children.push(['headerReference', `<w:headerReference w:type="even" r:id="${relIds.emptyHeader}"/>`])
-    children.push(['footerReference', `<w:footerReference w:type="default" r:id="${relIds.emptyFooter}"/>`])
-    children.push(['footerReference', `<w:footerReference w:type="even" r:id="${relIds.emptyFooter}"/>`])
-  } else if (props.withHeaderFooter) {
+interface EffectiveHeaderFooter {
+  oddHeader?: string
+  evenHeader?: string
+  oddFooter?: string
+  evenFooter?: string
+}
+
+function effectiveHeaderFooterFor(props: SectionProps, relIds: HeaderFooterRelIds): EffectiveHeaderFooter {
+  if (
+    props.headerFooterMode === 'empty' &&
+    relIds.emptyHeaderOdd &&
+    relIds.emptyHeaderEven &&
+    relIds.emptyFooterOdd &&
+    relIds.emptyFooterEven
+  ) {
+    return {
+      oddHeader: relIds.emptyHeaderOdd,
+      evenHeader: relIds.emptyHeaderEven,
+      oddFooter: relIds.emptyFooterOdd,
+      evenFooter: relIds.emptyFooterEven,
+    }
+  }
+  if (props.withHeaderFooter) {
     const front = props.headerFooterMode === 'front'
-    const oddHeader = (front ? relIds.frontHeader1 : undefined) ?? relIds.header1
-    const evenHeader = (front ? relIds.frontHeader2 : undefined) ?? relIds.header2
-    children.push(['headerReference', `<w:headerReference w:type="default" r:id="${oddHeader}"/>`])
-    children.push(['headerReference', `<w:headerReference w:type="even" r:id="${evenHeader}"/>`])
-    children.push(['footerReference', `<w:footerReference w:type="default" r:id="${relIds.footer1}"/>`])
-    children.push(['footerReference', `<w:footerReference w:type="even" r:id="${relIds.footer2}"/>`])
+    return {
+      oddHeader: (front ? relIds.frontHeader1 : undefined) ?? relIds.header1,
+      evenHeader: (front ? relIds.frontHeader2 : undefined) ?? relIds.header2,
+      oddFooter: relIds.footer1,
+      evenFooter: relIds.footer2,
+    }
+  }
+  return {}
+}
+
+function sectPrXml(props: SectionProps, relIds: HeaderFooterRelIds, prevEffective: EffectiveHeaderFooter): string {
+  const children: XmlChild[] = []
+  const next = effectiveHeaderFooterFor(props, relIds)
+  if (next.oddHeader && next.oddHeader !== prevEffective.oddHeader) {
+    children.push(['headerReference', `<w:headerReference w:type="default" r:id="${next.oddHeader}"/>`])
+  }
+  if (next.evenHeader && next.evenHeader !== prevEffective.evenHeader) {
+    children.push(['headerReference', `<w:headerReference w:type="even" r:id="${next.evenHeader}"/>`])
+  }
+  if (next.oddFooter && next.oddFooter !== prevEffective.oddFooter) {
+    children.push(['footerReference', `<w:footerReference w:type="default" r:id="${next.oddFooter}"/>`])
+  }
+  if (next.evenFooter && next.evenFooter !== prevEffective.evenFooter) {
+    children.push(['footerReference', `<w:footerReference w:type="even" r:id="${next.evenFooter}"/>`])
   }
   children.push(['type', `<w:type w:val="${props.type}"/>`])
   children.push(['pgSz', props.landscape
@@ -114,8 +149,8 @@ function sectPrXml(props: SectionProps, relIds: HeaderFooterRelIds): string {
   return sectPr(children)
 }
 
-function sectionEmptyParagraphXml(props: SectionProps, relIds: HeaderFooterRelIds): string {
-  return `<w:p>${pPr([['sectPr', sectPrXml(props, relIds)]])}</w:p>`
+function sectionEmptyParagraphXml(props: SectionProps, relIds: HeaderFooterRelIds, prevEffective: EffectiveHeaderFooter): string {
+  return `<w:p>${pPr([['sectPr', sectPrXml(props, relIds, prevEffective)]])}</w:p>`
 }
 
 export interface SectionManager {
@@ -133,10 +168,12 @@ export interface SectionManager {
 
 export function createSectionManager(relIds: HeaderFooterRelIds): SectionManager {
   let current: SectionProps | undefined
+  let prevEffective: EffectiveHeaderFooter = {}
 
   return {
     startSection(kind, options) {
-      const closing = current ? sectionEmptyParagraphXml(current, relIds) : ''
+      const closing = current ? sectionEmptyParagraphXml(current, relIds, prevEffective) : ''
+      if (current) prevEffective = effectiveHeaderFooterFor(current, relIds)
       const props = sectionPropsFor(kind)
       const baseProps = options?.continuation
         ? { ...props, type: 'nextPage' as const, pgNumType: props.pgNumType && { fmt: props.pgNumType.fmt } }
@@ -148,7 +185,7 @@ export function createSectionManager(relIds: HeaderFooterRelIds): SectionManager
     },
     finalSectPr() {
       if (!current) throw new Error('sections: finalSectPr() 必须在至少一次 startSection() 之后调用')
-      return sectPrXml(current, relIds)
+      return sectPrXml(current, relIds, prevEffective)
     },
   }
 }
@@ -182,7 +219,7 @@ function fieldXml(instr: string, cachedText: string): string {
   )
 }
 
-function textWatermarkParagraphXml(watermark: WatermarkConfig): string {
+function textWatermarkParagraphXml(watermark: WatermarkConfig, slotIndex: 1 | 2): string {
   const text = watermark.text?.trim() || '内部草案'
   const fontSizePt = Math.max(16, Math.min(120, watermark.fontSizePt ?? 48))
   const color = watermark.color ?? '#8c8c8c'
@@ -204,7 +241,7 @@ function textWatermarkParagraphXml(watermark: WatermarkConfig): string {
     '<v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>' +
     '<o:lock v:ext="edit" text="t" shapetype="t"/>' +
     '</v:shapetype>' +
-    `<v:shape id="PowerPlusWaterMarkObject" o:spid="_x0000_s2049" type="#_x0000_t136" ` +
+    `<v:shape id="PowerPlusWaterMarkObject${slotIndex}" o:spid="_x0000_s${2048 + slotIndex}" type="#_x0000_t136" ` +
     `style="position:absolute;margin-left:0;margin-top:0;width:${widthPt}pt;height:${heightPt}pt;` +
     `rotation:${rotation};z-index:-251654144;mso-wrap-edited:f;mso-width-percent:400;` +
     `mso-position-horizontal:center;mso-position-horizontal-relative:margin;` +
@@ -216,21 +253,21 @@ function textWatermarkParagraphXml(watermark: WatermarkConfig): string {
   )
 }
 
-function imageWatermarkParagraphXml(watermark: WatermarkConfig): string {
+function imageWatermarkParagraphXml(watermark: WatermarkConfig, drawingId: number): string {
   const cx = mmToEmu(watermark.widthMm ?? 90)
   const cy = mmToEmu(watermark.heightMm ?? 90)
   const amt = Math.round(Math.max(0.01, Math.min(1, watermark.opacity ?? 0.2)) * 100000)
   return (
     '<w:p><w:pPr><w:pStyle w:val="SesHeader"/></w:pPr><w:r><w:rPr><w:noProof/></w:rPr><w:drawing>' +
-    '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">' +
+    '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251658240" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">' +
     '<wp:simplePos x="0" y="0"/>' +
     '<wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>' +
     '<wp:positionV relativeFrom="page"><wp:align>center</wp:align></wp:positionV>' +
     `<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>` +
-    '<wp:docPr id="9001" name="SesWatermark"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="0"/></wp:cNvGraphicFramePr>' +
+    `<wp:docPr id="${drawingId}" name="SesWatermark"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="0"/></wp:cNvGraphicFramePr>` +
     '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>' +
-    '<pic:nvPicPr><pic:cNvPr id="9001" name="SesWatermark"/><pic:cNvPicPr/></pic:nvPicPr>' +
-    `<pic:blipFill><a:blip r:embed="rIdWm1"><a:alphaModFix amt="${amt}"/></a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:nvPicPr><pic:cNvPr id="${drawingId}" name="SesWatermark"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip r:embed="rId1"><a:alphaModFix amt="${amt}"/></a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
     `<pic:spPr bwMode="auto"><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
     '</pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>'
   )
@@ -272,20 +309,35 @@ export interface HeaderFooterParts {
   extraBinaries?: Record<string, string>
 }
 
+/** 计算当前水印配置会在奇/偶页眉槽位中启用水印（决定是否需要无水印前置页眉部件）。 */
+export function watermarkHeaderSlots(watermark?: WatermarkConfig): { odd: boolean; even: boolean } {
+  if (!watermark?.enabled) return { odd: false, even: false }
+  const active =
+    watermark.kind === 'text' ||
+    (watermark.kind === 'image' && Boolean(watermark.dataUrl && parseCoverLogoDataUrl(watermark.dataUrl)))
+  if (!active) return { odd: false, even: false }
+  return { odd: true, even: watermark.frequency === 'every' }
+}
+
 /**
  * 生成页眉页脚部件（§2.3）。启用水印时，为前置部分生成对应的无水印页眉。
  */
-export function buildHeaderFooterParts(stdCodeCached: string, watermark?: WatermarkConfig): HeaderFooterParts {
+export function buildHeaderFooterParts(
+  stdCodeCached: string,
+  watermark?: WatermarkConfig,
+  allocateDrawingId?: () => number,
+): HeaderFooterParts {
   let oddWatermarkPara = ''
   let evenWatermarkPara = ''
   const extraParts: Record<string, string> = {}
   const extraBinaries: Record<string, string> = {}
+  let fallbackId = 9000
+  const nextDrawingId = allocateDrawingId ?? (() => ++fallbackId)
 
   if (watermark?.enabled) {
     if (watermark.kind === 'text') {
-      const para = textWatermarkParagraphXml(watermark)
-      oddWatermarkPara = para
-      if (watermark.frequency === 'every') evenWatermarkPara = para
+      oddWatermarkPara = textWatermarkParagraphXml(watermark, 1)
+      if (watermark.frequency === 'every') evenWatermarkPara = textWatermarkParagraphXml(watermark, 2)
     } else if (watermark.kind === 'image' && watermark.dataUrl) {
       const parsed = parseCoverLogoDataUrl(watermark.dataUrl)
       if (parsed) {
@@ -293,13 +345,12 @@ export function buildHeaderFooterParts(stdCodeCached: string, watermark?: Waterm
         extraBinaries[mediaTarget] = parsed.base64
         const relXml =
           `${XML_DECL}<Relationships xmlns="${RELS_NS}">` +
-          `<Relationship Id="rIdWm1" Type="${IMAGE_REL_TYPE}" Target="media/watermark.${parsed.ext}"/>` +
+          `<Relationship Id="rId1" Type="${IMAGE_REL_TYPE}" Target="media/watermark.${parsed.ext}"/>` +
           '</Relationships>'
-        const para = imageWatermarkParagraphXml(watermark)
-        oddWatermarkPara = para
+        oddWatermarkPara = imageWatermarkParagraphXml(watermark, nextDrawingId())
         extraParts['word/_rels/header1.xml.rels'] = relXml
         if (watermark.frequency === 'every') {
-          evenWatermarkPara = para
+          evenWatermarkPara = imageWatermarkParagraphXml(watermark, nextDrawingId())
           extraParts['word/_rels/header2.xml.rels'] = relXml
         }
       }
@@ -319,14 +370,20 @@ export function buildHeaderFooterParts(stdCodeCached: string, watermark?: Waterm
 }
 
 export interface EmptyHeaderFooterParts {
-  emptyHeader: string
-  emptyFooter: string
+  emptyHeaderOdd: string
+  emptyHeaderEven: string
+  emptyFooterOdd: string
+  emptyFooterEven: string
 }
 
-/** 生成封底节专用的空白页眉与空白页脚部件，用于打断非首节默认继承前一节书眉和页码的行为。 */
+/** 生成封底节专用的四个独立空白页眉与页脚部件，用于打断非首节默认继承且避免同节奇偶槽位复用同一 r:id。 */
 export function buildEmptyHeaderFooterParts(): EmptyHeaderFooterParts {
+  const emptyHdr = () => XML_DECL + wrapElement('w:hdr', '<w:p/>', HDR_FTR_NS)
+  const emptyFtr = () => XML_DECL + wrapElement('w:ftr', '<w:p/>', HDR_FTR_NS)
   return {
-    emptyHeader: XML_DECL + wrapElement('w:hdr', '<w:p/>', HDR_FTR_NS),
-    emptyFooter: XML_DECL + wrapElement('w:ftr', '<w:p/>', HDR_FTR_NS),
+    emptyHeaderOdd: emptyHdr(),
+    emptyHeaderEven: emptyHdr(),
+    emptyFooterOdd: emptyFtr(),
+    emptyFooterEven: emptyFtr(),
   }
 }

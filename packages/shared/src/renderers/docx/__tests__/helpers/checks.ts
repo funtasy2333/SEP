@@ -127,6 +127,93 @@ export function assertWellFormed(pkg: DocxPackage): void {
       }
     }
   }
+
+  assertWindowsWordCompat(trees)
+}
+
+/**
+ * Windows 版 Word 运行时兼容性不变式（不完全被 XSD 拦截，但会触发“无法读取的内容”修复弹窗）：
+ * 1. 全文档 headerReference / footerReference 的 r:id 不重复绑定（同节或跨节均应拆分部件或走同前节继承）；
+ * 2. wp:docPr/@id 在 document.xml 与 header/footer 部件间全局唯一且为正整数；
+ * 3. wp:anchor 直接子元素必须含 wp:effectExtent 与 wp:cNvGraphicFramePr；
+ * 4. wps:wsp 必须位于 <mc:AlternateContent><mc:Choice Requires="wps"> 且同级有 <mc:Fallback>；
+ *    含 prst="line" 的直线必须使用 <wps:cNvCnPr> 而非 <wps:cNvSpPr>。
+ */
+function assertWindowsWordCompat(trees: Readonly<Record<string, XmlElement>>): void {
+  const docTree = trees['word/document.xml']
+  if (docTree) {
+    const usedRefIds = new Set<string>()
+    const refs: XmlElement[] = []
+    collectNamed(docTree, 'w:headerReference', refs)
+    collectNamed(docTree, 'w:footerReference', refs)
+    for (const ref of refs) {
+      const rid = ref.attrs['r:id']
+      if (!rid) continue
+      if (usedRefIds.has(rid)) {
+        throw new Error(`assertWellFormed: ${ref.name} 的 r:id="${rid}" 在 word/document.xml 中重复绑定`)
+      }
+      usedRefIds.add(rid)
+    }
+  }
+
+  const seenDocPrIds = new Map<string, string>()
+  for (const [path, tree] of Object.entries(trees)) {
+    if (path !== 'word/document.xml' && !/^word\/(header|footer)\d*\.xml$/.test(path)) continue
+
+    const docPrs: XmlElement[] = []
+    collectNamed(tree, 'wp:docPr', docPrs)
+    for (const docPr of docPrs) {
+      const id = docPr.attrs.id
+      if (!id || !/^[1-9]\d*$/.test(id)) {
+        throw new Error(`assertWellFormed: 部件 "${path}" 的 wp:docPr/@id 无效（须为正整数）: "${id ?? ''}"`)
+      }
+      const prev = seenDocPrIds.get(id)
+      if (prev !== undefined) {
+        throw new Error(`assertWellFormed: wp:docPr/@id="${id}" 在 "${prev}" 与 "${path}" 之间重复`)
+      }
+      seenDocPrIds.set(id, path)
+    }
+
+    const anchors: XmlElement[] = []
+    collectNamed(tree, 'wp:anchor', anchors)
+    for (const anchor of anchors) {
+      if (!findChild(anchor, 'wp:effectExtent')) {
+        throw new Error(`assertWellFormed: 部件 "${path}" 的 wp:anchor 缺少 wp:effectExtent`)
+      }
+      if (!findChild(anchor, 'wp:cNvGraphicFramePr')) {
+        throw new Error(`assertWellFormed: 部件 "${path}" 的 wp:anchor 缺少 wp:cNvGraphicFramePr`)
+      }
+    }
+
+    checkWpsShapes(tree, [], path)
+  }
+}
+
+function checkWpsShapes(node: XmlElement, ancestors: XmlElement[], partPath: string): void {
+  if (node.name === 'wps:wsp') {
+    const wrapped = ancestors.some((el, idx) =>
+      idx >= 1 &&
+      el.name === 'mc:Choice' &&
+      el.attrs.Requires === 'wps' &&
+      ancestors[idx - 1].name === 'mc:AlternateContent' &&
+      findChild(ancestors[idx - 1], 'mc:Fallback') !== undefined,
+    )
+    if (!wrapped) {
+      throw new Error(`assertWellFormed: 部件 "${partPath}" 的 wps:wsp 未包裹在含 mc:Fallback 的 mc:AlternateContent/mc:Choice[Requires="wps"] 内`)
+    }
+    const geoms: XmlElement[] = []
+    collectNamed(node, 'a:prstGeom', geoms)
+    if (geoms.some((g) => g.attrs.prst === 'line')) {
+      if (!findChild(node, 'wps:cNvCnPr') || findChild(node, 'wps:cNvSpPr')) {
+        throw new Error(`assertWellFormed: 部件 "${partPath}" 的直线 wps:wsp(prst="line") 必须使用 wps:cNvCnPr 而非 wps:cNvSpPr`)
+      }
+    }
+  }
+  ancestors.push(node)
+  for (const child of node.children) {
+    if (child.kind === 'element') checkWpsShapes(child, ancestors, partPath)
+  }
+  ancestors.pop()
 }
 
 /** Footnote package contract: refs, definitions, settings, relationship, and content type agree. */
