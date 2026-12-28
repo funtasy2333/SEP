@@ -1,0 +1,30 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "ses-standard-expert",
+  "version": "1.0.0",
+  "displayName": "SES 标准化专家",
+  "description": "一体化标准化专家插件：整合 GB/T 1.1 知识问答、标准起草、体系构建、技术审查、文档格式检查、专家经验沉淀，以及 SES 文档编辑与 CLI 批处理。",
+  "author": {
+    "name": "funtasy2333"
+  },
+  "homepage": "https://github.com/funtasy2333/SEP",
+  "repository": "https://github.com/funtasy2333/SEP",
+  "license": "Apache-2.0",
+  "keywords": [
+    "standards",
+    "gb-t-1-1",
+    "standard-review",
+    "ses",
+    "mcp"
+  ],
+  "extensions": {
+    "dev.antigravity": {
+      "logo": "assets/logo.svg",
+      "suggestedPrompts": [
+        "帮我审查这份 SES 标准草稿，只修改起草规范性问题，技术指标保留",
+        "查询 GB/T 1.1—2020 中关于列项引语和末尾标点的规则",
+        "打开 SES 中的最新标准文档并检查导出状态"
+      ]
+    }
+  }
+}

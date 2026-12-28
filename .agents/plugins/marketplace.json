@@ -1,0 +1,20 @@
+{
+  "name": "ses-plugin-marketplace",
+  "interface": {
+    "displayName": "SES 标准化专家插件市场"
+  },
+  "plugins": [
+    {
+      "name": "ses-standard-expert",
+      "source": {
+        "source": "local",
+        "path": "./plugins/ses-standard-expert"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

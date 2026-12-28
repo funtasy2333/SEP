@@ -108,9 +108,17 @@ function matches(value, s) {
     case undefined:
       return true;
     case 'integer':
-      return Number.isSafeInteger(value) && value >= (s.minimum ?? -Infinity);
+      return (
+        Number.isSafeInteger(value) &&
+        value >= (s.minimum ?? -Infinity) &&
+        value <= (s.maximum ?? Infinity)
+      );
     case 'number':
-      return Number.isFinite(value) && value >= (s.minimum ?? -Infinity);
+      return (
+        Number.isFinite(value) &&
+        value >= (s.minimum ?? -Infinity) &&
+        value <= (s.maximum ?? Infinity)
+      );
     case 'boolean':
       return typeof value === 'boolean';
     case 'null':
@@ -126,6 +134,7 @@ function matches(value, s) {
       return (
         Array.isArray(value) &&
         value.length >= (s.minItems ?? 0) &&
+        value.length <= (s.maxItems ?? Infinity) &&
         (!s.items || value.every((item) => matches(item, s.items)))
       );
     case 'object':
@@ -171,6 +180,18 @@ function validCall(m, tool) {
     if (typeof id === 'string' && !id.trim()) return false;
   }
   if (tool.name === 'get_template' && args.nodeId && args.container)
+    return false;
+  if (
+    tool.name === 'get_authoring_reference' &&
+    args.topic !== undefined &&
+    args.topics !== undefined
+  )
+    return false;
+  if (
+    tool.name === 'get_authoring_reference' &&
+    Array.isArray(args.topics) &&
+    new Set(args.topics).size > 6
+  )
     return false;
   if (
     ['create_template', 'update_template'].includes(tool.name) &&

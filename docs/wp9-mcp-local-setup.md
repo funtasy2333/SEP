@@ -4,8 +4,11 @@
 
 ## 1. 选择连接方式
 
+- **一体化插件（推荐）**：[plugins/ses-standard-expert/README.md](../plugins/ses-standard-expert/README.md) 支持 Codex、Claude Code、Antigravity、WorkBuddy 与 Open Agent Plugins v1.1.0，整合标准化知识、审查工作流、`ses-editor` 技能、`ses` MCP 服务桥接与 CLI 批处理（`bin/ses-batch`）。安装插件后**不要**再手动重复注册 `ses` MCP 服务。
 - 本地 stdio 按需启动适合带有新版入口的 macOS 和 Windows 安装目录，配置后可直接进入第 2 节。
 - HTTP 适合手动管理服务、使用自定义端口或仅有旧版安装包的用户。发行包可双击「启动SES」，源码开发可按以下步骤启动。
+
+> **`content` 与 `structuredContent` 兼容策略**：日常业务工具（`list_documents`、`get_outline`、`get_node`、`validate_document`、`open_document_view` 等）继续同时返回单行紧凑 JSON 的 `content[0].text` 与结构化 `structuredContent`，兼顾纯文本客户端与 MCP Apps 卡片；`get_authoring_reference` 返回纯 Markdown 文本（无 `structuredContent`）；App 专用预览/会话工具仅返回短文本摘要与 `structuredContent`。
 
 ### 手动运行源码服务
 
@@ -83,7 +86,7 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 | `apply_operations` | 批量插入、替换、删除、移动，带 `baseRevision`，整批全有或全无；记为「AI 修改」，人可在版本面板回滚 | 否 |
 | `validate_document` | 只读检查：文档问题 `problems`，以及 各格式的导出前检查及质量报告 `exports` | 是 |
 | `export_document` | 导出 docx / xml / html / json；返回下载地址，可选保存到本机的允许目录 | 否 |
-| `get_authoring_reference` | 写作说明全文（写作片段格式、GB/T 1.1 约定） | 是 |
+| `get_authoring_reference` | 写作说明分层参考：无参返回精简索引，传 `topic` / `topics` 按主题读取，传 `topic: "full"` 返回全文 | 是 |
 | `list_templates` | 列出内置模板和自定义模板，查看标识、版本和只读状态 | 是 |
 | `get_template` | 读取模板设置和正文结构，或按节点、容器读取内容 | 是 |
 | `create_template` | 新建自定义模板，或从已有模板、文档派生 | 否 |

@@ -1,0 +1,329 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+
+const PLUGIN_ROOT = path.resolve(__dirname, '../../plugins/ses-standard-expert');
+const { locateSes } = require(path.join(PLUGIN_ROOT, 'scripts/ses-locate.cjs'));
+const { resolveKnowledgeDirs, findKnowledge, initUserDir } = require(path.join(PLUGIN_ROOT, 'scripts/ses-knowledge.cjs'));
+const { scanInstall } = require(path.join(PLUGIN_ROOT, 'scripts/ses-migrate-check.cjs'));
+const BATCH_SCRIPT = path.join(PLUGIN_ROOT, 'scripts/ses-batch.cjs');
+const MCP_BRIDGE_SCRIPT = path.join(PLUGIN_ROOT, 'scripts/ses-plugin-mcp.cjs');
+
+function makeTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makeFakeSes(root, version = '0.4.2-preview') {
+  const dir = path.join(root, 'My SES 安装 [测试]');
+  fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'ses-build.json'), JSON.stringify({ version }), 'utf8');
+  fs.writeFileSync(
+    path.join(dir, 'scripts/ses-mcp.cjs'),
+    `'use strict';\nconst readline = require('node:readline');\nconst rl = readline.createInterface({ input: process.stdin });\nrl.on('line', (line) => {\n  const m = JSON.parse(line);\n  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params.protocolVersion, serverInfo: { name: 'ses', version: '${version}' }, capabilities: { tools: {} } } }) + '\\n');\n  else if (m.method === 'tools/list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'list_documents', inputSchema: { type: 'object' } }] } }) + '\\n');\n  else if (m.method === 'tools/call') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, from: 'fake-ses' }) }] } }) + '\\n');\n});\n`,
+    'utf8',
+  );
+  return dir;
+}
+
+test('ses-locate: supports spaces/CJK paths, config priority, missing & version mismatch', () => {
+  const tmp = makeTempDir('ses-loc-');
+  try {
+    const valid = makeFakeSes(tmp, '0.4.2-preview');
+    const oldSes = makeFakeSes(path.join(tmp, 'old'), '0.3.9');
+    const invalidDir = path.join(tmp, 'invalid');
+    fs.mkdirSync(invalidDir, { recursive: true });
+    const cfgPath = path.join(tmp, 'plugin-config.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({ sesHome: valid }), 'utf8');
+
+    // Config file lookup with spaces + CJK
+    const fromCfg = locateSes({ env: { SES_PLUGIN_CONFIG: cfgPath }, homeDir: tmp, candidates: [] });
+    assert.equal(fromCfg.ok, true);
+    assert.equal(fromCfg.status, 'ok');
+    assert.equal(fromCfg.sesHome, valid);
+
+    // SES_HOME overrides config -> incompatible
+    const incompat = locateSes({ env: { SES_HOME: oldSes, SES_PLUGIN_CONFIG: cfgPath }, homeDir: tmp, candidates: [] });
+    assert.equal(incompat.ok, false);
+    assert.equal(incompat.status, 'incompatible');
+
+    // Missing directory
+    const missing = locateSes({ env: { SES_HOME: path.join(tmp, 'nope') }, homeDir: tmp, candidates: [] });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.status, 'missing');
+
+    // Invalid directory (missing scripts/ses-mcp.cjs)
+    const invalid = locateSes({ env: { SES_HOME: invalidDir }, homeDir: tmp, candidates: [] });
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.status, 'invalid');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ses-plugin-mcp: offline discovery without SES, structured 503 on call, delegates when compatible', async () => {
+  const tmp = makeTempDir('ses-bridge-');
+  try {
+    // 1. Missing SES -> offline discovery succeeds, business call returns 503 ses-not-found
+    const replyLines = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [MCP_BRIDGE_SCRIPT], {
+        env: { ...process.env, SES_HOME: path.join(tmp, 'missing-ses'), SES_PLUGIN_CONFIG: path.join(tmp, 'none.json') },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let out = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (c) => { out += c; });
+      child.on('error', reject);
+      child.on('close', () => resolve(out.trim().split('\n').map((l) => JSON.parse(l))));
+      const msgs = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } }, clientInfo: { name: 'test-client', version: '1.0' } } },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+        { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'ui://ses/document-view' } },
+        { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'list_documents', arguments: {} } },
+      ];
+      child.stdin.end(msgs.map((m) => JSON.stringify(m)).join('\n') + '\n');
+    });
+
+    assert.equal(replyLines.length, 4);
+    assert.equal(replyLines[0].result.serverInfo.name, 'ses');
+    assert.ok(replyLines[1].result.tools.some((t) => t.name === 'open_document_view'));
+    assert.equal(replyLines[2].result.contents[0].uri, 'ui://ses/document-view');
+    assert.equal(replyLines[3].result.isError, true);
+    const errBody = JSON.parse(replyLines[3].result.content[0].text);
+    assert.equal(errBody.status, 503);
+    assert.equal(errBody.code, 'ses-not-found');
+
+    // 2. Compatible fake SES -> delegates cleanly
+    const fakeSes = makeFakeSes(tmp, '0.4.2-preview');
+    const delegated = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [MCP_BRIDGE_SCRIPT], {
+        env: { ...process.env, SES_HOME: fakeSes },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let out = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (c) => { out += c; });
+      child.on('error', reject);
+      child.on('close', () => resolve(out.trim().split('\n').map((l) => JSON.parse(l))));
+      const msgs = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-client', version: '1.0' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_documents', arguments: {} } },
+      ];
+      child.stdin.end(msgs.map((m) => JSON.stringify(m)).join('\n') + '\n');
+    });
+    assert.equal(delegated.length, 2);
+    assert.deepEqual(JSON.parse(delegated[1].result.content[0].text), { ok: true, from: 'fake-ses' });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ses-knowledge: offline concept lookup, external raw dir, and persistent user knowledge across upgrade', () => {
+  const tmp = makeTempDir('ses-know-');
+  try {
+    const userDir = path.join(tmp, 'user-expert');
+    const rawDir = path.join(tmp, 'local-raw');
+    fs.mkdirSync(rawDir, { recursive: true });
+    fs.writeFileSync(path.join(rawDir, 'GBT-demo.md'), '本标准第 7.5 条规定了列项引语与标点要求。', 'utf8');
+
+    // Without raw dir -> basisSufficient is false with explicit warning
+    const noRaw = findKnowledge('标准', { env: { SES_USER_KNOWLEDGE_DIR: userDir, SES_PLUGIN_CONFIG: path.join(tmp, 'none.json') }, homeDir: tmp });
+    assert.equal(noRaw.rawConfigured, false);
+    assert.equal(noRaw.basisSufficient, false);
+    assert.ok(noRaw.concepts.length > 0);
+    assert.ok(noRaw.warning.includes('依据不足'));
+
+    // Initialize user writable dir & simulate persisted note
+    const init = initUserDir({ env: { SES_USER_KNOWLEDGE_DIR: userDir, SES_PLUGIN_CONFIG: path.join(tmp, 'none.json') }, homeDir: tmp });
+    assert.equal(init.ok, true);
+    fs.writeFileSync(path.join(init.sessionsDir, '2026-12-28-demo.md'), '专家经验：列项末尾标点须逐项核查。', 'utf8');
+
+    // With raw dir -> hits both concepts, raw, and user knowledge
+    const withRaw = findKnowledge('列项', {
+      env: { SES_KNOWLEDGE_DIR: rawDir, SES_USER_KNOWLEDGE_DIR: userDir, SES_PLUGIN_CONFIG: path.join(tmp, 'none.json') },
+      homeDir: tmp,
+    });
+    assert.equal(withRaw.rawAvailable, true);
+    assert.equal(withRaw.basisSufficient, true);
+    assert.ok(withRaw.raw.length > 0);
+    assert.ok(withRaw.userKnowledge.length > 0);
+
+    // Confirm user knowledge survives even if plugin root points to a completely fresh copy
+    const status = resolveKnowledgeDirs({
+      env: { SES_KNOWLEDGE_DIR: rawDir, SES_USER_KNOWLEDGE_DIR: userDir, SES_PLUGIN_CONFIG: path.join(tmp, 'none.json') },
+      homeDir: tmp,
+      pluginRoot: PLUGIN_ROOT,
+    });
+    assert.equal(status.userFileCount, 3);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ses-migrate-check: detects legacy plugins and manual ses MCP entries without modifying files', () => {
+  const tmp = makeTempDir('ses-mig-');
+  try {
+    fs.mkdirSync(path.join(tmp, '.codex/plugins/cache/standard-expert-marketplace'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.codex/config.toml'), '[mcp_servers.ses]\ncommand = "ses-mcp"\n', 'utf8');
+    fs.mkdirSync(path.join(tmp, '.gemini/config/plugins/standard-expert'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { ses: { url: 'http://127.0.0.1:3000/mcp' } } }), 'utf8');
+    fs.mkdirSync(path.join(tmp, '.workbuddy'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.workbuddy/mcp.json'), JSON.stringify({ mcpServers: { ses: { url: 'http://127.0.0.1:3000/mcp' } } }), 'utf8');
+
+    const report = scanInstall(tmp);
+    assert.equal(report.readOnly, true);
+    assert.equal(report.findingCount, 5);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ses-batch: read (spill large), validate, export, apply --dry-run, success, partial fail, 409 conflict & idempotent retry', async () => {
+  const tmp = makeTempDir('ses-batch-');
+  const docs = new Map([
+    [1, { id: 1, revision: 2, content: 'A'.repeat(20000), applyCount: 0 }],
+    [2, { id: 2, revision: 5, content: 'B', applyCount: 0 }],
+    [3, { id: 3, revision: 1, content: 'C', applyCount: 0 }],
+  ]);
+  const seenClients = [];
+
+  const server = http.createServer((req, res) => {
+    if (req.method === 'DELETE') {
+      res.writeHead(200).end('{}');
+      return;
+    }
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const msg = JSON.parse(raw);
+      if (msg.method === 'initialize') {
+        seenClients.push(msg.params?.clientInfo?.name);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-1' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18', serverInfo: { name: 'ses', version: '0.4.2' }, capabilities: { tools: {} } } }));
+        return;
+      }
+      if (msg.method === 'notifications/initialized') {
+        res.writeHead(202).end();
+        return;
+      }
+      const { name, arguments: args } = msg.params;
+      const doc = docs.get(args.documentId);
+      const replyOk = (body) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body } }));
+      };
+      const replyErr = (body) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify(body) }] } }));
+      };
+      if (!doc) return replyErr({ status: 404, code: 'document-not-found', message: '文档不存在' });
+      if (name === 'get_outline') {
+        return replyOk({ revision: doc.revision, outline: { body: [{ nodeId: `ch-${doc.id}`, title: doc.content }] } });
+      }
+      if (name === 'validate_document') {
+        return replyOk({ revision: doc.revision, problemSummary: { total: 0, error: 0, warning: 0, info: 0 }, exports: { docx: { ok: true } } });
+      }
+      if (name === 'export_document') {
+        return replyOk({ format: args.format, filename: `doc-${doc.id}.${args.format}`, size: 123, warnings: [], downloadUrl: `http://127.0.0.1/api/documents/${doc.id}/export/${args.format}`, savedTo: path.join(tmp, args.outputPath || `doc-${doc.id}.${args.format}`) });
+      }
+      if (name === 'apply_operations') {
+        if (args.baseRevision !== doc.revision) {
+          return replyErr({ status: 409, code: 'revision-conflict', revision: doc.revision, message: '版本冲突' });
+        }
+        doc.revision += 1;
+        doc.applyCount += 1;
+        return replyOk({ revision: doc.revision, versionId: 100 + doc.id, operations: [], problems: [], warnings: [] });
+      }
+      replyErr({ status: 404, message: 'unknown tool' });
+    });
+  });
+
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/mcp`;
+
+  function runCli(args) {
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [BATCH_SCRIPT, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '', err = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (c) => { out += c; });
+      child.stderr.on('data', (c) => { err += c; });
+      child.on('close', (code) => resolve({ code, stdout: out, stderr: err }));
+    });
+  }
+
+  try {
+    // 1. read with spill for large doc 1
+    const readManifest = path.join(tmp, 'read.json');
+    const outDir = path.join(tmp, 'out');
+    fs.writeFileSync(readManifest, JSON.stringify([{ id: 'd1', documentId: 1 }, { id: 'd2', documentId: 2 }]), 'utf8');
+    const readRes = await runCli(['read', '--manifest', readManifest, '--url', url, '--out-dir', outDir, '--inline-limit', '1024']);
+    assert.equal(readRes.code, 0);
+    const readReport = JSON.parse(readRes.stdout);
+    assert.equal(readReport.counts.succeeded, 2);
+    assert.ok(fs.existsSync(readReport.items[0].outputPath));
+    assert.ok(readReport.items[1].data);
+
+    // 2. validate & export
+    const valManifest = path.join(tmp, 'val.json');
+    fs.writeFileSync(valManifest, JSON.stringify([{ id: 'v1', documentId: 1 }]), 'utf8');
+    const valRes = await runCli(['validate', '--manifest', valManifest, '--url', url, '--summary-only']);
+    assert.equal(valRes.code, 0);
+    assert.equal(JSON.parse(valRes.stdout).counts.succeeded, 1);
+
+    const expManifest = path.join(tmp, 'exp.json');
+    fs.writeFileSync(expManifest, JSON.stringify([{ id: 'e1', documentId: 1, outputPath: 'a.docx' }]), 'utf8');
+    const expRes = await runCli(['export', '--manifest', expManifest, '--url', url, '--format', 'docx']);
+    assert.equal(expRes.code, 0);
+    assert.equal(JSON.parse(expRes.stdout).items[0].savedTo, path.join(tmp, 'a.docx'));
+
+    // 3. apply --dry-run (doc 1 ok, doc 2 conflict, doc 99 missing)
+    const editManifest = path.join(tmp, 'edits.json');
+    fs.writeFileSync(editManifest, JSON.stringify([
+      { id: 'ok-1', documentId: 1, baseRevision: 2, operations: [{ op: 'insert', parent: 'ch-1', position: 'end', content: ['x'] }] },
+      { id: 'conflict-2', documentId: 2, baseRevision: 3, operations: [{ op: 'insert', parent: 'ch-2', position: 'end', content: ['y'] }] },
+      { id: 'missing-99', documentId: 99, baseRevision: 0, operations: [{ op: 'insert', parent: 'ch-99', position: 'end', content: ['z'] }] },
+    ]), 'utf8');
+    const dryRes = await runCli(['apply', '--manifest', editManifest, '--url', url, '--dry-run']);
+    assert.equal(dryRes.code, 1);
+    const dryReport = JSON.parse(dryRes.stdout);
+    assert.equal(dryReport.counts.wouldApply, 1);
+    assert.equal(dryReport.counts.conflict, 1);
+    assert.equal(dryReport.counts.failed, 1);
+    assert.equal(docs.get(1).applyCount, 0);
+
+    // 4. apply real run (doc 1 succeeds, doc 2 conflicts, doc 99 fails)
+    const stateFile = path.join(tmp, 'apply.state.json');
+    const run1 = await runCli(['apply', '--manifest', editManifest, '--url', url, '--state-file', stateFile]);
+    assert.equal(run1.code, 1);
+    const report1 = JSON.parse(run1.stdout);
+    assert.equal(report1.counts.succeeded, 1);
+    assert.equal(report1.counts.conflict, 1);
+    assert.equal(report1.counts.failed, 1);
+    assert.equal(docs.get(1).applyCount, 1);
+
+    // 5. retry with fixed manifest -> ok-1 is skipped (no duplicate write!), conflict-2 now succeeds
+    fs.writeFileSync(editManifest, JSON.stringify([
+      { id: 'ok-1', documentId: 1, baseRevision: 2, operations: [{ op: 'insert', parent: 'ch-1', position: 'end', content: ['x'] }] },
+      { id: 'conflict-2', documentId: 2, baseRevision: 5, operations: [{ op: 'insert', parent: 'ch-2', position: 'end', content: ['y'] }] },
+    ]), 'utf8');
+    const run2 = await runCli(['apply', '--manifest', editManifest, '--url', url, '--state-file', stateFile]);
+    assert.equal(run2.code, 0);
+    const report2 = JSON.parse(run2.stdout);
+    assert.equal(report2.counts.skipped, 1);
+    assert.equal(report2.counts.succeeded, 1);
+    assert.equal(docs.get(1).applyCount, 1); // NOT duplicated!
+    assert.equal(docs.get(2).applyCount, 1);
+    assert.ok(seenClients.every((c) => c === 'ses-batch-cli'));
+  } finally {
+    server.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

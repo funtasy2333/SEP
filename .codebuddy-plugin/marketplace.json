@@ -1,0 +1,14 @@
+{
+  "name": "ses-plugin-marketplace",
+  "version": "1.0.0",
+  "owner": {
+    "name": "funtasy2333"
+  },
+  "plugins": [
+    {
+      "name": "ses-standard-expert",
+      "source": "./plugins/ses-standard-expert",
+      "version": "1.0.0"
+    }
+  ]
+}
