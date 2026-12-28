@@ -413,6 +413,22 @@ describe('MCP 工具', () => {
         '在对话正文附上可点击的 editorUrl 工作台 Markdown 链接',
       );
       expect(instructions).toMatch(/主文档.*未指定.*最后成功.*其余.*链接/);
+      // 四条分层读取与校验策略
+      expect(instructions).toContain('浅层目录');
+      expect(instructions).toContain('view: "summary"');
+      expect(instructions).toContain('目标节点完整数据');
+      expect(instructions).toContain('summaryOnly: true');
+    });
+
+    it('get_outline / get_node / validate_document 描述明确分层读取与校验摘要优先策略', async () => {
+      const { tools } = await mcp.client.listTools();
+      const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+      expect(byName.get_outline.description).toContain('浅层目录');
+      expect(byName.get_outline.description).toContain('省略则默认全部展开');
+      expect(byName.get_node.description).toContain('view:"summary"');
+      expect(byName.get_node.description).toContain('默认 view:"full"');
+      expect(byName.validate_document.description).toContain('summaryOnly:true');
+      expect(byName.validate_document.description).toContain('发现问题或导出受阻');
     });
 
     it('export_document 的描述与 outputPath 参数说明：只能写到允许目录、只给文件名即可、savedTo 是实际路径', async () => {
