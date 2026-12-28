@@ -247,7 +247,10 @@ function renderExample(ctx: RenderContext, example: IRExample, bctx: BlockCtx): 
 function renderFigure(ctx: RenderContext, figure: IRFigure, bctx: BlockCtx): string {
   const image = ctx.resources.images[figure.id]
   const allocation = image ? ctx.allocateImage() : undefined
-  const rendered = renderFigureImage(ctx, figure, image, allocation)
+  const rendered = renderFigureImage(ctx, figure, image, {
+    ...allocation,
+    ...(bctx.maxWidthMm !== undefined ? { maxWidthMm: bctx.maxWidthMm } : {}),
+  })
   if (rendered.relatedPart) ctx.relatedParts.push(rendered.relatedPart)
   let out = rendered.xml
   const noteBctx = { ...withScope(bctx, figure.id), suppressLandscape: true } // 图注与图同节

@@ -31,6 +31,8 @@ export interface FigureImageOptions {
   mediaIndex?: number
   /** 版心最大宽度。默认按 orientation 使用 165 mm 或 252 mm。 */
   maxWidthMm?: number
+  /** 版心最大高度。默认按版面方向预留图题空间（竖排 218 mm、横排 131 mm）。 */
+  maxHeightMm?: number
 }
 
 export interface RenderedFigureImage {
@@ -49,6 +51,10 @@ const IMAGE_NAMESPACES =
 
 /** 五号字（10.5pt）单倍行高 1.2em = 12.6pt = 4.445mm，用于行内图 size:S/M/L 的 1/2/3 倍行高换算。 */
 const INLINE_IMAGE_LINE_HEIGHT_MM = 12.6 * (25.4 / 72)
+/** 竖排正文版心高 238 mm − 3 mm 图片段余量 − 16.51 mm 两行图题（保守取 218 mm）。 */
+export const PORTRAIT_FIGURE_MAX_HEIGHT_MM = 218
+/** 横排正文版心高 151 mm − 3 mm 图片段余量 − 16.51 mm 两行图题（保守取 131 mm）。 */
+export const LANDSCAPE_FIGURE_MAX_HEIGHT_MM = 131
 
 function extensionFor(contentType: DocxImage['contentType']): 'png' | 'jpg' | 'gif' {
   switch (contentType) {
@@ -76,6 +82,7 @@ function computeDrawingExtentEmu(
   dimensions?: { width?: IRMeasure; height?: IRMeasure },
   imageOnlyCell = false,
   mixedTableCell = false,
+  maxHeightMm?: number,
 ): { widthEmu: number; heightEmu: number } {
   const maxWidthEmu = mmToEmu(maxWidthMm)
   if (size === 'S' || size === 'M' || size === 'L') {
@@ -100,7 +107,11 @@ function computeDrawingExtentEmu(
   const width = specifiedWidth ?? (specifiedHeight ? specifiedHeight * image.widthPx / image.heightPx : naturalWidthEmu)
   const height = specifiedHeight ?? (specifiedWidth ? specifiedWidth * image.heightPx / image.widthPx : naturalHeightEmu)
   const allowedWidth = imageOnlyCell ? maxWidthEmu * IMAGE_ONLY_CELL_WIDTH_FRACTION : maxWidthEmu
-  const allowedHeight = imageOnlyCell ? mmToEmu(IMAGE_ONLY_CELL_MAX_HEIGHT_MM) : mixedTableCell ? mmToEmu(10.8 * 25.4 / 72) : Infinity
+  const allowedHeight = imageOnlyCell
+    ? mmToEmu(IMAGE_ONLY_CELL_MAX_HEIGHT_MM)
+    : mixedTableCell
+      ? mmToEmu(10.8 * 25.4 / 72)
+      : mmToEmu(maxHeightMm ?? (maxWidthMm > 165 ? LANDSCAPE_FIGURE_MAX_HEIGHT_MM : PORTRAIT_FIGURE_MAX_HEIGHT_MM))
   const scale = Math.min(1, allowedWidth / width, allowedHeight / height)
   return {
     widthEmu: Math.max(1, Math.round(width * scale)),
@@ -118,8 +129,9 @@ function drawingXml(
   dimensions?: { width?: IRMeasure; height?: IRMeasure },
   imageOnlyCell = false,
   mixedTableCell = false,
+  maxHeightMm?: number,
 ): string {
-  const { widthEmu, heightEmu } = computeDrawingExtentEmu(image, maxWidthMm, size, dimensions, imageOnlyCell, mixedTableCell)
+  const { widthEmu, heightEmu } = computeDrawingExtentEmu(image, maxWidthMm, size, dimensions, imageOnlyCell, mixedTableCell, maxHeightMm)
   const name = `Image ${mediaIndex}`
   const rid = escapeXmlAttr(relationshipId)
   const safeName = escapeXmlAttr(name)
@@ -166,14 +178,17 @@ export function renderFigureImage(
     throw new Error('renderFigureImage: 有效图片必须提供 relationshipId 与从 1 开始的 mediaIndex')
   }
 
-  const maxWidthMm = options.maxWidthMm ?? (figure.orientation === 'landscape' ? 252 : 165)
+  const isLandscape = figure.orientation === 'landscape' || (options.maxWidthMm !== undefined && options.maxWidthMm > 165)
+  const maxWidthMm = options.maxWidthMm ?? (isLandscape ? 252 : 165)
   if (!Number.isFinite(maxWidthMm) || maxWidthMm <= 0) throw new Error('renderFigureImage: maxWidthMm 必须为正数')
+  const maxHeightMm = options.maxHeightMm ?? (isLandscape ? LANDSCAPE_FIGURE_MAX_HEIGHT_MM : PORTRAIT_FIGURE_MAX_HEIGHT_MM)
+  if (!Number.isFinite(maxHeightMm) || maxHeightMm <= 0) throw new Error('renderFigureImage: maxHeightMm 必须为正数')
   const extension = extensionFor(image.contentType)
   const target = `word/media/image${mediaIndex}.${extension}`
   const alt = figure.caption.map((run) => run.text).join('')
   return {
     xml: emitParagraph(ctx, 'SesFigure', {
-      runsXml: `<w:r>${drawingXml(alt, image, relationshipId, mediaIndex, maxWidthMm, undefined, { width: figure.imageWidth, height: figure.imageHeight })}</w:r>`,
+      runsXml: `<w:r>${drawingXml(alt, image, relationshipId, mediaIndex, maxWidthMm, undefined, { width: figure.imageWidth, height: figure.imageHeight }, false, false, maxHeightMm)}</w:r>`,
     }),
     relatedPart: {
       id: relationshipId,
