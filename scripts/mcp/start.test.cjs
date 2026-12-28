@@ -73,7 +73,8 @@ function mockServer(t, appsEnabled = true) {
  test "$SES_NO_PAUSE" = 1
  echo log-only
  sleep 0.4
- printf '31a41dc6-baf9-40bc-833f-14a62f7037ac' > .ses-run/mcp-instance`,
+ printf '31a41dc6-baf9-40bc-833f-14a62f7037ac' > .ses-run/mcp-instance.tmp
+ mv .ses-run/mcp-instance.tmp .ses-run/mcp-instance`,
   );
   fs.writeFileSync(
     join(root, 'scripts/ses-windows.ps1'),
@@ -84,7 +85,8 @@ function mockServer(t, appsEnabled = true) {
  if ($env:SES_NO_SHORTCUT -ne "1") { Add-Content events shortcut -Encoding ASCII }
  Write-Output 'log-only'
  Start-Sleep -Milliseconds 400
- Set-Content .ses-run/mcp-instance '31a41dc6-baf9-40bc-833f-14a62f7037ac' -Encoding ASCII -NoNewline`,
+ Set-Content .ses-run/mcp-instance.tmp '31a41dc6-baf9-40bc-833f-14a62f7037ac' -Encoding ASCII -NoNewline
+ Move-Item -LiteralPath .ses-run/mcp-instance.tmp -Destination .ses-run/mcp-instance -ErrorAction Stop`,
   );
   fs.writeFileSync(
     join(root, 'mock.cjs'),
@@ -424,4 +426,112 @@ test('owner publication failure releases only the empty directory created by thi
   fs.writeFileSync(join(lock, 'unknown'), 'preserve');
   await assert.rejects(call(), { code: 'ses-timeout' });
   assert.equal(fs.readFileSync(join(lock, 'unknown'), 'utf8'), 'preserve');
+});
+
+test('upgrade lock keeps discovery available but rejects startup and writes without replay', async (t) => {
+  const root = mockServer(t);
+  const lock = join(root, '.ses-update/lock');
+  const client = host(t, root, { apps: '1' });
+  await client.read();
+  fs.mkdirSync(lock, { recursive: true });
+  client.send(1, 'tools/list');
+  assert.ok((await client.read()).result.tools.length);
+  client.send(2, 'resources/read', { uri: 'ui://ses/document-view' });
+  assert.deepEqual((await client.read()).result, snapshot.ui.shell);
+  const write = {
+    name: 'create_document',
+    arguments: { titleCn: '标准', standardType: 'national' },
+  };
+  for (const call of [write, { name: 'start_ses', arguments: {} }]) {
+    client.send(3, 'tools/call', call);
+    const reply = await client.read();
+    assert.equal(reply.result.isError, true);
+    const error = JSON.parse(reply.result.content[0].text);
+    assert.equal(error.code, 'ses-upgrading');
+    assert.match(error.message, /升级/);
+  }
+  assert.equal(fs.existsSync(join(root, 'events')), false);
+  fs.rmdirSync(lock);
+  fs.writeFileSync(
+    join(root, '.ses-run/mcp-instance'),
+    '31a41dc6-baf9-40bc-833f-14a62f7037ac',
+  );
+  client.send(4, 'tools/call', write);
+  assert.equal((await client.read()).result.structuredContent.id, 4);
+  await client.close();
+  assert.equal(fs.readFileSync(join(root, 'events'), 'utf8'), '4\n');
+});
+
+test('an upgrade that begins during the final probe prevents spawn', async (t) => {
+  const { createStarter } = require('./start.cjs');
+  const root = fixture(t);
+  let probes = 0;
+  const ensure = createStarter({
+    root,
+    probe: async () => {
+      if (++probes === 2)
+        fs.mkdirSync(join(root, '.ses-update/lock'), { recursive: true });
+      return 'offline';
+    },
+    launch: () => assert.fail('started during upgrade'),
+  });
+  await assert.rejects(ensure('portable', new AbortController().signal), {
+    code: 'ses-upgrading',
+  });
+  assert.equal(fs.existsSync(join(root, '.ses-run/mcp-start.lock')), false);
+});
+
+test('a new Windows process rechecks the upgrade lock before opening stdio', async (t) => {
+  const root = mockServer(t);
+  fs.mkdirSync(join(root, '.ses-update/lock'), { recursive: true });
+  // Simulate the gap between cmd checking the lock and Node loading the entry.
+  const child = spawn(
+    process.execPath,
+    [
+      '-e',
+      "Object.defineProperty(process, 'platform', {value: 'win32'}); require('./scripts/ses-mcp.cjs');",
+    ],
+    { cwd: root, timeout: 3000 },
+  );
+  t.after(() => child.kill());
+  let out = '',
+    err = '';
+  child.stdout.on('data', (chunk) => (out += chunk));
+  child.stderr.on('data', (chunk) => (err += chunk));
+  assert.deepEqual(await once(child, 'close'), [1, null]);
+  assert.equal(out, '');
+  assert.match(err, /升级/);
+});
+
+test('a pending-delete peer lock blocks launch until a fresh probe', async (t) => {
+  const { createStarter } = require('./start.cjs');
+  for (const method of ['mkdirSync', 'lstatSync', 'readdirSync']) {
+    for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+      const root = fixture(t);
+      const lock = join(root, '.ses-run/mcp-start.lock');
+      if (method === 'readdirSync') fs.mkdirSync(lock);
+      let ready = false;
+      const original = fs[method];
+      const mock = t.mock.method(fs, method, (file, ...args) => {
+        if (file === lock) throw Object.assign(Error(), { code });
+        return original(file, ...args);
+      });
+      const ensure = createStarter({
+        root,
+        probe: async () => (ready ? 'ready' : 'offline'),
+        sleep: async () => {
+          assert.equal(ready, false);
+          mock.mock.restore();
+          if (method === 'readdirSync') fs.rmdirSync(lock);
+          ready = true;
+        },
+        launch: () =>
+          assert.fail('must not start while a peer lock is inaccessible'),
+      });
+      assert.deepEqual(await ensure('portable', new AbortController().signal), {
+        started: false,
+      });
+      assert.equal(ready, true);
+    }
+  }
 });

@@ -16,6 +16,8 @@ output="$(cd -- "$1" && pwd -P)"
 cd -- "$(dirname -- "$0")/.."
 export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 PUPPETEER_SKIP_DOWNLOAD=1
 pnpm install --frozen-lockfile
+node scripts/mcp/build-shell.mjs --check
+pnpm --filter @ses/server test --runInBand --runTestsByPath src/mcp/view-snapshot.spec.ts
 pnpm build
 store="$(pnpm store path --silent)"
 pnpm --filter @ses/server --config.inject-workspace-packages=true --config.node-linker=hoisted \

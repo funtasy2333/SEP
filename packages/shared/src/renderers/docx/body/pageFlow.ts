@@ -177,6 +177,7 @@ interface ParagraphMeasure {
   atomic: boolean
   ids: number[]
   hasInlineImage?: boolean
+  isFigure?: boolean
 }
 
 /** 表前预算。`positionUnknown` 时调用方不得再按估算拆表，应整表交给 Word 自然分页（不写强制分页）。 */
@@ -243,44 +244,89 @@ export function createPageFlow(): PageFlow {
   }
   // Defer a keepNext chain until its following paragraph is known. Measurements queried
   // mid-chain are projected without consuming it, so the next paragraph can still relocate it.
-  function flushPending(): void {
-    if (pending.length === 0) return
-    const chain = pending; pending = []
+  const measureChainHeight = (items: readonly ParagraphMeasure[], startAfter: number): number => {
+    let after = startAfter
+    let height = 0
+    for (const paragraph of items) {
+      height += Math.max(0, paragraph.before - after) + paragraph.contentHeight + paragraph.after
+      after = paragraph.after
+    }
+    return height
+  }
+  const measureReserve = (items: readonly ParagraphMeasure[], fresh: boolean): number => {
+    const ids = [...new Set(items.flatMap(paragraph => paragraph.ids))]
+    const added = fresh ? ids : ids.filter(id => !footnotes.has(id))
+    return added.reduce((sum, id) => sum + (definitionHeights.get(id) ?? 8), 0) +
+      (added.length > 0 && (fresh || footnotes.size === 0) ? 6 : 0)
+  }
+  function flushChain(chain: ParagraphMeasure[]): void {
+    if (chain.length === 0) return
     const ids = [...new Set(chain.flatMap(paragraph => paragraph.ids))]
-    const totalHeight = () => {
-      let after = previousAfter
-      let height = 0
-      for (const paragraph of chain) {
-        height += Math.max(0, paragraph.before - after) + paragraph.contentHeight + paragraph.after
-        after = paragraph.after
-      }
-      return height
-    }
-    const reserveHeight = () => {
-      const newIds = ids.filter(id => !footnotes.has(id))
-      return newIds.reduce((sum, id) => sum + (definitionHeights.get(id) ?? 8), 0) +
-        (newIds.length > 0 && footnotes.size === 0 ? 6 : 0)
-    }
     const wasKnown = known
-    let height = totalHeight()
-    let reserve = reserveHeight()
+    let height = measureChainHeight(chain, previousAfter)
+    let reserve = measureReserve(chain, false)
     const atomic = chain.length > 1 || chain.some(paragraph => paragraph.atomic)
     const terminal = chain[chain.length - 1]!
+    const freshHeight = measureChainHeight(chain, 0)
+    const freshReserve = measureReserve(chain, true)
+    // Heading(s) + figure + caption can exceed a single page even when each half fits.
+    // Word breaks the impossible keepNext chain before the figure rather than shrinking it.
+    if (chain.length > 1 && freshHeight + freshReserve > capacity()) {
+      const figureIdx = chain.findIndex((paragraph, idx) => idx > 0 && paragraph.isFigure)
+      if (figureIdx > 0) {
+        const head = chain.slice(0, figureIdx)
+        const tail = chain.slice(figureIdx)
+        if (measureChainHeight(head, 0) + measureReserve(head, true) <= capacity() &&
+            measureChainHeight(tail, 0) + measureReserve(tail, true) <= capacity()) {
+          flushChain(head)
+          if (!wasKnown || !known) {
+            known = false
+            previousAfter = terminal.after
+            return
+          }
+          nextPage()
+          flushChain(tail)
+          return
+        }
+      }
+    }
     // keepNext does not imply keepLines for any member of the chain. A heading
     // or body paragraph can split while its end remains with the next paragraph.
-    // Do not infer the final page by moving a chain containing such a paragraph.
-    // Chains made only of single-line or explicitly atomic members still relocate.
-    if (height + reserve > remaining() &&
-        ((chain.length > 1 && chain.some(canSplit)) || (!atomic && (ids.length > 0 || chain.some(paragraph => paragraph.hasInlineImage))))) {
-      known = false
-      previousAfter = terminal.after
-      return
+    // Do not infer the final page by moving a chain containing such a paragraph,
+    // unless its indivisible prefix (plus the first line of the splittable tail)
+    // already overflows the remaining page height and the whole chain fits a fresh page.
+    if (height + reserve > remaining()) {
+      const hasSplit = chain.length > 1 && chain.some(canSplit)
+      if (hasSplit) {
+        const firstSplitIdx = chain.findIndex(canSplit)
+        let prefixRelocates = false
+        if (firstSplitIdx > 0) {
+          const prefix = chain.slice(0, firstSplitIdx)
+          const prefixHeight = measureChainHeight(prefix, previousAfter)
+          const prefixReserve = measureReserve(prefix, false)
+          const prefixAfter = prefix[prefix.length - 1]!.after
+          const splitPara = chain[firstSplitIdx]!
+          const splitFirstLine = splitPara.hasInlineImage
+            ? 0
+            : Math.max(0, splitPara.before - prefixAfter) + splitPara.contentHeight / splitPara.lineCount
+          prefixRelocates = prefixHeight + prefixReserve + splitFirstLine > remaining() &&
+            freshHeight + freshReserve <= capacity()
+        }
+        if (!prefixRelocates) {
+          known = false
+          previousAfter = terminal.after
+          return
+        }
+      } else if (!atomic && (ids.length > 0 || chain.some(paragraph => paragraph.hasInlineImage))) {
+        known = false
+        previousAfter = terminal.after
+        return
+      }
     }
-    const freshHeight = height + Math.min(previousAfter, chain[0]!.before)
-    const freshReserve = ids.length > 0 ? 6 + ids.reduce((sum, id) => sum + (definitionHeights.get(id) ?? 8), 0) : 0
     if (atomic && height + reserve > remaining() && freshHeight + freshReserve <= capacity()) {
       nextPage()
-      height = totalHeight(); reserve = reserveHeight()
+      height = measureChainHeight(chain, previousAfter)
+      reserve = measureReserve(chain, false)
     }
     footnoteHeight += reserve
     for (const id of ids) footnotes.add(id)
@@ -288,7 +334,12 @@ export function createPageFlow(): PageFlow {
     advance(height, atomic)
     // Oversized chains and previously unknown positions cannot be inferred from natural wrapping.
     known = wasKnown && fitsPage
-    previousAfter = chain[chain.length - 1]!.after
+    previousAfter = terminal.after
+  }
+  function flushPending(): void {
+    if (pending.length === 0) return
+    const chain = pending; pending = []
+    flushChain(chain)
   }
   function projectedRemaining(): number | undefined {
     if (!active || !known) return undefined
@@ -405,6 +456,7 @@ export function createPageFlow(): PageFlow {
         lineCount,
         before, after, ids,
         atomic: spec.keepLines === true || imageHeight > 0,
+        ...(styleId === 'SesFigure' ? { isFigure: true } : {}),
       })
       if (!spec.keepNext) { flushPending(); return false }
       return true

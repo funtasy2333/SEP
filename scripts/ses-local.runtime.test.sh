@@ -8,6 +8,22 @@ if grep -q 'launchctl submit' "$ROOT/scripts/ses-local.sh"; then
   exit 1
 fi
 
+# Run the version guards in a disposable source tree as well.
+fixture="$(mktemp -d)"
+trap 'rm -rf "$fixture"' EXIT
+mkdir -p "$fixture/scripts" "$fixture/node_modules"
+cp "$ROOT/scripts/ses-local.sh" "$fixture/scripts/"
+cp "$ROOT/ses-mcp.command" "$fixture/"
+mkdir "$fixture/.ses-runtime"
+cat > "$fixture/.ses-runtime/node" <<'SH'
+#!/bin/bash
+[ "$#" = 1 ] && [ "$1" = "$EXPECTED_ENTRY" ]
+SH
+chmod +x "$fixture/.ses-runtime/node"
+EXPECTED_ENTRY="$(cd "$fixture" && pwd -P)/scripts/ses-mcp.cjs" "$fixture/ses-mcp.command" ignored
+rm "$fixture/.ses-runtime/node"
+rmdir "$fixture/.ses-runtime"
+
 node() {
   if [ "$1" = --version ]; then
     printf '%s\n' "$SES_TEST_NODE_VERSION"
@@ -68,7 +84,7 @@ export -f node pnpm lsof launchctl
 check() {
   local output status=0
   output="$(SES_TEST_NODE_VERSION="$1" SES_TEST_PNPM_VERSION="$2" \
-    /bin/bash "$ROOT/scripts/ses-local.sh" start 2>&1)" || status=$?
+    /bin/bash "$fixture/scripts/ses-local.sh" start 2>&1)" || status=$?
   if [ "$status" = 0 ] || [[ "$output" != *"$3"* ]] ||
      [[ "$output" == *UNEXPECTED_* ]]; then
     printf 'FAIL: Node=%s pnpm=%s exit=%s\n%s\n' "$1" "$2" "$status" "$output"
@@ -88,11 +104,6 @@ check v22.0.0 10.33.0 '端口 3000 被其他进程'
 check v24.24.0 10.33.0 '端口 3000 被其他进程'
 check invalid 10.33.0 'Node.js 版本不符合要求'
 check v22.22.3 invalid 'pnpm 版本不符合要求'
-
-fixture="$(mktemp -d)"
-trap 'rm -rf "$fixture"' EXIT
-mkdir -p "$fixture/scripts" "$fixture/node_modules"
-cp "$ROOT/scripts/ses-local.sh" "$fixture/scripts/"
 
 check_install() {
   local output status=0

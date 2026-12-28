@@ -44,6 +44,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check inline MCP shell and native launcher tests
+        run: |
+          node scripts/mcp/build-shell.mjs --check
+          node --test scripts/mcp/*.test.cjs
       - name: Typecheck shared
         run: pnpm --filter @ses/shared exec tsc --noEmit -p .
       - name: Typecheck io
@@ -68,7 +72,7 @@ jobs:
         env:
           REQUIRE_XML_VALIDATION: '1'
         run: pnpm --filter @ses/client exec vitest run
-      - name: Test server
+      - name: Test server including live HTTP vs offline MCP snapshot
         env:
           REQUIRE_XML_VALIDATION: '1'
         run: pnpm --filter @ses/server test

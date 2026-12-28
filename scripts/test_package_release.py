@@ -59,6 +59,14 @@ class Packages(unittest.TestCase):
                 info = json.loads(z.read('SES/ses-build.json'))
                 self.assertEqual(info['runtime'], 'windows-x64')
 
+    def test_windows_mcp_checks_upgrade_lock_before_resolving_node(self):
+        raw = (ROOT / 'ses-mcp.cmd').read_bytes()
+        self.assertNotIn(b'\n', raw.replace(b'\r\n', b''))
+        guard = raw.split(b'set "SES_NODE=', 1)[0]
+        self.assertIn(b'if exist "%~dp0.ses-update\\lock"', guard)
+        self.assertIn(b'exit /b 1', guard)
+        self.assertIn(b'>&2', guard)
+
     def test_runtime_archives(self):
         spec = importlib.util.spec_from_file_location('package_release', ROOT / 'scripts/package-release.py')
         self.assertTrue(Path(spec.origin).exists(), 'release packager is missing')
@@ -77,6 +85,11 @@ class Packages(unittest.TestCase):
                     self.assertFalse(any(n.startswith(('docs/', 'spike/', '.git/', 'output/')) for n in names))
                     self.assertFalse(any('node_modules/' in n or n.endswith(('.db', '.spec.ts', '.test.ts')) for n in names))
                     self.assertFalse(any('/__tests__/' in n or '/__fixtures__/' in n for n in names))
+                    entry = 'ses-mcp.command' if platform == 'macos' else 'ses-mcp.cmd'
+                    self.assertIn(entry, names)
+                    self.assertIn('packages/server/src/mcp/generated/view-shell.ts', names)
+                    self.assertEqual({name for name in names if name.startswith('scripts/mcp/')},
+                                     {'scripts/mcp/' + name for name in ('discovery.cjs', 'start.cjs', 'upstream.cjs', 'snapshot.json')})
                     self.assertIn('scripts/apply-update.cjs', names)
                     self.assertIn('ses-build.json', names)
                     self.assertIn('使用说明.md', names)

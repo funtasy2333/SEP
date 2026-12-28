@@ -2,8 +2,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { mkdtempSync, writeFileSync, rmSync } = require('node:fs');
-const { join } = require('node:path');
+const {
+  mkdirSync,
+  mkdtempSync,
+  rmdirSync,
+  writeFileSync,
+  rmSync,
+} = require('node:fs');
+const { dirname, join } = require('node:path');
 const { tmpdir } = require('node:os');
 const snapshot = require('./snapshot.json');
 
@@ -331,5 +337,44 @@ test('an explicit loopback URL requires that exact editor listener', async (t) =
     assert.equal(f.requests.length, 0);
     listening = editorFamily === 4 ? '127.0.0.1' : '[::1]';
     assert.equal(await f.probeInstance(), 'ready');
+  }
+});
+
+test('an upgrade blocks a write after handshake and before retrying an expired session', async (t) => {
+  const { createUpstream } = require('./upstream.cjs');
+  for (const phase of ['ack', 'expired']) {
+    const stub = fake(t, (_, __, ok) =>
+      phase === 'expired' && stub.count('create_document') === 1
+        ? expired()
+        : ok(),
+    );
+    const root = dirname(stub.file);
+    const lock = join(root, '.ses-update/lock');
+    const session = createUpstream(hello, {
+      root,
+      file: stub.file,
+      http: async (url, opts) => {
+        const response = await stub.http(url, opts);
+        if (
+          (phase === 'ack' && response.status === 202 && opts.body) ||
+          (phase === 'expired' && response.status === 404)
+        )
+          mkdirSync(lock, { recursive: true });
+        return response;
+      },
+    });
+    const reply = await session.forward(call(1));
+    assert.equal(reply.result.isError, true);
+    assert.equal(
+      JSON.parse(reply.result.content[0].text).code,
+      'ses-upgrading',
+    );
+    assert.equal(stub.count('initialize'), 1);
+    assert.equal(stub.count('create_document'), phase === 'ack' ? 0 : 1);
+    rmdirSync(lock);
+    assert.equal((await session.forward(call(2))).id, 2);
+    assert.equal(stub.count('create_document'), phase === 'ack' ? 1 : 2);
+    assert.equal(stub.requests.at(-1).body.id, 2);
+    await session.close();
   }
 });

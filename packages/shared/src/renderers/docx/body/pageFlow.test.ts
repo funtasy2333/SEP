@@ -309,4 +309,67 @@ describe('复审：同页链与有效列项缩进', () => {
     portrait.recordParagraph('SesPara', run('引导文字'), false)
     expect(portrait.availableMm!).toBeGreaterThan(200)
   })
+
+  it('图后接两行图题且旧页放不下图片时，整组移至新页并保持页位置已知', () => {
+    const tallImage = '<w:drawing><wp:extent cx="3600000" cy="3600000"/></w:drawing>' // 100 mm
+    const twoLineCaption = run('长图题'.repeat(30))
+    const near = createPageFlow(); near.startSection(); near.placeTable([158], false) // remaining = 80 mm < 100 mm
+    near.recordParagraph('SesFigure', tallImage, false)
+    near.recordParagraph('SesFigCap', twoLineCaption, true)
+    near.recordParagraph('SesPara', run('图后正文'), false)
+
+    const fresh = createPageFlow(); fresh.startSection()
+    fresh.recordParagraph('SesFigure', tallImage, false)
+    fresh.recordParagraph('SesFigCap', twoLineCaption, true)
+    fresh.recordParagraph('SesPara', run('图后正文'), false)
+
+    expect(near.availableMm).toBeCloseTo(fresh.availableMm!, 6)
+    expect(near.beforeTable().positionUnknown).toBe(false)
+  })
+
+  it('图后接两行图注且旧页放不下图片时，整组移至新页并保持页位置已知', () => {
+    const tallImage = '<w:drawing><wp:extent cx="3600000" cy="3600000"/></w:drawing>' // 100 mm
+    const twoLineNote = run('图注内容'.repeat(30))
+    const near = createPageFlow(); near.startSection(); near.placeTable([158], false) // remaining = 80 mm < 100 mm
+    near.recordParagraph('SesFigure', tallImage, false)
+    near.recordParagraph('SesNote', twoLineNote, false)
+
+    const fresh = createPageFlow(); fresh.startSection()
+    fresh.recordParagraph('SesFigure', tallImage, false)
+    fresh.recordParagraph('SesNote', twoLineNote, false)
+
+    expect(near.availableMm).toBeCloseTo(fresh.availableMm!, 6)
+    expect(near.beforeTable().positionUnknown).toBe(false)
+  })
+
+  it('附录标题链与大图合计超出一页时，在图前断开并将图与图题置于下一页且保持位置已知', () => {
+    const tallImage = '<w:drawing><wp:extent cx="3600000" cy="7740000"/></w:drawing>' // 215 mm
+    const flow = createPageFlow(); flow.startSection()
+    flow.recordParagraph('SesAppendix', run('附录A'), true)
+    flow.recordParagraph('SesAppendixKind', run('（资料性）'), false)
+    flow.recordParagraph('SesAppendixTitle', run('流程图'), false)
+    flow.recordParagraph('SesFigure', tallImage, false)
+    flow.recordParagraph('SesAppFigCap', run('流程图题'), true)
+    flow.recordParagraph('SesPara', run('图后正文'), false)
+
+    const fresh = createPageFlow(); fresh.startSection()
+    fresh.recordParagraph('SesFigure', tallImage, false)
+    fresh.recordParagraph('SesAppFigCap', run('流程图题'), true)
+    fresh.recordParagraph('SesPara', run('图后正文'), false)
+
+    expect(flow.availableMm).toBeCloseTo(fresh.availableMm!, 6)
+    expect(flow.beforeTable().positionUnknown).toBe(false)
+
+    // 前置页位置已经未知时，图前断链不能把 known 误恢复为 true。
+    const unknown = createPageFlow(); unknown.startSection()
+    unknown.recordParagraph('SesFormula', '<m:oMath/>', false)
+    unknown.recordParagraph('SesAppendix', run('附录A'), true)
+    unknown.recordParagraph('SesAppendixKind', run('（资料性）'), false)
+    unknown.recordParagraph('SesAppendixTitle', run('流程图'), false)
+    unknown.recordParagraph('SesFigure', tallImage, false)
+    unknown.recordParagraph('SesAppFigCap', run('流程图题'), true)
+    unknown.recordParagraph('SesPara', run('图后正文'), false)
+    expect(unknown.availableMm).toBeUndefined()
+    expect(unknown.beforeTable().positionUnknown).toBe(true)
+  })
 })

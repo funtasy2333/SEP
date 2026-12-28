@@ -45,7 +45,7 @@ describe('renderFigureImage', () => {
 
   it('横排图按 252 mm 上限缩放，并将 JPEG 关系指向 jpg 媒体', () => {
     const image: DocxImage = {
-      base64: 'aGVsbG8=', contentType: 'image/jpeg', widthPx: 1600, heightPx: 900,
+      base64: 'aGVsbG8=', contentType: 'image/jpeg', widthPx: 2400, heightPx: 900,
     }
     const result = renderFigureImage(createRenderContext({}), figure('landscape'), image, {
       relationshipId: 'rId8', mediaIndex: 4,
@@ -54,10 +54,40 @@ describe('renderFigureImage', () => {
       .find((child) => child.kind === 'element' && child.name === 'w:drawing')
     if (drawing?.kind !== 'element') throw new Error('expected w:drawing')
     expect(findChild(findChild(drawing, 'wp:inline')!, 'wp:extent')?.attrs).toEqual({
-      cx: '9072000', cy: '5103000',
+      cx: '9072000', cy: '3402000',
     })
     expect(result.relatedPart?.target).toBe('word/media/image4.jpg')
     expect(result.xml).toContain('r:embed="rId8"')
+  })
+
+  it('竖排高图按 218 mm 高度上限等比缩放，避免图与图题超出单页版心', () => {
+    const image: DocxImage = {
+      base64: 'aGVsbG8=', contentType: 'image/png', widthPx: 800, heightPx: 1200,
+    }
+    const result = renderFigureImage(createRenderContext({}), figure('portrait'), image, {
+      relationshipId: 'rId9', mediaIndex: 5,
+    })
+    const drawing = findChild(findChild(root(result.xml), 'w:p')!, 'w:r')!.children
+      .find((child) => child.kind === 'element' && child.name === 'w:drawing')
+    if (drawing?.kind !== 'element') throw new Error('expected w:drawing')
+    expect(findChild(findChild(drawing, 'wp:inline')!, 'wp:extent')?.attrs).toEqual({
+      cx: '5232000', cy: '7848000',
+    })
+  })
+
+  it('横排 16:9 图按 131 mm 高度上限等比缩放，避免图与图题超出横排单页版心', () => {
+    const image: DocxImage = {
+      base64: 'aGVsbG8=', contentType: 'image/jpeg', widthPx: 1600, heightPx: 900,
+    }
+    const result = renderFigureImage(createRenderContext({}), figure('landscape'), image, {
+      relationshipId: 'rId10', mediaIndex: 6,
+    })
+    const drawing = findChild(findChild(root(result.xml), 'w:p')!, 'w:r')!.children
+      .find((child) => child.kind === 'element' && child.name === 'w:drawing')
+    if (drawing?.kind !== 'element') throw new Error('expected w:drawing')
+    expect(findChild(findChild(drawing, 'wp:inline')!, 'wp:extent')?.attrs).toEqual({
+      cx: '8384000', cy: '4716000',
+    })
   })
 
   it('可将图片关系、二进制部件与 Content Types 一起装入 DOCX 包', () => {

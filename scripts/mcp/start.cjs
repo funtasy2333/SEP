@@ -4,7 +4,7 @@ const { join, resolve, win32 } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const { probeInstance } = require('./upstream.cjs');
+const { checkUpgrade, probeInstance } = require('./upstream.cjs');
 
 const base = resolve(__dirname, '../..');
 const mode = fs.existsSync(
@@ -45,6 +45,7 @@ function launch(root) {
   const [file, args] = command(process.platform);
   const log = fs.openSync(join(root, '.ses-run/mcp-start.log'), 'a');
   try {
+    checkUpgrade(root);
     const child = spawn(file, args, {
       cwd: root,
       detached: process.platform !== 'win32',
@@ -91,12 +92,27 @@ function release(lock, owner) {
     if (e.code !== 'ENOENT') throw e;
   }
 }
+// A peer may have removed its lock while Windows still has a directory
+// handle open. Keep waiting within the existing deadline, never assume ownership.
+function lockBusy(error) {
+  return ['EPERM', 'EACCES', 'EBUSY'].includes(error.code);
+}
+function peerLock(lock) {
+  try {
+    fs.lstatSync(lock);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    if (lockBusy(error)) return true;
+    throw error;
+  }
+}
 function reap(lock) {
   let files;
   try {
     files = fs.readdirSync(lock);
   } catch (err) {
-    if (err.code === 'ENOENT') return;
+    if (err.code === 'ENOENT' || lockBusy(err)) return;
     throw err;
   }
   const match =
@@ -114,6 +130,7 @@ function acquire(lock) {
   try {
     fs.mkdirSync(lock);
   } catch (e) {
+    if (lockBusy(e)) return;
     if (e.code !== 'EEXIST') throw e;
     reap(lock);
     return;
@@ -158,12 +175,14 @@ function createStarter({
       while (true) {
         signal.throwIfAborted();
         if (now() >= end || timer.aborted) fail('ses-timeout');
+        checkUpgrade(root);
         const state = await probe(active);
+        checkUpgrade(root);
         signal.throwIfAborted();
         if (now() >= end || timer.aborted) fail('ses-timeout');
         if (state === 'incompatible') fail('ses-incompatible');
         const manual = manualStart(run);
-        const peer = !unlock && fs.existsSync(lock);
+        const peer = !unlock && peerLock(lock);
         if (peer) reap(lock);
         // A launcher may still roll back both servers after the ports become ready.
         if (!manual && !peer) {
@@ -197,6 +216,7 @@ function createStarter({
   }
   return async function ensureReady(mode, signal) {
     signal.throwIfAborted();
+    checkUpgrade(root);
     if (!pending || pending.controller.signal.aborted) {
       const controller = new AbortController();
       const job = { controller, waiters: 0, claimed: false };

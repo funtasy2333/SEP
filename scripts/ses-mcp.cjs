@@ -38,7 +38,22 @@ const {
 } = require('./mcp/discovery.cjs');
 const snapshot = require('./mcp/snapshot.json');
 
-const { createUpstream, permitted } = require('./mcp/upstream.cjs');
+const {
+  checkUpgrade,
+  createUpstream,
+  failure,
+  permitted,
+} = require('./mcp/upstream.cjs');
+// The installer can acquire its lock between the .cmd check and process
+// creation. A new Windows stdio reader would pin node.exe during rollback.
+if (process.platform === 'win32') {
+  try {
+    checkUpgrade();
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}
 const pending = new Map();
 let upstream;
 let local = false;
@@ -49,10 +64,13 @@ async function dispatch(message, tool, signal) {
   let started = false;
   const notice = '已自动在后台启动 SES';
   if (!passive) {
-    const { ensureReady, mode } = require('./mcp/start.cjs');
     try {
+      checkUpgrade();
+      const { ensureReady, mode } = require('./mcp/start.cjs');
       ({ started } = await ensureReady(mode, signal));
+      checkUpgrade();
     } catch (e) {
+      if (e.code === 'ses-upgrading') return failure(message, e.code);
       const hints = {
         'ses-foreign': '请检查 3000、5173 端口及本目录的 SES 实例。',
         'ses-incompatible': 'SES 与快照不兼容，请更新同一目录的 SES。',
