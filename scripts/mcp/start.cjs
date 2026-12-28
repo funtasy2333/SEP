@@ -92,12 +92,27 @@ function release(lock, owner) {
     if (e.code !== 'ENOENT') throw e;
   }
 }
+// A peer may have removed its lock while Windows still has a directory
+// handle open. Keep waiting within the existing deadline, never assume ownership.
+function lockBusy(error) {
+  return ['EPERM', 'EACCES', 'EBUSY'].includes(error.code);
+}
+function peerLock(lock) {
+  try {
+    fs.lstatSync(lock);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    if (lockBusy(error)) return true;
+    throw error;
+  }
+}
 function reap(lock) {
   let files;
   try {
     files = fs.readdirSync(lock);
   } catch (err) {
-    if (err.code === 'ENOENT') return;
+    if (err.code === 'ENOENT' || lockBusy(err)) return;
     throw err;
   }
   const match =
@@ -115,6 +130,7 @@ function acquire(lock) {
   try {
     fs.mkdirSync(lock);
   } catch (e) {
+    if (lockBusy(e)) return;
     if (e.code !== 'EEXIST') throw e;
     reap(lock);
     return;
@@ -166,7 +182,7 @@ function createStarter({
         if (now() >= end || timer.aborted) fail('ses-timeout');
         if (state === 'incompatible') fail('ses-incompatible');
         const manual = manualStart(run);
-        const peer = !unlock && fs.existsSync(lock);
+        const peer = !unlock && peerLock(lock);
         if (peer) reap(lock);
         // A launcher may still roll back both servers after the ports become ready.
         if (!manual && !peer) {

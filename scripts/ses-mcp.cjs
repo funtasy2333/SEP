@@ -44,6 +44,16 @@ const {
   failure,
   permitted,
 } = require('./mcp/upstream.cjs');
+// The installer can acquire its lock between the .cmd check and process
+// creation. A new Windows stdio reader would pin node.exe during rollback.
+if (process.platform === 'win32') {
+  try {
+    checkUpgrade();
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}
 const pending = new Map();
 let upstream;
 let local = false;

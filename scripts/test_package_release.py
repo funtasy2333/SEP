@@ -59,6 +59,14 @@ class Packages(unittest.TestCase):
                 info = json.loads(z.read('SES/ses-build.json'))
                 self.assertEqual(info['runtime'], 'windows-x64')
 
+    def test_windows_mcp_checks_upgrade_lock_before_resolving_node(self):
+        raw = (ROOT / 'ses-mcp.cmd').read_bytes()
+        self.assertNotIn(b'\n', raw.replace(b'\r\n', b''))
+        guard = raw.split(b'set "SES_NODE=', 1)[0]
+        self.assertIn(b'if exist "%~dp0.ses-update\\lock"', guard)
+        self.assertIn(b'exit /b 1', guard)
+        self.assertIn(b'>&2', guard)
+
     def test_runtime_archives(self):
         spec = importlib.util.spec_from_file_location('package_release', ROOT / 'scripts/package-release.py')
         self.assertTrue(Path(spec.origin).exists(), 'release packager is missing')
