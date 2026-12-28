@@ -331,8 +331,28 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
         res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify(body) }] } }));
       };
       if (!doc) return replyErr({ status: 404, code: 'document-not-found', message: '文档不存在' });
+      if (name === 'get_document_metadata') {
+        return replyOk({
+          documentId: doc.id,
+          revision: doc.revision,
+          archivedAt: doc.archivedAt ?? null,
+          title: `文档 ${doc.id}`,
+          stage: 'WD',
+          meta: {},
+        });
+      }
       if (name === 'get_outline') {
-        return replyOk({ revision: doc.revision, outline: { body: [{ nodeId: `ch-${doc.id}`, title: doc.content }] } });
+        if (doc.needsNodeIdRepair && args.readOnly !== true) {
+          doc.revision += 1;
+          doc.needsNodeIdRepair = false;
+        }
+        return replyOk({
+          revision: doc.revision,
+          outline: {
+            body: [{ nodeId: doc.needsNodeIdRepair ? `preview-${doc.id}-${doc.revision}-1` : `ch-${doc.id}`, title: doc.content }],
+          },
+          ...(doc.needsNodeIdRepair && args.readOnly === true ? { nodeIdsRepaired: true } : {}),
+        });
       }
       if (name === 'validate_document') {
         return replyOk({ revision: doc.revision, problemSummary: { total: 0, error: 0, warning: 0, info: 0 }, exports: { docx: { ok: true } } });
@@ -474,6 +494,122 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
     assert.ok(fs.existsSync(s2.outputPath));
     assert.ok(JSON.parse(fs.readFileSync(s1.outputPath, 'utf8')).outline.body[0].title.startsWith('AAA'));
     assert.ok(JSON.parse(fs.readFileSync(s2.outputPath, 'utf8')).outline.body[0].title.startsWith('DDD'));
+
+    // 9. apply --dry-run on non-archived doc needing nodeId repair -> must NOT mutate revision or persist repair
+    docs.set(5, { id: 5, revision: 0, content: 'E', applyCount: 0, needsNodeIdRepair: true });
+    const repairManifest = path.join(tmp, 'dry-run-repair.json');
+    fs.writeFileSync(repairManifest, JSON.stringify([
+      { id: 'repair-5', documentId: 5, baseRevision: 0, operations: [{ op: 'insert', parent: 'ch-5', position: 'end', content: ['e'] }] },
+    ]), 'utf8');
+    const repairDryRes = await runCli(['apply', '--manifest', repairManifest, '--url', url, '--dry-run']);
+    assert.equal(repairDryRes.code, 0);
+    const repairDryReport = JSON.parse(repairDryRes.stdout);
+    assert.equal(repairDryReport.counts.wouldApply, 1);
+    assert.equal(repairDryReport.counts.conflict, 0);
+    assert.equal(repairDryReport.items[0].actualRevision, 0);
+    assert.equal(repairDryReport.items[0].nodeIdsRepairRequired, true);
+    assert.equal(docs.get(5).revision, 0);
+    assert.equal(docs.get(5).needsNodeIdRepair, true);
+
+    // 10. apply --dry-run on archived doc -> conflict (read-only, zero mutations)
+    docs.set(6, { id: 6, revision: 3, content: 'F', applyCount: 0, archivedAt: '2026-01-01T00:00:00.000Z' });
+    const archivedManifest = path.join(tmp, 'dry-run-archived.json');
+    fs.writeFileSync(archivedManifest, JSON.stringify([
+      { id: 'arch-6', documentId: 6, baseRevision: 3, operations: [{ op: 'insert', parent: 'ch-6', position: 'end', content: ['f'] }] },
+    ]), 'utf8');
+    const archivedDryRes = await runCli(['apply', '--manifest', archivedManifest, '--url', url, '--dry-run']);
+    assert.equal(archivedDryRes.code, 1);
+    const archivedDryReport = JSON.parse(archivedDryRes.stdout);
+    assert.equal(archivedDryReport.counts.conflict, 1);
+    assert.ok(archivedDryReport.items[0].reason.includes('归档'));
+    assert.equal(docs.get(6).revision, 3);
+  } finally {
+    server.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ses-batch: apply --dry-run falls back to validate_document on legacy server rejecting readOnly (never mutating get_outline)', async () => {
+  const tmp = makeTempDir('ses-batch-legacy-');
+  const doc = { id: 1, revision: 0, needsNodeIdRepair: true };
+  let mutatingOutlineCalls = 0;
+  let validateCalls = 0;
+
+  const server = http.createServer((req, res) => {
+    if (req.method === 'DELETE') {
+      res.writeHead(200).end('{}');
+      return;
+    }
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const msg = JSON.parse(raw);
+      if (msg.method === 'initialize') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-legacy' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18', serverInfo: { name: 'ses', version: '0.4.1' }, capabilities: { tools: {} } } }));
+        return;
+      }
+      if (msg.method === 'notifications/initialized') {
+        res.writeHead(202).end();
+        return;
+      }
+      const { name, arguments: args } = msg.params;
+      const replyOk = (body) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body } }));
+      };
+      const replyErr = (body) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify(body) }] } }));
+      };
+      if (name === 'get_document_metadata') {
+        return replyOk({ documentId: doc.id, revision: doc.revision, archivedAt: null, title: '旧版文档', stage: 'WD', meta: {} });
+      }
+      if (name === 'get_outline') {
+        if (args.readOnly === true) {
+          return replyErr({ status: 400, code: 'bad-request', message: '不认识的参数：readOnly' });
+        }
+        mutatingOutlineCalls += 1;
+        doc.revision += 1;
+        return replyOk({ revision: doc.revision, outline: { body: [] } });
+      }
+      if (name === 'validate_document') {
+        validateCalls += 1;
+        return replyOk({
+          revision: doc.revision,
+          problems: [{ code: 'missing-id', message: '节点缺失 nodeId' }],
+          exports: { docx: { ok: true } },
+        });
+      }
+      replyErr({ status: 404, message: 'unknown tool' });
+    });
+  });
+
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/mcp`;
+  const manifest = path.join(tmp, 'legacy.json');
+  fs.writeFileSync(manifest, JSON.stringify([
+    { id: 'leg-1', documentId: 1, baseRevision: 0, operations: [{ op: 'insert', parent: 'ch-1', position: 'end', content: ['x'] }] },
+  ]), 'utf8');
+
+  try {
+    const res = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [BATCH_SCRIPT, 'apply', '--manifest', manifest, '--url', url, '--dry-run'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '', err = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (c) => { out += c; });
+      child.stderr.on('data', (c) => { err += c; });
+      child.on('close', (code) => resolve({ code, stdout: out, stderr: err }));
+    });
+    assert.equal(res.code, 0);
+    const report = JSON.parse(res.stdout);
+    assert.equal(report.counts.wouldApply, 1);
+    assert.equal(report.items[0].actualRevision, 0);
+    assert.equal(report.items[0].nodeIdsRepairRequired, true);
+    assert.equal(mutatingOutlineCalls, 0);
+    assert.equal(validateCalls, 1);
+    assert.equal(doc.revision, 0);
   } finally {
     server.close();
     fs.rmSync(tmp, { recursive: true, force: true });

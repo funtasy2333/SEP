@@ -1297,6 +1297,38 @@ describe('MCP 工具', () => {
       }
     });
 
+    it('get_outline readOnly:true：不补写库内 nodeId、不递增 revision、不发事件，且后续默认读取仍会修复', async () => {
+      const bare = () =>
+        doc(chapter(null, '范围', para(null, '没有 nodeId 的段落。'))) as never;
+      const id = await createSampleDoc(bare());
+      const events = collectEvents(id);
+      const update = jest.spyOn(t.documents, 'update');
+
+      const preview = await mcp.call('get_outline', {
+        documentId: id,
+        readOnly: true,
+      });
+      expect(preview.isError).toBe(false);
+      expect(preview.body.revision).toBe(0);
+      expect(preview.body.nodeIdsRepaired).toBe(true);
+      expect(preview.body.outline.body[0].nodeId).toMatch(/^preview-/);
+      expect(update).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+      const stored = await t.documents.findOne(id);
+      expect(stored.revision).toBe(0);
+      expect(normalizeContentDetailed(stored.content).nodeIdsRepaired).toBe(
+        true,
+      );
+
+      // 默认读取仍保持原有规范化持久化行为。
+      const repaired = await mcp.call('get_outline', { documentId: id });
+      expect(repaired.isError).toBe(false);
+      expect(repaired.body.revision).toBe(1);
+      expect(repaired.body.nodeIdsRepaired).toBeUndefined();
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(events).toHaveLength(1);
+    });
+
     it('nodeId 缺失的文档：get_outline 首次读取补齐并保存（revision 加 1、发 system 事件、无版本记录），之后重复读取不再写库、结果相同', async () => {
       // 这是 get_outline、get_node 不标 readOnlyHint 的原因（见 listTools 用例），也是 idempotentHint 的依据。
       const bare = () =>

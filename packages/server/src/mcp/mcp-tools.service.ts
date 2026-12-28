@@ -459,11 +459,12 @@ export class McpToolsService {
   }
 
   private async getOutline(args: ToolArgs): Promise<CallToolResult> {
-    assertOnlyKeys(args, ['documentId', 'maxDepth', 'include']);
+    assertOnlyKeys(args, ['documentId', 'maxDepth', 'include', 'readOnly']);
     const id = parseDocumentId(args.documentId);
     const maxDepth = optionalIntegerInRange(args, 'maxDepth', 1, 6);
     const include = optionalEnumArray(args, 'include', OUTLINE_SECTIONS);
-    const raw = await this.ops.outline(id);
+    const readOnly = optionalBoolean(args, 'readOnly') ?? false;
+    const raw = await this.ops.outline(id, { persistRepairs: !readOnly });
 
     const pruneItems = (items: unknown[], depth: number): unknown[] =>
       items.map((item) => {
@@ -502,7 +503,11 @@ export class McpToolsService {
       }
     }
 
-    return jsonResult({ revision: raw.revision, outline });
+    return jsonResult({
+      revision: raw.revision,
+      outline,
+      ...(raw.nodeIdsRepaired ? { nodeIdsRepaired: true } : {}),
+    });
   }
 
   private extractExcerpt(value: unknown, maxLen = 140): string {

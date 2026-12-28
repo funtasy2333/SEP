@@ -29,7 +29,7 @@ function parseArgs(argv) {
       throw new Error(`未知位置参数：${token}`);
     }
     const key = token.slice(2);
-    if (['dry-run', 'overwrite', 'summary-only', 'stop-on-conflict', 'auto-start'].includes(key)) {
+    if (['dry-run', 'overwrite', 'summary-only', 'stop-on-conflict', 'auto-start', 'read-only'].includes(key)) {
       opts[key] = true;
       continue;
     }
@@ -337,6 +337,7 @@ async function runRead(client, manifest, opts) {
         documentId: item.documentId,
         ...(item.maxDepth ? { maxDepth: item.maxDepth } : {}),
         ...(item.include ? { include: item.include } : {}),
+        ...(opts['read-only'] || item.readOnly ? { readOnly: true } : {}),
       });
     }
     if (res.isError) {
@@ -503,8 +504,79 @@ async function runApply(client, manifest, opts) {
         });
         continue;
       }
-      const outlineRes = await client.callTool('get_outline', { documentId: item.documentId });
+      const metaRes = await client.callTool('get_document_metadata', { documentId: item.documentId });
+      if (metaRes.isError) {
+        results.push({ id, documentId: item.documentId, status: 'failed', error: metaRes.body });
+        continue;
+      }
+      if (metaRes.body?.archivedAt) {
+        results.push({
+          id,
+          documentId: item.documentId,
+          status: 'conflict',
+          expectedRevision: item.baseRevision,
+          actualRevision: metaRes.body.revision,
+          reason: '文档已归档，无法写入（预览未写入）',
+        });
+        continue;
+      }
+      if (metaRes.body?.revision !== item.baseRevision) {
+        results.push({
+          id,
+          documentId: item.documentId,
+          status: 'conflict',
+          expectedRevision: item.baseRevision,
+          actualRevision: metaRes.body?.revision,
+          reason: '文档版本与 baseRevision 不一致（预览未写入）',
+        });
+        continue;
+      }
+      const outlineRes = await client.callTool('get_outline', {
+        documentId: item.documentId,
+        readOnly: true,
+      });
       if (outlineRes.isError) {
+        if (
+          outlineRes.body?.status === 400 &&
+          typeof outlineRes.body?.message === 'string' &&
+          outlineRes.body.message.includes('readOnly')
+        ) {
+          const valRes = await client.callTool('validate_document', {
+            documentId: item.documentId,
+          });
+          if (valRes.isError) {
+            results.push({ id, documentId: item.documentId, status: 'failed', error: valRes.body });
+            continue;
+          }
+          const valRev = valRes.body?.revision;
+          if (valRev !== item.baseRevision) {
+            results.push({
+              id,
+              documentId: item.documentId,
+              status: 'conflict',
+              expectedRevision: item.baseRevision,
+              actualRevision: valRev,
+              reason: '文档版本与 baseRevision 不一致（预览未写入）',
+            });
+            continue;
+          }
+          const hasMissingId =
+            Array.isArray(valRes.body?.problems) &&
+            valRes.body.problems.some((p) => p && p.code === 'missing-id');
+          results.push({
+            id,
+            documentId: item.documentId,
+            status: 'would-apply',
+            baseRevision: item.baseRevision,
+            actualRevision: valRev,
+            operationCount: item.operations.length,
+            ...(hasMissingId ? { nodeIdsRepairRequired: true } : {}),
+            note: hasMissingId
+              ? '服务端不支持 get_outline readOnly，已回退只读 validate_document；文档存在缺失 nodeId（预览未写入），实际写入前需先通过 get_outline 规范化并刷新 baseRevision / nodeId'
+              : '服务端不支持 get_outline readOnly，已回退只读 validate_document（预览未写入，未核对引用节点 id）',
+          });
+          continue;
+        }
         results.push({ id, documentId: item.documentId, status: 'failed', error: outlineRes.body });
         continue;
       }
@@ -523,6 +595,13 @@ async function runApply(client, manifest, opts) {
       const outlineIds = flattenOutlineIds(outlineRes.body.outline);
       const refIds = collectReferencedNodeIds(item.operations);
       const missingFromOutline = [...refIds].filter((rid) => !outlineIds.has(rid));
+      const notes = [];
+      if (outlineRes.body.nodeIdsRepaired) {
+        notes.push('文档存在缺失或重复的 nodeId（预览未写入）；实际写入前需先通过 get_outline 规范化并刷新 baseRevision / nodeId');
+      }
+      if (missingFromOutline.length > 0) {
+        notes.push('部分引用 id 不在结构树顶层（可能是段落/容器内节点）');
+      }
       results.push({
         id,
         documentId: item.documentId,
@@ -530,7 +609,9 @@ async function runApply(client, manifest, opts) {
         baseRevision: item.baseRevision,
         actualRevision: currentRev,
         operationCount: item.operations.length,
-        ...(missingFromOutline.length > 0 ? { note: '部分引用 id 不在结构树顶层（可能是段落/容器内节点）', unverifiedIds: missingFromOutline } : {}),
+        ...(outlineRes.body.nodeIdsRepaired ? { nodeIdsRepairRequired: true } : {}),
+        ...(notes.length > 0 ? { note: notes.join('；') } : {}),
+        ...(missingFromOutline.length > 0 ? { unverifiedIds: missingFromOutline } : {}),
       });
       continue;
     }

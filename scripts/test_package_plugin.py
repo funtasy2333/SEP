@@ -71,11 +71,22 @@ class PluginPackagingTest(unittest.TestCase):
                         self.assertIn('.codebuddy-plugin/marketplace.json', names)
                         self.assertNotIn('plugin.json', names)
 
-    def test_extract_format_first_line_indent_units(self):
+    def _load_extract_format(self):
+        import enum
         import sys
         import types
         from unittest.mock import patch
-        import xml.etree.ElementTree as ET
+
+        class FakeLineSpacing(enum.IntEnum):
+            SINGLE = 0
+            ONE_POINT_FIVE = 1
+            DOUBLE = 2
+            AT_LEAST = 3
+            EXACTLY = 4
+            MULTIPLE = 5
+
+            def __str__(self):
+                return f'{self.name} ({int(self)})'
 
         docx_mod = types.ModuleType('docx')
         docx_mod.Document = object
@@ -85,6 +96,7 @@ class PluginPackagingTest(unittest.TestCase):
         enum_mod = types.ModuleType('docx.enum')
         enum_text_mod = types.ModuleType('docx.enum.text')
         enum_text_mod.WD_ALIGN_PARAGRAPH = object
+        enum_text_mod.WD_LINE_SPACING = FakeLineSpacing
         enum_table_mod = types.ModuleType('docx.enum.table')
         enum_table_mod.WD_TABLE_ALIGNMENT = object
 
@@ -105,7 +117,13 @@ class PluginPackagingTest(unittest.TestCase):
                 spec.loader.exec_module(mod)
         finally:
             sys.dont_write_bytecode = prev_dont_write
+        return mod, FakeLineSpacing
 
+    def test_extract_format_first_line_indent_units(self):
+        import types
+        import xml.etree.ElementTree as ET
+
+        mod, _ = self._load_extract_format()
         ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 
         def make_para(xml_str):
@@ -132,6 +150,35 @@ class PluginPackagingTest(unittest.TestCase):
         self.assertEqual(
             mod.get_first_line_indent(p_empty, pf_emu),
             {'value': 10.0, 'unit': 'mm', 'raw': None},
+        )
+
+    def test_extract_format_line_spacing_rules(self):
+        import types
+
+        mod, FakeLineSpacing = self._load_extract_format()
+
+        # Raw numeric fallback matches python-docx WD_LINE_SPACING values (AT_LEAST=3, EXACTLY=4, MULTIPLE=5)
+        self.assertEqual(
+            mod.get_line_spacing_info(types.SimpleNamespace(line_spacing=254000, line_spacing_rule=3)),
+            {'rule': '最小值', 'value': '20.0磅'},
+        )
+        self.assertEqual(
+            mod.get_line_spacing_info(types.SimpleNamespace(line_spacing=1.2, line_spacing_rule=5)),
+            {'rule': '多倍行距', 'value': '1.2倍'},
+        )
+        self.assertEqual(
+            mod.get_line_spacing_info(types.SimpleNamespace(line_spacing=355600, line_spacing_rule=4)),
+            {'rule': '固定值', 'value': '28.0磅'},
+        )
+
+        # Enum instances (whose str() is e.g. "MULTIPLE (5)")
+        self.assertEqual(
+            mod.get_line_spacing_info(types.SimpleNamespace(line_spacing=1.5, line_spacing_rule=FakeLineSpacing.MULTIPLE)),
+            {'rule': '多倍行距', 'value': '1.5倍'},
+        )
+        self.assertEqual(
+            mod.get_line_spacing_info(types.SimpleNamespace(line_spacing=254000, line_spacing_rule=FakeLineSpacing.AT_LEAST)),
+            {'rule': '最小值', 'value': '20.0磅'},
         )
 
 

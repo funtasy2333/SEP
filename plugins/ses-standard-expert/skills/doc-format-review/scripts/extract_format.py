@@ -12,7 +12,7 @@ from pathlib import Path
 try:
     from docx import Document
     from docx.shared import Pt, Cm, Mm, Inches, Emu
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
     from docx.enum.table import WD_TABLE_ALIGNMENT
 except ImportError:
     print("ERROR: python-docx 未安装。请运行: pip install python-docx --break-system-packages", file=sys.stderr)
@@ -138,21 +138,35 @@ def get_line_spacing_info(paragraph_format):
     if pf.line_spacing is not None:
         if pf.line_spacing_rule is not None:
             rule_val = pf.line_spacing_rule
-            # 处理枚举值——可能是枚举对象或整数
+            # 处理枚举值——可能是 WD_LINE_SPACING 枚举对象、整数或字符串
+            rule_map_enum = {
+                WD_LINE_SPACING.SINGLE: "单倍行距",
+                WD_LINE_SPACING.ONE_POINT_FIVE: "1.5倍行距",
+                WD_LINE_SPACING.DOUBLE: "双倍行距",
+                WD_LINE_SPACING.AT_LEAST: "最小值",
+                WD_LINE_SPACING.EXACTLY: "固定值",
+                WD_LINE_SPACING.MULTIPLE: "多倍行距",
+            }
             rule_map_str = {
                 "SINGLE": "单倍行距",
                 "ONE_POINT_FIVE": "1.5倍行距",
                 "DOUBLE": "双倍行距",
-                "MULTIPLE": "多倍行距",
-                "EXACTLY": "固定值",
                 "AT_LEAST": "最小值",
+                "EXACTLY": "固定值",
+                "MULTIPLE": "多倍行距",
             }
             rule_map_int = {
-                0: "单倍行距", 1: "1.5倍行距", 2: "双倍行距",
-                3: "多倍行距", 4: "固定值", 5: "最小值",
+                0: "单倍行距",
+                1: "1.5倍行距",
+                2: "双倍行距",
+                3: "最小值",
+                4: "固定值",
+                5: "多倍行距",
             }
-            rule_name = str(rule_val).replace("WD_LINE_SPACING.", "")
-            if rule_name in rule_map_str:
+            rule_name = getattr(rule_val, "name", None) or str(rule_val).replace("WD_LINE_SPACING.", "").split(" ")[0]
+            if rule_val in rule_map_enum:
+                result["rule"] = rule_map_enum[rule_val]
+            elif rule_name in rule_map_str:
                 result["rule"] = rule_map_str[rule_name]
             elif isinstance(rule_val, int) and rule_val in rule_map_int:
                 result["rule"] = rule_map_int[rule_val]
