@@ -77,14 +77,14 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 | 工具 | 用途 | 只读 |
 |---|---|---|
 | `open_document_view` | 按 `documentId` 打开，选填 `nodeId`。返回身份、版本、地址，支持 MCP Apps 时关联卡片 | 是 |
-| `list_documents` | 列出全部文档（id、标题、阶段、revision） | 是 |
-| `create_document` | 按指定标准类型新建文档，生成封面、前言和前三章，返回 `documentId`、`revision` 和 `editorUrl` 等信息 | 否 |
+| `list_documents` | 列出文档摘要（id、标题、阶段、revision、updatedAt、archivedAt），支持 `query` / `includeArchived` / `limit` 过滤 | 是 |
+| `create_document` | 按指定标准类型或 `templateId` 新建文档，生成封面、前言和前三章骨架，返回 `documentId`、`revision` 和 `editorUrl` 等信息 | 否 |
 | `get_document_metadata` | 读取标题、阶段和元数据（含 revision） | 是 |
 | `update_document_metadata` | 按 revision 部分更新标题、阶段或元数据 | 否 |
-| `get_outline` | 结构树；nodeId 缺失或重复的文档会先补齐并保存（revision 可能加 1） | 否* |
-| `get_node` | 读取节点、前言、引言、参考文献的内容；同样会先补齐 nodeId | 否* |
-| `apply_operations` | 批量插入、替换、删除、移动，带 `baseRevision`，整批全有或全无；记为「AI 修改」，人可在版本面板回滚 | 否 |
-| `validate_document` | 只读检查：文档问题 `problems`，以及 各格式的导出前检查及质量报告 `exports` | 是 |
+| `get_outline` | 结构树（支持 `maxDepth`、`include` 分层浏览）；在编文档 nodeId 缺失或重复时默认会先补齐并保存（revision 可能加 1），传 `readOnly: true` 仅内存补齐 | 否* |
+| `get_node` | 读取节点或容器（前言、引言、参考文献）内容，支持 `view: "summary"` 先读摘要、`view: "full"` 读完整结构；默认同样会先补齐 nodeId | 否* |
+| `apply_operations` | 批量插入、替换、删除、移动节点及表格局部修改（`patch_table`），带 `baseRevision`，整批全有或全无；记为「AI 修改」，人可在版本面板回滚 | 否 |
+| `validate_document` | 只读检查：文档问题 `problems`、各格式的导出前检查 `exports` 及智能校验质量报告 `quality`（支持 `summaryOnly: true` 或 `maxIssues` 先看摘要） | 是 |
 | `export_document` | 导出 docx / xml / html / json；返回下载地址，可选保存到本机的允许目录 | 否 |
 | `get_authoring_reference` | 写作说明分层参考：无参返回精简索引，传 `topic` / `topics` 按主题读取，传 `topic: "full"` 返回全文 | 是 |
 | `list_templates` | 列出内置模板和自定义模板，查看标识、版本和只读状态 | 是 |
@@ -92,16 +92,17 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 | `create_template` | 新建自定义模板，或从已有模板、文档派生 | 否 |
 | `update_template` | 修改自定义模板的名称、默认元信息和封面版式等设置 | 否 |
 | `apply_template_operations` | 批量插入、替换、删除或移动自定义模板的正文节点 | 否 |
+| `apply_template` | 为已有在编文档套用或切换模板（保留正文、前言与 `titleCn`，带 `baseRevision`） | 否 |
 
-\* 只读审查时，`get_outline` 和 `get_node` 都须传 `readOnly: true`（包括容器和摘要）。此时仅在内存中补齐 id，不改变正文和 revision。若返回 `nodeIdsRepaired: true`，临时 id 可在同一修订版内用于只读定位。获准修改后，先按默认模式重新读取并核对正式 id 和 revision。默认读取前会检查文档的 nodeId：缺失的补齐、重复的重新生成并保存（revision 加 1，发 system 事件，不生成版本记录），所以这两个工具在 MCP 的 annotations 里标为非只读（`readOnlyHint: false`，`destructiveHint: false`，`idempotentHint: true`）。nodeId 完整时不写库；补齐一次后重复调用结果相同。
+\* 只读审查时，`get_outline` 和 `get_node` 都须传 `readOnly: true`（包括容器和摘要）。此时仅在内存中补齐 id，不改变正文和 revision（归档文档始终仅在内存中补齐）。若返回 `nodeIdsRepaired: true`，临时 id 可在同一修订版内用于只读定位。获准修改后，先按默认模式重新读取并核对正式 id 和 revision。默认读取前会检查在编文档的 nodeId：缺失的补齐、重复的重新生成并保存（revision 加 1，发 system 事件，不生成版本记录），所以这两个工具在 MCP 的 annotations 里标为非只读（`readOnlyHint: false`，`destructiveHint: false`，`idempotentHint: true`）。nodeId 完整时不写库；补齐一次后重复调用结果相同。
 
 典型流程（`initialize` 返回的说明里也有同样的要点）：
 
-1. `get_authoring_reference` 了解写法；`list_documents` 找文档，或 `create_document` 新建；
-2. `get_outline` → `get_node` 读到要改的位置；
+1. `get_authoring_reference` 按需了解写法；`list_documents` 找文档，或 `create_document` 新建；
+2. `get_outline`（浏览时优先传 `maxDepth: 1` 或 `2`）→ `get_node`（定位时可先传 `view: "summary"`，修改前读默认完整结构）读到要改的位置；
 3. `apply_operations` 写入，`baseRevision` 取最近一次读取或写入返回的 `revision`；
 4. 收到 409 说明文档已被人或其他 AI 改过：**重新读取**，在新内容的基础上重新生成操作，不要只换上新的 `revision` 重发；
-5. 写完用 `validate_document` 检查：`problems` 逐项修正，`exports` 里要用的格式都是 `ok` 后再出件；
+5. 写完用 `validate_document` 检查（可先传 `summaryOnly: true`，有问题再读详情）：`problems` 逐项修正，`exports` 里要用的格式都是 `ok` 后再出件；
 6. `export_document` 出件。不给 `outputPath` 只返回 `downloadUrl`（在浏览器中打开即可下载）；用户要文件时，把 `outputPath` 设为文件名（如 `规范.docx`），文件会保存到服务端的导出目录（默认是用户主目录下的 `SES-exports`，见 4.2），返回的 `savedTo` 是实际路径。
 7. 打开文档或成功完成新建、导入、批量修改时，收尾调用一次 `open_document_view`，附上返回的 `editorUrl`。导入沿用新建和批量写入工具。多文档任务只展示指定的主文档，未指定时展示最后成功的一份。
 
@@ -109,7 +110,7 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 
 返回值要点：
 
-- `validate_document` → `{ revision, problems, exports: { docx, pdf, xml, html }, quality }`。`problems` 与 `apply_operations` 返回的问题同一来源（没有 `introduced`）；`exports.*` 是 `{ ok: true }` 或 `{ ok: false, source, message, problems }`，判断与 `export_document` 导出前的检查完全相同；`pdf` 另有 `available`（PDF 管线是否可用，与 `/api/convert/capabilities` 一致）。json 导出不做导出前检查，不在其中；
+- `validate_document` → `{ revision, problems, exports: { docx, pdf, xml, html }, quality }`。`problems` 与 `apply_operations` 返回的问题同一来源（没有 `introduced`）；`exports.*` 是 `{ ok: true }` 或 `{ ok: false, source, message, problems }`，判断与 `export_document` 导出前的检查完全相同；`pdf` 另有 `available`（PDF 管线是否可用，与 `/api/convert/capabilities` 一致）。json 导出不做导出前检查，不在其中；传入 `summaryOnly: true` 或 `maxIssues` 时会按上限截断或仅返回统计摘要；
 - `export_document` → `{ format, filename, size, warnings, downloadUrl, savedTo? }`。文件内容不在结果里。`warnings` 与 REST 导出响应头 `X-SES-Export-Warnings` 同一来源（但不截断）；`downloadUrl` 用的是本次请求的 Host，即客户端连接服务端用的地址（按本文接入就是 `http://127.0.0.1:3000/...`）；`savedTo` 是文件实际保存的绝对路径。
 
 元数据写入默认关闭。部署者可在服务端启动环境或仓库根目录的 `.env` 中把 `SES_MCP_ALLOW_METADATA_WRITE` 设为 `1` 或 `true`。该开关适用于该服务端的所有 MCP 客户端。读取工具始终可用。
@@ -118,7 +119,7 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 
 ### 按模板起草和编辑文档
 
-在 MCP 中，`create_document` 用 `standardType` 选择内置模板，并用 `titleCn` 指定中文标题。可选类型有国家标准（`national`）、行业标准（`industry`）、地方标准（`local`）、团体标准（`group`）、企业标准（`enterprise`）和指导性技术文件（`guidance`）。已知发布单位、起草单位时，可分别传入 `issuer`、`applicant`。
+在 MCP 中，`create_document` 用 `standardType` 选择内置模板（或用 `templateId` 指定模板），并用 `titleCn` 指定中文标题。可选类型有国家标准（`national`）、行业标准（`industry`）、地方标准（`local`）、团体标准（`group`）、企业标准（`enterprise`）和指导性技术文件（`guidance`）。已知发布单位、起草单位时，可分别传入 `issuer`、`applicant`。若需要将**已有文档**切换为另一套内置或自定义模板，可在用户明确要求时调用 `apply_template`（传入 `documentId`、`templateId` 与最新 `baseRevision`，会保留已有正文、前言与中文名称）。
 
 例如，把下面这段话发给 Agent：
 
@@ -132,7 +133,7 @@ Agent 可先用 `create_document` 创建文档，再用 `get_outline` 找到模�
 
 1. 用 `list_templates` 找到源模板。内置模板只读，可调用 `create_template`，传入 `name` 和 `fromTemplateId`（例如 `builtin:group`）来创建可编辑的副本。也可以用 `fromDocumentId` 从已有文档派生。
 2. 用 `get_template` 读取自定义模板的 `revision` 和 `outline`。修改说明、默认元信息或封面版式用 `update_template`；修改正文骨架用 `apply_template_operations`，节点标识取自模板自己的结构树。两种写入都用自定义模板的数字 `templateId` 和最新模板版本作为 `baseRevision`。
-3. 用 `create_document` 传入模板的 `templateId` 和新文档的 `titleCn`。新文档继承模板预设与正文骨架，正文里的 `{{titleCn}}` 等占位符在创建时替换。
+3. 用 `create_document` 传入模板的 `templateId` 和新文档的 `titleCn`（或用 `apply_template` 套用到已有文档）。新文档继承模板预设与正文骨架，正文里的 `{{titleCn}}` 等占位符在创建时替换。
 
 ## 4. 安全限制
 

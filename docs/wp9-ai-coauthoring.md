@@ -1,6 +1,6 @@
 # WP9 人机共写方案（MCP 接入）
 
-状态：WP9.1、WP9.2 已完成（2026-10-13，见 §10、§11）；WP9.3（MCP，本地部署）已完成（2026-10-14，见 §12）；原 WP9.4（云端接入）已并入 Phase 11（2026-10-14）。对应 `ses-requirements.md` Phase 9「MCP / CLI 支持」，并为 Phase 10「AI 集成」、Phase 11「实时协同」预留同一套写入机制。
+状态：WP9.1、WP9.2 已完成（2026-10-13，见 §10、§11）；WP9.3（MCP，本地部署）已完成（2026-10-14，见 §12）；后续已在此基础上完成 MCP Apps 对话内嵌编辑、宿主原生引用与按需 stdio 启动器（#163，见 [本地接入 MCP](wp9-mcp-local-setup.md) 与 [宿主实测记录](issue-163-hosts.md)）及 SES 标准化专家一体化插件与 CLI 批处理（#179，见 [一体化插件说明](../plugins/ses-standard-expert/README.md)）；原 WP9.4（云端接入）已并入 Phase 11（2026-10-14）。对应 `ses-requirements.md` Phase 9「MCP / CLI 支持」，并为 Phase 10「AI 集成」、Phase 11「实时协同」预留同一套写入机制。
 
 ## 1. 目标
 

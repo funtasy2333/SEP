@@ -246,8 +246,7 @@
         </template>
       </el-alert>
       <p style="margin: 0 0 12px; color: var(--ses-ink-3); font-size: 12px">
-        DOCX 目次：增删章条后需重新导出以更新目次条目；页码由 Word 更新。续表与长脚注分页请用 Word 校对；横排页条文脚注分隔线的长度仍待完善。
-        真实标准文稿的整体验收尚未完成；部分封面素材来源或清晰度有限，正式交付前请核对。
+        DOCX 目次：增删章条后需重新导出以更新目次条目；页码由 Word 更新。续表与长脚注分页请用 Word 校对；横排页条文脚注分隔线的长度仍待完善；部分封面素材来源或清晰度有限，正式交付前请核对。
       </p>
       <div class="export-grid">
         <button
@@ -257,7 +256,7 @@
         >
           <span class="ec-glyph">W</span>
           <span class="ec-label">DOCX</span>
-          <span class="ec-sub">{{ exportingFormat === 'docx' ? '正在生成…' : '测试版 · 真实文稿交付验收待完成' }}</span>
+          <span class="ec-sub">{{ exportingFormat === 'docx' ? '正在生成…' : '符合 GB/T 1.1 排版' }}</span>
         </button>
         <button
           v-if="PDF_EXPORT_ENABLED && capabilities.htmlToPdf"

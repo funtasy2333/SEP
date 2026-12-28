@@ -16,51 +16,69 @@
 
 ### 富文本编辑器
 
-- 基于 Tiptap/ProseMirror 的所见即所得 (WYSIWYG) 编辑器
-- 针对标准文件定制的节点类型：章节、条款、术语定义、附录、注/示例、公式等
+- 基于 Tiptap v3 / ProseMirror 的所见即所得 (WYSIWYG) 编辑器
+- 针对标准文件定制的节点类型：章节、条款（含无题条）、术语定义、附录、注/示例、条文脚注、表注/表脚注、公式等
 - Slash Command 快速插入内容要素
-- 文档大纲面板，支持点击跳转
-- 自动编号系统（章节、条款、图表、附录）
+- 文档大纲面板，支持点击居中跳转与顶层拖拽排序
+- 自动编号系统（章节、条款、图表、公式、注/示例、脚注、附录）
 - 列项编号可选「继续前一列项编号」或「重新编号」：被段落或二级列项隔开的同一组列项接着编号（如 a）、b） 后接 c）），二级列项照常从 1）开始；编辑器、内部引用与 DOCX/PDF/HTML/XML 编号一致，见 [列项继续编号验收](docs/qa/2026-11-02-list-continuation.md)
 - 数字与单位之间自动添加空格（依据 GB 3101—1993）
 - 符号（行内公式）：正文、列项、注、示例、表格单元格、术语定义与公式「式中」里带上下标的量、变量符号用可视化公式编辑器（MathLive）输入（工具栏「符号」或 Ctrl/Cmd+Shift+M，选中带上下标的文字可直接转换；运算式请用「公式」单独成行），导出时与主公式同一引擎排版；「式中」按「符号 | 释义」条目编辑，旧的文字式中可一键转换，见 [Phase 7 行内公式](docs/phase7-inline-formula.md)
+- 表格与横排排版：支持单元格合并/拆分、行列增删、限制在版心内的列宽拖拽（与 DOCX 排版对齐）、表注与按调用顺序自动编号的表脚注，支持横排表、横排图与横向附录；验收记录见 [脚注与表注验收](docs/footnotes-table-notes-validation.md)
+- 长文档查找与文档管理：支持基于 CSS Custom Highlight API 的高性能全文查找（横向宽表自动滚动定位）；首页支持文档复制、只读归档保护与回收站恢复
 
-### 文件设置
+### 文件设置与模板管理
 
-- 编辑器内修改标准编号、中英文名称、ICS/CCS、类别、阶段及单位信息，支持发布/实施日期、代替标准和备案号等封面字段；新建与文件设置中，行业、地方、团体、企业标准显示固定前后缀，用户只填写名称片段，国家标准与指导性技术文件保持固定称谓
+- 编辑器内修改标准编号、中英文名称、ICS/CCS（支持分类列表选择）、类别、阶段及单位信息，支持 `[年]-[月]-[日]` 结构化发布/实施日期、代替标准、采标一致性程度和备案号等封面字段；新建与文件设置中，行业、地方、团体、企业标准显示固定前后缀，用户只填写名称片段，国家标准与指导性技术文件保持固定称谓
 - 分组表单与实时信息摘要，支持保存、重置、未保存保护和窄屏布局
 - 设置与封面导出同步，保留已编辑的前言和正文；验收记录见 [文件设置验收](docs/document-settings-validation.md)
+- **模板中心与套用**：内置六类标准只读模板（国家、行业、地方、团体、企业标准及指导性技术文件），支持创建或从现有模板/文档派生组织自定义模板（可配置默认元信息、封面版式、正文骨架与 `{{titleCn}}` 等占位变量），并支持为已有文档套用或切换模板（保留已编辑的正文与前言）
 
 ### 内容与格式分离
 
-- 编辑器内容以语义化的 ProseMirror 文档结构存储
+- 编辑器内容以语义化的 ProseMirror 文档结构存储，前后端与 MCP 共用统一的同构中间表示（Authoring IR / Resolved IR）与编号解析器（Resolver）
 - 支持 XML（GB/T 46687.2—2026）/ JSON / HTML 多种结构化标注格式导出；WP6 已将 JSON 渲染迁入 shared，补齐元数据、TBX、MathML、表图资源、文献及索引模型，见 [WP6 验收](docs/wp6-validation.md)
 - 新信息完整保存在 JSON；尚未支持这些信息的 DOCX/HTML/PDF/XML 出口会按输出边界明确拒绝，避免内容丢失
 - XML 仅提供 **GB/T 46687.2—2026** 导入与导出（纯 `.xml` 与含图片资源的 `.zip` 资源包），已完全切断 GB/T 37967 及项目早期自定义 XML（遇到旧格式将明确报错拒绝）
 
 ### 文档导出
 
-- **SES 文档包**：导入与导出包含当前正文、文件设置和全部版本的 `.ses` 文件，格式与身份规则见 [SES 文档包格式](docs/ses-package-format.md)
-- **DOCX 测试版**：从零生成章条结构、编号、分节、页眉页脚、目次和终结线，支持图、表、公式、横排与封面；交付要求见 [WP7 DOCX 规格](docs/wp7-docx-delivery.md)
+- **SES 文档包**：导入与导出 `.ses` 文件，携带当前正文与文件设置，导出时可选包含「全部历史快照」或仅「最新稿」，格式与身份规则见 [SES 文档包格式](docs/ses-package-format.md)
+- **DOCX 标准稿导出**：从零生成符合 GB/T 1.1-2020 的章条结构、原生编号、奇偶分节、书眉页码、自适应目次（根据正文层级与字数自动调整）和 1 磅 DrawingML 终结线，支持图、表（跨页续表与重复表头）、主公式与行内公式（OMML）、条文脚注与表注/表脚注、横排节及六类标准封面，编辑器与服务端/MCP 产出一致；实施规格见 [WP7 DOCX 规格](docs/wp7-docx-delivery.md)
 - **PDF 版式预览**：0.4.2 Preview 暂停 PDF 导出。
-- DOCX 中的目次页码由 Word 更新；增删章条后需重新导出以更新目次条目（见 docs/wp7-docx-delivery.md）
-- DOCX 真实文稿交付验收尚未完成，当前状态、补充样稿证据及素材限制见 [WP7.6 验收记录](docs/wp7.6-delivery-validation.md)
+- DOCX 中的目次页码由 Word 更新；增删章条后需重新导出以更新目次条目（见 [WP7 DOCX 规格](docs/wp7-docx-delivery.md)）
+- DOCX 真实文稿交付验收已完成（覆盖全流程编辑导出、图/公式后跨页续表接排及 Windows Word 严格兼容性验证）；续表与长脚注分页建议在 Word 中复核，部分封面素材正式交付前请按需核对（阶段性样稿测量记录见 [WP7.6 验收记录](docs/wp7.6-delivery-validation.md)）
 
-### AI 共写（MCP）
+### AI 共写（一体化插件、MCP 与批处理）
 
-Agent 可以在 SES 中新建、读取、修改、校验和导出文档。你可以在编辑器里继续编辑同一份文档。
+Agent 可以在 SES 中新建、读取、修改、套用模板、校验和导出文档，人可以在编辑器或对话内嵌视图里继续编辑同一份文档。
 
-可在支持自定义本地 MCP 的 Codex、Claude Code、Antigravity、Gemini Desktop、WorkBuddy、豆包工作、千问办公等客户端中尝试接入。每款客户端的配置格式与卡片能力可能不同。
+- **对话内嵌视图与选区引用**：支持 MCP Apps 的宿主调用 `open_document_view` 时可加载 `ui://ses/document-view` 卡片，经一次性会话票据握手进入内嵌编辑器（支持跨销毁本地草稿恢复），受宿主策略限制时自动降级为只读预览或工作台链接；编辑器内划选文字点击「添加到对话」可携带 `documentId`、`uid`、`revision` 与 `nodeId` 精确锚点（已适配 Antigravity、Codex、WorkBuddy 原生引用标签及通用确认弹窗）。
+- **AI 修改追溯与高亮**：每批 AI 写入自动记入版本历史（「AI 修改」，支持查看单批差异与一键回滚）；已打开的编辑器通过 SSE 自动同步最新内容，并对本次变更节点提供约 3 秒高亮提示（存在本地未保存输入时弹出冲突保护，不会静默覆盖）。
 
-#### 让 Agent 帮忙配置
+#### 方式一：安装 SES 标准化专家一体化插件（推荐支持插件的宿主）
+
+仓库内置独立维护的一体化插件 [`plugins/ses-standard-expert`](plugins/ses-standard-expert/README.md)，原生支持 **Codex**、**Claude Code**、**Antigravity**、**WorkBuddy（CodeBuddy）** 与 **Open Agent Plugins v1.1.0** 五种宿主规范（可由 `pnpm plugin:package` 构建 6 种发行包）：
+
+- 集成 **191 页可离线检索的标准化概念蒸馏库**（支持按需挂载外部本地标准原文目录与用户可写经验库）
+- 内置 **专业工作流技能**（统一入口 `standard-expert`、标准起草 `standard-editor`、标准体系构建 `standard-system-construct`、技术审查 `standard-review`、经验沉淀 `standard-review-trainer`、文档格式审查 `doc-format-review`）与分层按需读取的 **`ses-editor` 编辑技能**
+- 自动桥接单一 **`ses` MCP 服务**（离线快照发现不唤醒后端，首次业务调用按需启动，保留 MCP Apps 卡片能力）并提供 **`bin/ses-batch` CLI 批处理工具**（支持只读读取、批量校验、批量导出及带 `--dry-run` 与 `--state-file` 幂等重试的批量修改）
+
+> 安装并启用一体化插件后，插件已自动注册 `ses` MCP 服务，**请勿**在同一宿主中重复手动添加下方 `ses` MCP 配置。安装、迁移检测与知识目录配置详见 [一体化插件说明](plugins/ses-standard-expert/README.md)。
+
+#### 方式二：直接配置本地 `ses` MCP 服务
+
+可在支持自定义本地 MCP 的 Codex、Claude Code、Antigravity、Gemini Desktop、WorkBuddy、豆包工作、千问办公等客户端中直接接入。每款客户端的配置格式与卡片能力可能不同。
+
+##### 让 Agent 帮忙配置
 
 把下面的路径换成本机实际目录后发给 Agent。
 
 > 请在当前客户端配置名为 ses 的本地 MCP，保留其他服务和原有授权。先检查我的 SES 目录「/Users/alice/Applications/SES」。有本平台的 ses-mcp 入口就用绝对路径配置 stdio，否则使用 Streamable HTTP 连接 http://127.0.0.1:3000/mcp。只启用一种方式，生效后用 list_documents 验证，告诉我结果。
 
-#### 推荐用 stdio 按需启动
+##### 推荐用 stdio 按需启动
 
-本机 Agent 与 SES 应在同一台电脑、同一用户环境中运行。**先检查 SES 目录是否有 `ses-mcp.command` 或 `ses-mcp.cmd`。** 下方已发布的 0.4.2 Preview 压缩包没有这些入口，可继续用 HTTP。请使用含入口和配套脚本的完整构建，勿单独复制入口。每个 Agent 只配置一种连接，保留原有工具授权。
+本机 Agent 与 SES 应在同一台电脑、同一用户环境中运行。**先检查 SES 目录是否有 `ses-mcp.command` 或 `ses-mcp.cmd`。** 下方已发布的 0.4.2 Preview 压缩包尚未包含这些启动器与一体化插件（可使用源码构建或等待后续发布包，0.4.2 Preview 压缩包可继续用 HTTP）。请使用含入口和配套脚本的完整构建，勿单独复制入口。每个 Agent 只配置一种连接，保留原有工具授权。
 
 按客户端格式合并 `ses`，把示例路径替换成实际绝对路径。macOS 示例适用于可执行的 `ses-mcp.command`。
 
@@ -89,7 +107,7 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 
 连接、列工具、预取卡片和恢复历史不会启动 SES。首次调用 `list_documents` 等业务工具会按需后台启动，请核对客户端的本地命令和工具授权。退出 Agent 后 SES 继续运行，结束时运行同目录的「退出SES」。
 
-#### 备选用 Streamable HTTP 直连
+##### 备选用 Streamable HTTP 直连
 
 先手动启动 SES，停机后也需手动恢复。支持以下配置格式的客户端可合并此条目。修改过 `PORT` 时换成实际端口。
 
@@ -101,26 +119,29 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 }
 ```
 
-#### 验证与使用
+##### 验证与使用
 
 重新连接后请 Agent 调用 `list_documents`，空列表也表示连接正常。可再要求「打开文档 1，附工作台链接，不改正文」。新版本通过 `open_document_view` 提供卡片或链接。内嵌编辑取决于宿主授权、嵌套页面和本地访问能力，受限时用只读预览或工作台链接。终端只验收文本和链接。
 
-2026-12-25 的 macOS HTTP 测试中，Codex Desktop 26.1218.51550 可预览和引用，嵌入受阻。Antigravity 和 WorkBuddy 有部分引用或加载记录。三款桌面端的完整编辑、保存与重开仍待逐项验收，详见[宿主记录](docs/issue-163-hosts.md)。
+macOS HTTP 历史实测中，Codex Desktop 可预览和原生引用（嵌入受宿主策略限制自动转预览），Antigravity 和 WorkBuddy 支持卡片渲染与原生引用；各桌面宿主在双平台两种传输下的完整矩阵记录见 [宿主实测记录](docs/issue-163-hosts.md)。
 
-`export_document` 可写入本机允许目录，建议保留逐次确认。详见[授权、故障排查与回退](docs/wp9-mcp-local-setup.md)和 [WP9 人机共写方案](docs/wp9-ai-coauthoring.md)。
+`export_document` 可写入本机允许目录，建议保留逐次确认。完整工具清单、权限与排障详见 [本地接入 MCP](docs/wp9-mcp-local-setup.md) 和 [WP9 人机共写方案](docs/wp9-ai-coauthoring.md)。
 
 ### 版本管理
 
-- 手动版本创建与快照保存
-- 支持标准文件各阶段管理：工作草案 → 征求意见稿 → 送审稿 → 报批稿 → 发布稿
-- 版本历史浏览与差异比对
-- 支持回滚到指定版本
+- 手动版本快照保存与按阶段演进的版本编号
+- 支持标准文件全生命周期 7 个阶段：工作草案 → 征求意见稿 → 送审讨论稿 → 送审稿 → 报批稿 → 公示稿 → 发布稿
+- 区分版本来源（人工保存、AI 修改、导入），支持任意版本历史浏览、结构化差异比对以及单批 AI 修改差异查看与一键回滚
 
-### 交叉引用与校验
+### 交叉引用与智能校验
 
-- 交叉引用标记（章节、表格、图片）：工具栏「交叉引用」插入对本文件内容的引用（如“见5.2”），与引用其他文件（规范性引用、参考文献）区分
-- 参考文献管理
-- 格式一致性检查
+- 交叉引用标记（章节、条款、表格、图片、公式、附录）：工具栏「交叉引用」插入对本文件内容的引用（如“见 5.2”），与引用其他文件（规范性引用文件、参考文献）严格区分
+- 规范性引用文件与参考文献管理
+- **本地智能质量检查**（Web Worker 异步执行，点击「检查文档」按需触发，不阻塞编辑）：
+  - 章条结构检查：悬置段（术语章豁免）、标题层级、空章条/空标题、同级有无题一致性、无题条再分条、孤立单条
+  - 引出语与正文提及：列项引出语、图表引出语及正文提及、附录主文提及
+  - 术语与引用核查：术语在正文中至少使用 2 次（含标题、表题与附录统计，提供命中证据）、内部交叉引用完整性与规范性引用文件本地格式检查
+  - 分级问题面板：支持错误/警告/建议分级、类别筛选、点击定位与行内标记，MCP `validate_document` 同步返回同源质量报告；验收说明见 [Phase 6 智能校验验收](docs/phase6-validation.md)
 
 ---
 
@@ -129,15 +150,20 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 ```
 SEP/
 ├── packages/
-│   ├── client/     # 前端 - Vue 3 + Vite + Tiptap
-│   ├── server/     # 后端 - NestJS + TypeORM + SQLite
-│   └── shared/     # 共享类型定义
-└── scripts/        # 辅助调试脚本
+│   ├── client/              # 前端 - Vue 3 + Vite + Tiptap v3 + MCP Apps 外壳/内嵌视图
+│   ├── server/              # 后端 - NestJS + TypeORM + SQLite + REST / MCP 服务
+│   ├── shared/              # 同构核心 - IR、Resolver、DOCX/XML/HTML/JSON 渲染器与质量检查规则
+│   └── io/                  # 同构输入输出与操作引擎 - DOCX 打包、OMML 公式转换、输出边界与节点级操作
+├── plugins/
+│   └── ses-standard-expert/ # 标准化专家一体化插件（5 种宿主规范、知识库、专业技能、MCP 桥接与批处理 CLI）
+└── scripts/                 # 本地启动/升级脚本、MCP 按需启动器、插件打包校验与辅助调试脚本
 ```
 
-- **前端**：Vue 3 + TypeScript + Vite，使用 Element Plus 组件库，Tiptap v3 编辑器
-- **后端**：NestJS + TypeORM + better-sqlite3，提供 REST API
-- **Monorepo**：pnpm Workspace 管理多包结构
+- **前端**：Vue 3 + TypeScript + Vite，使用 Element Plus 组件库、Tiptap v3 编辑器、MathLive + KaTeX 公式编辑与渲染
+- **后端**：NestJS + TypeORM + better-sqlite3，提供 REST API、SSE 变更推送与本地 MCP 服务（Streamable HTTP + `ses-mcp` stdio 按需启动器）
+- **同构层**：`@ses/shared` 与 `@ses/io` 统一前后端及 MCP 的编号解析、多格式渲染、智能校验与乐观锁节点级文档操作
+- **插件生态**：`ses-standard-expert` 原生适配 Codex、Claude Code、Antigravity、WorkBuddy 与 Open Agent Plugins v1.1.0，提供 `ses-batch` 批处理 CLI
+- **Monorepo**：pnpm Workspace 管理多包结构，Vitest + Jest 自动化测试与跨平台 CI
 
 ---
 
@@ -145,7 +171,7 @@ SEP/
 
 ### 下载使用（推荐）
 
-当前版本为 [SES 0.4.2 Preview](https://github.com/funtasy2333/SEP/releases/tag/v0.4.2-preview)。请根据操作系统下载对应压缩包，**完整解压到可写的本地目录后再启动，不要直接在压缩包内运行脚本**。
+当前已发布版本为 [SES 0.4.2 Preview](https://github.com/funtasy2333/SEP/releases/tag/v0.4.2-preview)。请根据操作系统下载对应压缩包，**完整解压到可写的本地目录后再启动，不要直接在压缩包内运行脚本**。
 
 | 操作系统 | 下载 | 启动 | 退出 |
 | -------- | ---- | ---- | ---- |
@@ -173,7 +199,7 @@ Windows x64 与 macOS Apple Silicon 自包含发布包已内置 Node.js 24.24.0�
 如果提示脚本没有执行权限，请在终端进入解压后的 SES 目录执行以下命令，再双击启动：
 
 ```bash
-chmod +x 启动SES.command 退出SES.command scripts/ses-local.sh scripts/ses-desktop.sh
+chmod +x 启动SES.command 退出SES.command ses-mcp.command scripts/ses-local.sh scripts/ses-desktop.sh
 ```
 
 macOS 源码包沿用原有依赖来源配置，不包含 Windows 的自动镜像切换逻辑。
@@ -219,10 +245,10 @@ macOS 源码包沿用原有依赖来源配置，不包含 Windows 的自动镜�
 
 ### 从源码开发
 
-需要自行安装 Git、Node.js 和 pnpm。推荐使用 Node.js **24.24.0** 与 pnpm **10.33.0**；项目最低 Node.js 版本为 20.19.0，使用 Node.js 22 时需至少 22.12.0，pnpm 至少 9.0。
+需要自行安装 Git、Node.js 和 pnpm。推荐使用 Node.js **24.24.0** 与 pnpm **10.33.0**；项目最低 Node.js 版本为 20.19.0，使用 Node.js 22 时需至少 22.12.0，pnpm 至少 9.0。Windows 上克隆仓库时建议加上 `-c core.autocrlf=false`，避免测试夹具换行符被转换。
 
 ```bash
-# 克隆项目
+# 克隆项目（Windows 建议用 git clone -c core.autocrlf=false https://github.com/funtasy2333/SEP.git）
 git clone https://github.com/funtasy2333/SEP.git
 cd SEP
 
@@ -240,13 +266,15 @@ pnpm dev:client   # 仅前端
 pnpm dev:server   # 仅后端
 ```
 
-构建项目：
+构建项目与插件发行包（插件校验与打包需 Python 3）：
 
 ```bash
-pnpm build
+pnpm build            # 构建所有工作区包
+pnpm plugin:check     # 校验 ses-standard-expert 一体化插件清单与同步状态
+pnpm plugin:package   # 输出 6 种宿主插件发行包到 release/plugin/
 ```
 
-双击启动脚本采用构建后的后端代码；修改后端代码后，需要先退出服务再重新启动。需要从局域网访问或配置 MCP 时，请参阅 [本地接入 MCP](docs/wp9-mcp-local-setup.md)。
+双击启动脚本采用构建后的后端代码；修改后端代码后，需要先退出服务再重新启动。需要从局域网访问或配置 MCP 时，请参阅 [本地接入 MCP](docs/wp9-mcp-local-setup.md) 与 [环境配置指南](ENVIRONMENT.md)。
 
 ---
 
@@ -267,17 +295,21 @@ pnpm build
 | [Vue Router](https://github.com/vuejs/router) | Vue 官方路由库 |
 | [JSZip](https://github.com/Stuk/jszip) | JavaScript ZIP 压缩/解压库 |
 | [KaTeX](https://github.com/KaTeX/KaTeX) | 快速的数学公式排版库 |
+| [MathLive](https://github.com/arnog/mathlive) | 可视化数学公式输入组件 |
 | [mathml2omml](https://github.com/fiduswriter/mathml2omml) | KaTeX MathML 转 Word OMML；LGPL-3.0-or-later，按需动态加载 |
+| [@modelcontextprotocol/ext-apps](https://github.com/modelcontextprotocol/ext-apps) | MCP Apps 内嵌视图协议与通信扩展 |
 | [Axios](https://github.com/axios/axios) | HTTP 客户端 |
 | [diff](https://github.com/kpdecker/jsdiff) | JavaScript 文本差异比对库 |
 
-### 后端
+### 后端与协议
 
 | 项目 | 说明 |
 | ---- | ---- |
 | [NestJS](https://github.com/nestjs/nest) | 渐进式 Node.js 服务端框架 |
 | [TypeORM](https://github.com/typeorm/typeorm) | TypeScript ORM 框架 |
 | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | 高性能 SQLite3 驱动 |
+| [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) | Model Context Protocol 官方 TypeScript SDK |
+| [Zod](https://github.com/colinhacks/zod) | TypeScript 优先的模式声明与运行时校验库 |
 
 ### 工具链
 
@@ -285,9 +317,10 @@ pnpm build
 | ---- | ---- |
 | [TypeScript](https://github.com/microsoft/TypeScript) | JavaScript 的超集，提供静态类型 |
 | [pnpm](https://github.com/pnpm/pnpm) | 快速、节省磁盘空间的包管理器 |
+| [Vitest](https://github.com/vitest-dev/vitest) | 基于 Vite 的前端与同构包单元测试框架 |
+| [Jest](https://github.com/jestjs/jest) | JavaScript / NestJS 服务端测试框架 |
 | [ESLint](https://github.com/eslint/eslint) | JavaScript/TypeScript 代码检查工具 |
 | [Prettier](https://github.com/prettier/prettier) | 代码格式化工具 |
-| [Jest](https://github.com/jestjs/jest) | JavaScript 测试框架 |
 
 ### 可选依赖
 
