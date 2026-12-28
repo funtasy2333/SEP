@@ -26,6 +26,13 @@ def emu_to_mm(emu):
     return round(emu / 914400 * 25.4, 1)
 
 
+def twips_to_mm(twips):
+    """将 twips（1/1440 英寸）转换为毫米"""
+    if twips is None:
+        return None
+    return round(twips / 1440 * 25.4, 1)
+
+
 def emu_to_pt(emu):
     """将 EMU 转换为磅"""
     if emu is None:
@@ -86,7 +93,7 @@ def get_alignment_name(paragraph):
 def get_first_line_indent(para, pf):
     """
     提取首行缩进信息，兼容两种设置方式：
-    - firstLine：以 EMU 为单位的绝对值（python-docx 原生支持）
+    - firstLine：XML 中的原始单位为 twips（1440 twips = 1 英寸）；回退属性 pf.first_line_indent 为 EMU
     - firstLineChars：以字符数为单位（如 200 = 2字符），常见于中文文档
     python-docx 只读 firstLine，会漏掉 firstLineChars，所以需要直接读 XML。
     """
@@ -108,14 +115,13 @@ def get_first_line_indent(para, pf):
 
             fl = ind.get(f'{{{ns}}}firstLine')
             if fl is not None:
-                emu_val = int(fl)
-                mm_val = round(emu_val / 914400 * 25.4, 1)
+                mm_val = twips_to_mm(int(fl))
                 result["value"] = mm_val
                 result["unit"] = "mm"
                 result["raw"] = f"firstLine={fl}"
                 return result
 
-    # 回退到 python-docx 的属性
+    # 回退到 python-docx 的属性（单位为 EMU）
     if pf.first_line_indent is not None:
         mm_val = emu_to_mm(pf.first_line_indent)
         result["value"] = mm_val
@@ -198,7 +204,7 @@ def extract_page_setup(doc):
 def extract_paragraph_info(para, index):
     """提取单个段落的格式信息"""
     pf = para.paragraph_format
-    # 提取首行缩进——兼容 firstLine（EMU）和 firstLineChars（字符数）两种方式
+    # 提取首行缩进——兼容 XML firstLine（twips）、firstLineChars（字符数）与 pf.first_line_indent（EMU）
     first_indent_info = get_first_line_indent(para, pf)
 
     info = {
