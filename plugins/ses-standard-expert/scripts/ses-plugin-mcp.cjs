@@ -50,6 +50,7 @@ function runFallbackMode(lastDiagnosis) {
   let pendingInit;
   let delegatedChild;
   let delegatedReady = false;
+  let hostClosed = false;
   const queuedLines = [];
 
   const write = (reply) => {
@@ -81,6 +82,13 @@ function runFallbackMode(lastDiagnosis) {
       shell: false,
       env: process.env,
     });
+    delegatedChild.stdin.on('error', () => {
+      /* Child may exit before queued writes flush. */
+    });
+    delegatedChild.once('error', (err) => {
+      console.error(`无法启动 SES MCP 桥接进程：${err.message}`);
+      process.exit(1);
+    });
     let initHandled = false;
     const childRl = createInterface({ input: delegatedChild.stdout, crlfDelay: Infinity });
     childRl.on('line', (childLine) => {
@@ -94,11 +102,15 @@ function runFallbackMode(lastDiagnosis) {
         while (queuedLines.length > 0) {
           delegatedChild.stdin.write(queuedLines.shift() + '\n');
         }
+        if (hostClosed) {
+          delegatedChild.stdin.end();
+        }
         return;
       }
       process.stdout.write(childLine + '\n');
     });
-    delegatedChild.once('exit', (code) => {
+    delegatedChild.once('exit', (code, signal) => {
+      if (signal) process.kill(process.pid, signal);
       process.exit(code ?? 0);
     });
     delegatedChild.stdin.write(JSON.stringify(pendingInit) + '\n');
@@ -108,6 +120,24 @@ function runFallbackMode(lastDiagnosis) {
     input: process.stdin,
     crlfDelay: Infinity,
     terminal: false,
+  });
+
+  const forwardSignal = (sig) => {
+    if (delegatedChild && !delegatedChild.killed) {
+      delegatedChild.kill(sig);
+    } else {
+      input.close();
+      process.exit(0);
+    }
+  };
+  process.on('SIGINT', () => forwardSignal('SIGINT'));
+  process.on('SIGTERM', () => forwardSignal('SIGTERM'));
+
+  input.on('close', () => {
+    hostClosed = true;
+    if (delegatedChild && delegatedReady) {
+      delegatedChild.stdin.end();
+    }
   });
 
   input.on('line', (line) => {

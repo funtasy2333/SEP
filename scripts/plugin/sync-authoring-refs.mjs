@@ -8,12 +8,15 @@
  *   node scripts/plugin/sync-authoring-refs.mjs --check  # 仅校验无漂移
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
+
+const require = createRequire(import.meta.url);
+const {
   AUTHORING_REFERENCE_TOPICS,
   sliceAuthoringReference,
-} from '../../packages/shared/src/ir/authoringReferenceIndex.ts';
+} = require('../../packages/shared/src/ir/authoringReferenceIndexCore.cjs');
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SOURCE_MD = join(ROOT, 'docs/wp9-authoring-reference.md');

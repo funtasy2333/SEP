@@ -124,6 +124,114 @@ test('ses-plugin-mcp: offline discovery without SES, structured 503 on call, del
   }
 });
 
+test('ses-plugin-mcp: promoted dynamic delegation forwards host EOF and SIGTERM to child', async () => {
+  const tmp = makeTempDir('ses-promote-');
+  const sesParent = path.join(tmp, 'ses-root');
+  const pidFile = path.join(tmp, 'child.pid');
+  const sigFile = path.join(tmp, 'child.sig');
+  const expectedHome = path.join(sesParent, 'My SES 安装 [测试]');
+
+  function createLateSes() {
+    fs.mkdirSync(path.join(expectedHome, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(expectedHome, 'ses-build.json'), JSON.stringify({ version: '0.4.2-preview' }), 'utf8');
+    fs.writeFileSync(
+      path.join(expectedHome, 'scripts/ses-mcp.cjs'),
+      `'use strict';
+const fs = require('node:fs');
+const readline = require('node:readline');
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), 'utf8');
+process.on('SIGTERM', () => {
+  fs.writeFileSync(${JSON.stringify(sigFile)}, 'SIGTERM', 'utf8');
+  process.exit(0);
+});
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params.protocolVersion, serverInfo: { name: 'ses', version: '0.4.2-preview' }, capabilities: { tools: {} } } }) + '\\n');
+  else if (m.method === 'tools/call') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify({ promoted: true, pid: process.pid }) }] } }) + '\\n');
+});
+rl.on('close', () => process.exit(0));
+`,
+      'utf8',
+    );
+  }
+
+  function isAlive(pid) {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function runPromotionScenario(mode) {
+    return new Promise((resolve, reject) => {
+      fs.rmSync(sesParent, { recursive: true, force: true });
+      fs.rmSync(pidFile, { recursive: true, force: true });
+      fs.rmSync(sigFile, { recursive: true, force: true });
+      const child = spawn(process.execPath, [MCP_BRIDGE_SCRIPT], {
+        env: { ...process.env, SES_HOME: expectedHome, SES_PLUGIN_CONFIG: path.join(tmp, 'none.json') },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        reject(new Error(`scenario ${mode} timed out waiting for bridge exit`));
+      }, 5000);
+      const replies = [];
+      let buf = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        buf += chunk;
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const msg = JSON.parse(line);
+          replies.push(msg);
+          if (msg.id === 1) {
+            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+            createLateSes();
+            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_documents', arguments: {} } }) + '\n');
+          } else if (msg.id === 2) {
+            if (mode === 'eof') {
+              child.stdin.end();
+            } else {
+              child.kill('SIGTERM');
+            }
+          }
+        }
+      });
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code, signal) => {
+        clearTimeout(timer);
+        const childPid = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) : null;
+        const seenSig = fs.existsSync(sigFile) ? fs.readFileSync(sigFile, 'utf8') : null;
+        resolve({ replies, code, signal, childPid, seenSig });
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-client', version: '1.0' } } }) + '\n');
+    });
+  }
+
+  try {
+    const eofRes = await runPromotionScenario('eof');
+    assert.equal(eofRes.replies.length, 2);
+    assert.equal(JSON.parse(eofRes.replies[1].result.content[0].text).promoted, true);
+    assert.equal(eofRes.code, 0);
+    assert.ok(eofRes.childPid && !isAlive(eofRes.childPid));
+
+    const sigRes = await runPromotionScenario('sigterm');
+    assert.equal(sigRes.replies.length, 2);
+    assert.equal(sigRes.seenSig, 'SIGTERM');
+    assert.ok(sigRes.childPid && !isAlive(sigRes.childPid));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('ses-knowledge: offline concept lookup, external raw dir, and persistent user knowledge across upgrade', () => {
   const tmp = makeTempDir('ses-know-');
   try {
