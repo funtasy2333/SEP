@@ -270,7 +270,8 @@ macOS，WorkBuddy 5.13.2，本机 Streamable HTTP。用户实测的三个合成�
 
 - 在安装依赖、Playwright Chromium 和构建所需工具后运行下列命令。启动时要求 5173、13183 端口空闲。脚本使用临时数据库和本机回环，结束时清理进程和测试目录。分别预占两个端口复测，均以 `EADDRINUSE` 退出，既有监听收到零请求。
 - [服务端用例](../packages/server/src/mcp/view-e2e.spec.ts)和原有 MCP 端到端套件合计 12 项通过。先从同一个节点齐全的文档打开两次，核对一次 REST 手改和一次 MCP 写入，版本增量为 2，只有一条 AI 历史。关闭两个 SSE 流后订阅数回到基线。
-- [Chromium 模拟宿主](../packages/client/browser-tests/mcp-app.mjs)在跨源沙箱中使用真实外壳、编辑器、HTTP、SSE 和 SQLite。400、600、800 px 均完成深色主题、全屏往返、「宜」改「应」后立即引用、取消再确认、基于已保存版本修改一次、检查客户端名和高亮、重开历史、制造冲突并确认重新加载。600 px 使用 App 工具代理。另验证禁止嵌套时只读预览、拒绝发送后复制、无代理时仅保留地址、服务重启后断流恢复、归档、删除和同 ID 同版本换库拒绝。确认发送只到本地测试宿主。
+- [Chromium 模拟宿主](../packages/client/browser-tests/mcp-app.mjs)在跨源沙箱中使用真实外壳、编辑器、HTTP、SSE 和 SQLite。400、600、800 px 均完成深色主题、全屏往返、「宜」改「应」后立即引用、取消再确认、基于已保存版本修改一次、检查客户端名和高亮、重开历史、制造冲突并确认重新加载。600 px 使用 App 工具代理。另验证禁止嵌套时只读预览、拒绝发送后复制、无代理时仅保留地址、服务重启后断流恢复、归档、删除和同 ID 同版本换库拒绝。确认发送只到本地测试宿主。首次引用弹窗出现后、AI 写入前，另经 REST 核对 uid、版本增量 1 和节点 p1 的完整正文「设备应在室内使用。」
+- 已保存文档重开使用全新浏览器上下文。另用同一 Chromium 上下文验证本地草稿。只拦截第一张卡片的自动保存 PUT，失败后直接移除外层 iframe，不发送 teardown。重开显示草稿，点击恢复后才出现本地修改。观察 3.5 秒未产生 PUT，服务端版本不变。再次强制移除，另一个写入方更新服务端，重开显示「版本不一致」，无恢复按钮，正文保持远端内容。仅覆盖同一存储分区内已记录的正文草稿，未验证实际桌面宿主的存储保留策略。
 - [Codex 后端探针](../spike/mcp-apps/codex.mjs)使用临时 HOME 和本地模拟响应。CLI 0.180.0-alpha.5.1、app-server 0.180.0 通过 stdio 和 HTTP 各自有、无 UI 声明的四组探针，HTML、JSON、私有元数据及 CSP 能透传，模型请求中无 App 专用探针。
 
 ```bash
@@ -283,7 +284,7 @@ pnpm --filter @ses/client test:mcp-app
 
 macOS 27.2.1 arm64，Node 24.24.0，pnpm 10.33.0。2026-12-27 在含中文和空格的目录测试，PATH 移除全局 Node 和 pnpm。读取外壳（未压缩 UTF-8 共 183169 字节）后 3000、5173 仍空闲。重新打包的 `defed709` 在模拟升级锁期间可以发现，业务工具返回 `ses-upgrading`，未创建运行目录。移除测试锁后首次业务调用约 1.36 秒启动。断开 stdio 后 SES 常驻，文档保存、DOCX 导出和隔离快捷方式检查通过，退出后释放端口。未切断整机公网。
 
-在 `0a33746f` 以校验过 SHA-256 的 macOS v0.4.1-preview 便携包为起点，经本地模拟更新源升级至测试包 9.9.11-preview。注入损坏入口的 9.9.12-preview 后回滚至 9.9.11，状态为 `rolled-back/done`。核对了 uid、revision 1、正文、一条历史、配置、快捷方式、入口和快照。测试版本未发布。Windows v0.4.1 资产和执行器仅做静态复核，缺原生新装、升级和失败回滚结果。
+在 `0a33746f` 以校验过 SHA-256 的 macOS v0.4.1-preview 便携包为起点，经本地模拟更新源升级至测试包 9.9.11-preview。注入损坏入口的 9.9.12-preview 后回滚至 9.9.11，状态为 `rolled-back/done`。核对了 uid、revision 1、正文、一条历史、配置、快捷方式、入口和快照。测试版本未发布。本机只静态复核了 Windows v0.4.1 资产和执行器，未执行 Windows 原生新装、升级及失败回滚。原生 CI 的状态、覆盖范围和日志见 [PR #175 的检查记录](https://github.com/funtasy2333/SEP/pull/175/checks)。
 
 ### 第 6 节逐项证据
 
@@ -305,13 +306,13 @@ macOS 27.2.1 arm64，Node 24.24.0，pnpm 10.33.0。2026-12-27 在含中文和空
 | 12 | 命令边界 | [启动器固定脚本、忽略外部参数](../scripts/mcp/start.test.cjs) |
 | 13 | 保存后引用 | [等待保存、再次输入或冲突时取消](../packages/client/src/views/EditorView.quote.test.ts) |
 | 14 | 目标定位 | [重复文本与跨节点](../packages/client/src/mcp-embed/quote.test.ts)、[前言容器](../packages/client/src/views/EditorView.quote.test.ts) |
-| 15 | 销毁恢复 | [正常销毁](../packages/client/src/mcp-app/shell.test.ts)、[强制回收恢复已记录草稿](../packages/client/src/mcp-embed/drafts.test.ts) |
+| 15 | 销毁恢复 | [正常销毁](../packages/client/src/mcp-app/shell.test.ts)、[模拟 IndexedDB 和模块重载的单元测试](../packages/client/src/mcp-embed/drafts.test.ts)、[Chromium 同一上下文强制移除与手动恢复](../packages/client/browser-tests/mcp-app.mjs) |
 | 16 | 多卡片资源 | [隐藏停轮询](../packages/client/src/mcp-app/shell.test.ts)、[多流释放](../packages/server/src/mcp/view-e2e.spec.ts) |
 | 17 | 显式启动 | [被动读不启动](../scripts/mcp/upstream.test.cjs)、[启动按钮条件](../packages/client/src/mcp-app/shell.test.ts) |
 | 18 | 并发与取消 | [双进程只启动一次、取消不写入](../scripts/mcp/start.test.cjs) |
 | 19 | 协议与身份 | [逐行 JSON](../scripts/mcp/discovery.test.cjs)、[真实客户端名](../packages/server/src/mcp/view-e2e.spec.ts) |
 | 20 | 会话恢复 | [仅明确失效时重握手，响应丢失不重放](../scripts/mcp/upstream.test.cjs) |
-| 21 | 发行与更新 | [包结构](../scripts/test_mcp_package.py)、[回滚](../scripts/test_apply_update.py)，原生 macOS 记录见上，Windows 未验。 |
+| 21 | 发行与更新 | [包结构](../scripts/test_mcp_package.py)、[回滚](../scripts/test_apply_update.py)，原生 macOS 记录见上，本机未验 Windows。 |
 | 22 | 高亮归因 | [三秒高亮](../packages/client/src/mcp-embed/highlight.test.ts)、[跳版不误标](../packages/client/src/views/EditorView.externalChange.test.ts) |
 | 23 | 窄屏 | [三档宽度下的保存、引用和冲突处理](../packages/client/browser-tests/mcp-app.mjs)，仅模拟宿主。 |
 
@@ -333,4 +334,4 @@ macOS 27.2.1 arm64，Node 24.24.0，pnpm 10.33.0。2026-12-27 在含中文和空
 4. 分别拒绝嵌套、资源、消息和外链。切换主题、全屏、400/600/800 px。停机开旧卡片，核对资源读取未自启，重启后核对 uid。
 5. 退出宿主后确认服务常驻，再用「退出SES」停服并核对进程与锁。
 
-**发布边界**　仅报告已验证的本地功能。三款宿主完整编辑目标及 Windows 原生升级仍未完成，不据此关闭 Issue。误启动、误读写、泄露、未经确认发送、重复写入、无提示丢草稿、HTTP 回归或无法回滚均阻止发布。发生异常按[接入文档](wp9-mcp-local-setup.md)保留草稿并回退。
+**发布边界**　仅报告已验证的本地功能。三款宿主完整编辑目标仍未完成，Windows 原生升级未在本机验证，不据此关闭 Issue。误启动、误读写、泄露、未经确认发送、重复写入、无提示丢草稿、HTTP 回归或无法回滚均阻止发布。发生异常按[接入文档](wp9-mcp-local-setup.md)保留草稿并回退。

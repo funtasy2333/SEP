@@ -97,8 +97,8 @@ async function seed() {
   return call('open_document_view', { documentId: id, nodeId: 'p1' })
 }
 
-async function mount(view, { width = 600, blocked = false, channel = 'serverResources', reject = false } = {}) {
-  const page = await browser.newPage({ viewport: { width, height: 850 } })
+async function mount(view, { context = browser, width = 600, blocked = false, channel = 'serverResources', reject = false } = {}) {
+  const page = await context.newPage({ viewport: { width, height: 850 } })
   page.setDefaultTimeout(10000)
   const messages = []
   const host = 'http://127.0.0.1:13184'
@@ -173,6 +173,13 @@ async function workflow(width) {
   await inner.locator('[data-quote]').click()
   await card.locator('#quote-panel strong').filter({ hasText: '版本 ' + (revision + 1) }).waitFor()
   assert.equal(await card.locator('#quote-panel blockquote').textContent(), '应')
+  const human = await rest(path)
+  const chapter = human.content.content.find(node => node.attrs?.nodeId === 'ch1')
+  const p1 = chapter.content.find(node => node.attrs?.nodeId === 'p1')
+  assert.ok(p1, 'missing saved paragraph p1')
+  assert.equal(human.uid, uid)
+  assert.equal(human.revision, revision + 1)
+  assert.equal(p1.content.map(node => node.text).join(''), '设备应在室内使用。')
   await card.locator('#cancel-quote').click()
   assert.deepEqual(messages, [])
   const saved = inner.getByText('设备应在室内使用。', { exact: true })
@@ -222,6 +229,56 @@ async function conflict({ page, inner, messages }, path, revision) {
   assert.ok(!(await inner.locator('.ProseMirror').textContent()).includes('本地修改'))
   assert.equal((await rest(path)).revision, revision + 1)
   assert.deepEqual(messages, [])
+}
+
+async function recoverDraft() {
+  const view = await seed()
+  const { documentId, revision } = view.structuredContent
+  const path = 'documents/' + documentId
+  const context = await browser.newContext()
+  try {
+    const first = await mount(view, { context })
+    const url = editor + '/api/' + path
+    // Only the original card loses its PUT. Subsequent cards can really overwrite the server.
+    await first.page.route(url, route => route.request().method() === 'PUT'
+      ? route.abort('internetdisconnected') : route.continue())
+    const failed = first.page.waitForEvent('requestfailed', request =>
+      request.url() === url && request.method() === 'PUT')
+    await first.inner.getByText('设备宜在室内使用。', { exact: true }).click()
+    await first.page.keyboard.insertText('本地草稿')
+    await failed
+    await first.page.locator('iframe').evaluate(frame => frame.remove())
+    await first.page.close()
+
+    const writes = []
+    context.on('request', request => {
+      if (request.method() === 'PUT' && request.url() === url) writes.push(request.method())
+    })
+    const second = await mount(view, { context })
+    const restore = second.inner.locator('[data-draft-kind=body] [data-restore]')
+    await restore.waitFor()
+    const body = second.inner.locator('.ProseMirror')
+    assert.equal((await body.textContent()).includes('本地草稿'), false)
+    await restore.click()
+    await body.filter({ hasText: '本地草稿' }).waitFor()
+    await restore.waitFor({ state: 'hidden' })
+    // Observe a complete 3 s autosave window after the user explicitly restores to the editor.
+    await second.page.waitForTimeout(3500)
+    assert.equal((await rest(path)).revision, revision)
+    await second.page.locator('iframe').evaluate(frame => frame.remove())
+    await second.page.close()
+
+    const remote = await rest(path, 'PUT', { baseRevision: revision, title: '另一窗口的修改' })
+    const third = await mount(view, { context })
+    await third.inner.locator('[data-draft-kind=body]').getByText('版本不一致').waitFor()
+    assert.equal(await third.inner.locator('[data-restore]').count(), 0)
+    await third.inner.getByText('设备宜在室内使用。', { exact: true }).waitFor()
+    assert.deepEqual(writes, [])
+    assert.equal((await rest(path)).revision, remote.revision)
+    console.log('same-context forced iframe removal, explicit draft restore and stale draft isolation OK')
+  } finally {
+    await context.close()
+  }
 }
 
 async function fallback(view) {
@@ -292,6 +349,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const original = await seed()
   for (const width of [400, 600, 800]) await workflow(width)
+  await recoverDraft()
   await lifecycle()
   await switchDatabase(original)
 } finally {
