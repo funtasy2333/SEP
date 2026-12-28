@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { getEmbedSession } from '@/mcp-embed/handshake'
 import { checkpoint, probeDraftStorage, removeDraft, restore, type Draft } from '@/mcp-embed/drafts'
 import { useDocumentStore } from '@/stores/document'
@@ -16,13 +16,18 @@ export function useEmbedDrafts(core: StandardEditorCore, p: DocumentPersistence)
   const store = useDocumentStore()
   const cardId = crypto.randomUUID()
   const recovered = shallowRef<Draft[]>([])
-  const notice = ref('')
+  const otherNotice = ref('')
+  const failedWrites = reactive(new Set<Kind>())
+  const notice = computed(() => {
+    if (!failedWrites.size) return otherNotice.value
+    const names = Array.from(failedWrites, kind => draftNames[kind]).join('、')
+    return `${names}的本地草稿写入失败，请保存或复制未保存的修改，暂勿关闭卡片。`
+  })
   const local = new Map<Kind, Draft>()
   const pending = new Map<Kind, Promise<boolean>>()
   let seq = 0
   let active = true
   let enabled = false
-  const storageWarning = '本地草稿写入失败，请立即保存或复制修改，暂勿关闭卡片。'
 
   async function prepare() {
     try {
@@ -33,7 +38,7 @@ export function useEmbedDrafts(core: StandardEditorCore, p: DocumentPersistence)
       enabled = true
       return true
     } catch {
-      notice.value = '无法使用本地草稿存储，当前仅能只读查看。请在 SES 工作台中编辑。'
+      otherNotice.value = '无法使用本地草稿存储，当前仅能只读查看。请在 SES 工作台中编辑。'
       return false
     }
   }
@@ -45,16 +50,20 @@ export function useEmbedDrafts(core: StandardEditorCore, p: DocumentPersistence)
     if (payload === null) {
       if (!previous) return
       local.delete(kind)
+      failedWrites.delete(kind)
       const last = pending.get(kind)
       pending.delete(kind)
       // 等待最后一次写事务落盘，旧保存响应不能删除同卡后续编辑。
-      void last?.then(() => removeDraft(previous)).catch(() => { notice.value = '已保存，但本地草稿未能清理。' })
+      void last?.then(() => removeDraft(previous)).catch(() => { otherNotice.value = '已保存，但本地草稿未能清理。' })
       return
     }
     const draft = { ...session.ref, kind, payload, cardId, baseRevision: doc.revision, seq: ++seq, updatedAt: Date.now() }
     local.set(kind, draft)
-    pending.set(kind, checkpoint(draft).then(() => true, () => {
-      if (local.get(kind) === draft) notice.value = storageWarning
+    pending.set(kind, checkpoint(draft).then(() => {
+      if (local.get(kind) === draft) failedWrites.delete(kind)
+      return true
+    }, () => {
+      if (local.get(kind) === draft) failedWrites.add(kind)
       return false
     }))
   }
@@ -81,8 +90,8 @@ export function useEmbedDrafts(core: StandardEditorCore, p: DocumentPersistence)
     try {
       const removed = await removeDraft(draft)
       recovered.value = recovered.value.filter(d => d !== draft)
-      if (!removed) notice.value = '该草稿已在其他卡片中变化，请重开查看。'
-    } catch { notice.value = '本地草稿未能清理，请稍后重试。' }
+      if (!removed) otherNotice.value = '该草稿已在其他卡片中变化，请重开查看。'
+    } catch { otherNotice.value = '本地草稿未能清理，请稍后重试。' }
   }
 
   async function recover(draft: Draft) {
@@ -90,7 +99,7 @@ export function useEmbedDrafts(core: StandardEditorCore, p: DocumentPersistence)
     if (!editor || !editor.isEditable || p.saveConflict.value || p.persistenceOperation.value ||
         draft.baseRevision !== store.currentDocument?.revision || local.has(draft.kind) ||
         (draft.kind === 'body' && core.hasUnappliedLandscapeEdits())) {
-      notice.value = '当前已有修改或版本已变化，请先另存草稿。'
+      otherNotice.value = '当前已有修改或版本已变化，请先另存草稿。'
       return
     }
     try {
@@ -102,7 +111,7 @@ export function useEmbedDrafts(core: StandardEditorCore, p: DocumentPersistence)
       } else if (!await core.restoreLandscapeDraft(draft.payload)) throw new Error()
       // 先把恢复的编辑持久化到新卡片，写入失败时保留来源草稿。
       if (await pending.get(draft.kind)) await discard(draft)
-    } catch { notice.value = '无法恢复到当前文档，请另存草稿后核对。' }
+    } catch { otherNotice.value = '无法恢复到当前文档，请另存草稿后核对。' }
   }
 
   function download(draft: Draft) {

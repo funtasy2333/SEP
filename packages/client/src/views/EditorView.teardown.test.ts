@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { nextTick } from 'vue'
 import { expect, it, vi } from 'vitest'
-import { restore } from '@/mcp-embed/drafts'
+import * as drafts from '@/mcp-embed/drafts'
 import { mount, dispose, core, persistence, get, put, session, doc, edit, landscape } from './embeddedEditor.fixture'
 
 it('recover after abrupt disposal without overwriting a newer server revision', async () => {
@@ -32,10 +32,42 @@ it('reports storage failure and prevents body or settings writes', async () => {
   expect(put).not.toHaveBeenCalled()
 })
 
+const warning = () => document.querySelector('.draft-recovery [role="alert"]')?.textContent
+
+it('clears a failed body checkpoint warning after the server saves the edit', async () => {
+  await mount()
+  vi.spyOn(drafts, 'checkpoint').mockRejectedValueOnce(new Error('write failed'))
+  edit('修改')
+  await vi.waitFor(() => expect(warning()).toContain('草稿写入失败'))
+  expect(await persistence.handleSave()).toBe(true)
+  await nextTick()
+  expect(warning()).toBeUndefined()
+})
+
+it('clears only the recovered draft kind and ignores late checkpoint failures', async () => {
+  await mount()
+  const checkpoint = vi.spyOn(drafts, 'checkpoint')
+  checkpoint.mockRejectedValueOnce(new Error('write failed'))
+  landscape({ table: '未保存' })
+  await vi.waitFor(() => expect(warning()).toContain('横页表格'))
+  edit('修改')
+  await vi.waitFor(async () => expect(await drafts.restore(session.ref)).toHaveLength(1))
+  expect(warning()).toContain('横页表格')
+  let reject!: (error: Error) => void
+  checkpoint.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+  landscape({ table: '旧修改' })
+  landscape({ table: '新修改' })
+  await vi.waitFor(() => expect(warning()).toBeUndefined())
+  reject(new Error('stale'))
+  await nextTick()
+  await nextTick()
+  expect(warning()).toBeUndefined()
+})
+
 it('recovers only on request, without automatically submitting a recovered draft', async () => {
   await mount()
   edit('本地稿')
-  await vi.waitFor(async () => expect(await restore(session.ref)).toHaveLength(1))
+  await vi.waitFor(async () => expect(await drafts.restore(session.ref)).toHaveLength(1))
   dispose()
   await mount()
   expect(core.editor.value!.getText()).not.toContain('本地稿')
@@ -45,7 +77,7 @@ it('recovers only on request, without automatically submitting a recovered draft
   expect(persistence.dirty.value).toBe(true)
   expect(put).not.toHaveBeenCalled()
   await persistence.handleSave()
-  await vi.waitFor(async () => expect(await restore(session.ref)).toHaveLength(0))
+  await vi.waitFor(async () => expect(await drafts.restore(session.ref)).toHaveLength(0))
 })
 
 it('waits for in-flight save, retains newer edits and never saves settings during teardown', async () => {
@@ -64,9 +96,9 @@ it('waits for in-flight save, retains newer edits and never saves settings durin
     type: 'ses:flushed', requestId: 'abc', result: 'draft',
   }))
   dispose()
-  const drafts = await restore(session.ref)
-  expect(drafts.map(d => d.kind).sort()).toEqual(['body','settings'])
-  expect(JSON.stringify(drafts)).toContain('再写')
+  const stored = await drafts.restore(session.ref)
+  expect(stored.map(d => d.kind).sort()).toEqual(['body','settings'])
+  expect(JSON.stringify(stored)).toContain('再写')
   expect(put).toHaveBeenCalledTimes(1)
   expect(put.mock.calls[0]![1]).not.toHaveProperty('meta')
 })
@@ -89,7 +121,7 @@ async function saveSettingsWhileEditing(title: string) {
 
 it.each(['稍后输入', doc(7).meta.titleCn])('retains settings changed to "%s" while saving', async title => {
   await saveSettingsWhileEditing(title)
-  await vi.waitFor(async () => expect(await restore(session.ref)).toMatchObject([
+  await vi.waitFor(async () => expect(await drafts.restore(session.ref)).toMatchObject([
     { kind: 'settings', baseRevision: 8, payload: { titleCn: title } },
   ]))
   flushCard()

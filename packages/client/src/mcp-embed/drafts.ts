@@ -69,8 +69,11 @@ function key({ uid, documentId, cardId, kind }: Draft) {
 
 export async function checkpoint(draft: Draft): Promise<void> {
   const { uid, documentId, cardId, baseRevision, kind, payload, seq, updatedAt } = draft
+  // 编辑器 JSON 内的表格 colwidth 等属性可能仍是 Vue 代理，structuredClone 无法复制。
+  // 正文按服务端的 JSON 格式同步取快照，避免等待 IndexedDB 时混入下一次编辑。
   const snapshot: Draft = {
-    uid, documentId, cardId, baseRevision, kind, payload: structuredClone(payload), seq, updatedAt,
+    uid, documentId, cardId, baseRevision, kind, seq, updatedAt,
+    payload: kind === 'body' ? JSON.parse(JSON.stringify(payload)) : structuredClone(payload),
   }
   const id = key(snapshot)
   return transact('readwrite', async store => {
