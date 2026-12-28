@@ -263,3 +263,90 @@ describe('assertNumberingIntegrity', () => {
     expect(() => assertNumberingIntegrity(pkg)).toThrow(/没有 word\/numbering\.xml/)
   })
 })
+
+// ---------------- Windows Word 兼容性结构不变式 ----------------
+
+const COMPAT_NS =
+  `${HDR_NS} ` +
+  'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" ' +
+  'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ' +
+  'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+  'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" ' +
+  'xmlns:v="urn:schemas-microsoft-com:vml" ' +
+  'xmlns:o="urn:schemas-microsoft-com:office:office"'
+
+function buildCompatValidPackage(): DocxPackage {
+  const anchor =
+    '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251658240" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">' +
+    '<wp:simplePos x="0" y="0"/>' +
+    '<wp:positionH relativeFrom="column"><wp:align>center</wp:align></wp:positionH>' +
+    '<wp:positionV relativeFrom="line"><wp:posOffset>12700</wp:posOffset></wp:positionV>' +
+    '<wp:extent cx="100000" cy="0"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>' +
+    '<wp:docPr id="1" name="line"/><wp:cNvGraphicFramePr/>' +
+    '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">' +
+    '<wps:wsp><wps:cNvCnPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100000" cy="0"/></a:xfrm>' +
+    '<a:prstGeom prst="line"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>' +
+    '</a:graphicData></a:graphic></wp:anchor>'
+  const documentXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    `<w:document ${COMPAT_NS}><w:body>` +
+    `<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${anchor}</w:drawing></mc:Choice>` +
+    '<mc:Fallback><w:pict><v:line id="line" from="0,0" to="10pt,0"/></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>' +
+    '<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdHdr1"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr></w:p>' +
+    '<w:sectPr><w:headerReference w:type="even" r:id="rIdHdr2"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>' +
+    '</w:body></w:document>'
+  const hdr1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${HDR_NS}><w:p/></w:hdr>`
+  const hdr2 =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${COMPAT_NS}><w:p><w:r><w:drawing>` +
+    anchor.replace('id="1"', 'id="2"') +
+    '</w:drawing></w:r></w:p></w:hdr>'
+  return buildPackage({
+    documentXml,
+    title: 'Windows Word 兼容测试包',
+    createdAt: '2026-09-25T08:00:00.000Z',
+    relatedParts: [
+      { id: 'rIdHdr1', target: 'word/header1.xml', relationshipType: `${REL}header`, content: hdr1, contentType: `${WML}header+xml` },
+      { id: 'rIdHdr2', target: 'word/header2.xml', relationshipType: `${REL}header`, content: hdr2.replace(/<wps:wsp>[\s\S]*<\/wps:wsp>/, '<w:t/>'), contentType: `${WML}header+xml` },
+    ],
+  })
+}
+
+describe('assertWellFormed / Windows Word 兼容性检查', () => {
+  it('规范的 AlternateContent 直线、唯一 docPr 和不重复页眉引用通过', () => {
+    expect(() => assertWellFormed(buildCompatValidPackage())).not.toThrow()
+  })
+
+  it('headerReference 重复绑定同一 r:id 时抛错', () => {
+    const pkg = clone(buildCompatValidPackage())
+    pkg.parts['word/document.xml'] = pkg.parts['word/document.xml'].replace('r:id="rIdHdr2"', 'r:id="rIdHdr1"')
+    expect(() => assertWellFormed(pkg)).toThrow(/重复绑定/)
+  })
+
+  it('跨部件 wp:docPr/@id 重复时抛错', () => {
+    const pkg = clone(buildCompatValidPackage())
+    pkg.parts['word/header2.xml'] = pkg.parts['word/header2.xml'].replace('wp:docPr id="2"', 'wp:docPr id="1"')
+    expect(() => assertWellFormed(pkg)).toThrow(/wp:docPr\/@id="1".*重复/)
+  })
+
+  it('wp:anchor 缺少 effectExtent 或 cNvGraphicFramePr 时抛错', () => {
+    const pkg1 = clone(buildCompatValidPackage())
+    pkg1.parts['word/document.xml'] = pkg1.parts['word/document.xml'].replace('<wp:effectExtent l="0" t="0" r="0" b="0"/>', '')
+    expect(() => assertWellFormed(pkg1)).toThrow(/wp:effectExtent/)
+
+    const pkg2 = clone(buildCompatValidPackage())
+    pkg2.parts['word/document.xml'] = pkg2.parts['word/document.xml'].replace('<wp:cNvGraphicFramePr/>', '')
+    expect(() => assertWellFormed(pkg2)).toThrow(/wp:cNvGraphicFramePr/)
+  })
+
+  it('wps:wsp 缺少 AlternateContent/Fallback 包裹或直线误用 cNvSpPr 时抛错', () => {
+    const pkg1 = clone(buildCompatValidPackage())
+    pkg1.parts['word/document.xml'] = pkg1.parts['word/document.xml']
+      .replace('<mc:AlternateContent><mc:Choice Requires="wps">', '')
+      .replace(/<\/mc:Choice><mc:Fallback>[\s\S]*?<\/mc:AlternateContent>/, '')
+    expect(() => assertWellFormed(pkg1)).toThrow(/AlternateContent/)
+
+    const pkg2 = clone(buildCompatValidPackage())
+    pkg2.parts['word/document.xml'] = pkg2.parts['word/document.xml'].replace('<wps:cNvCnPr/>', '<wps:cNvSpPr/>')
+    expect(() => assertWellFormed(pkg2)).toThrow(/wps:cNvCnPr/)
+  })
+})

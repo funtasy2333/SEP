@@ -32,6 +32,10 @@ function extractRunText(r: XmlElement): string {
     else if (child.name === 'w:br') out += '⏎'
     else if (child.name === 'w:tab') out += '⇥'
     else if (child.name === 'w:drawing') out += '〔图〕'
+    else if (child.name === 'mc:AlternateContent') {
+      const choice = child.children.find((c): c is XmlElement => c.kind === 'element' && c.name === 'mc:Choice')
+      if (choice) out += extractRunText(choice)
+    }
     // 其余（rPr、fldChar、instrText…）不影响提取的文本，忽略
   }
   return out

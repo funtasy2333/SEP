@@ -45,15 +45,23 @@ describe('WP7.4 横排分节', () => {
   it.each(['portrait', 'landscape'] as const)('%s 末图后只有一条居中的 41.4 mm × 1 pt 矢量终结线', (orientation) => {
     const pkg = render(docWith([{ ...landscapeFigure('fig1'), orientation }]))
     const xml = pkg.parts['word/document.xml']!
+    expect(xml).toContain('<w:document');
+    expect(() => assertWellFormed(pkg)).not.toThrow()
     const style = orientation === 'landscape' ? 'SesEndMarkLandscape' : 'SesEndMark'
     const last = xml.slice(xml.lastIndexOf('<w:p>'), xml.lastIndexOf('</w:p>'))
     expect(last).toContain(`<w:pStyle w:val="${style}"/>`)
     expect(last).not.toContain('<w:pBdr')
     expect(last).not.toContain('<a:blip')
+    expect(last).toContain('<mc:AlternateContent><mc:Choice Requires="wps">')
+    expect(last).toContain('<mc:Fallback><w:pict><v:line')
     expect(xml.match(/<wps:wsp>/g)).toHaveLength(1)
     expect(last).toContain('<wp:positionH relativeFrom="column"><wp:align>center</wp:align>')
     expect(last).toContain('<wp:positionV relativeFrom="line"><wp:posOffset>323850</wp:posOffset>')
     expect(last).toContain('<wp:extent cx="1490400" cy="0"/>')
+    expect(last).toContain('<wp:effectExtent l="0" t="0" r="0" b="0"/>')
+    expect(last).toContain('<wp:cNvGraphicFramePr/>')
+    expect(last).toContain('<wps:cNvCnPr/>')
+    expect(last).not.toContain('<wps:cNvSpPr')
     expect(last).toContain('<a:ext cx="1490400" cy="0"/>')
     expect(last).toContain('<a:prstGeom prst="line">')
     expect(last).toContain('<a:ln w="12700" cap="flat"><a:solidFill><a:srgbClr val="000000"/>')
@@ -69,9 +77,9 @@ describe('WP7.4 横排分节', () => {
     expect(sections).toEqual([
       '§ type=nextPage pgNumType=— start=— orient=— refs=0',
       '§ type=oddPage pgNumType=upperRoman start=1 orient=— refs=4',
-      '§ type=nextPage pgNumType=upperRoman start=— orient=— refs=4',
-      '§ type=nextPage pgNumType=upperRoman start=— orient=landscape refs=4',
-      '§ type=oddPage pgNumType=decimal start=1 orient=— refs=4',
+      '§ type=nextPage pgNumType=upperRoman start=— orient=— refs=0',
+      '§ type=nextPage pgNumType=upperRoman start=— orient=landscape refs=0',
+      '§ type=oddPage pgNumType=decimal start=1 orient=— refs=0',
     ])
   })
 
@@ -124,7 +132,7 @@ describe('WP7.4 横排分节', () => {
     const outline = docxOutline(pkg)
     const sections = outline.split('\n').filter((line) => line.startsWith('§'))
     expect(sections.map((line) => line.match(/orient=([^ ]+)/)?.[1])).toEqual(['—', '—', '—', 'landscape'])
-    expect(outline).toMatch(/SesEndMarkLandscape │ — │ 〔图〕\n§ type=nextPage pgNumType=decimal start=— orient=landscape refs=4$/)
+    expect(outline).toMatch(/SesEndMarkLandscape │ — │ 〔图〕\n§ type=nextPage pgNumType=decimal start=— orient=landscape refs=0$/)
     const xml = pkg.parts['word/document.xml']!
     const lastRow = xml.slice(xml.lastIndexOf('<w:tr>'), xml.lastIndexOf('</w:tr>') + '</w:tr>'.length)
     expect(lastRow).toContain('<w:cantSplit/>')

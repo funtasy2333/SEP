@@ -32,7 +32,15 @@ import { separateAdjacentTables } from './body/table'
 import { primaryCoverStdCode, renderBackCover, renderCover } from './cover'
 import { buildStaticToc } from './toc'
 import { buildPackage, createRelationshipIdAllocator, type DocxRelatedPart } from './package'
-import { buildEmptyHeaderFooterParts, buildHeaderFooterParts, createSectionManager, type HeaderFooterRelIds, type SectionKind, type SectionManager } from './sections'
+import {
+  buildEmptyHeaderFooterParts,
+  buildHeaderFooterParts,
+  createSectionManager,
+  watermarkHeaderSlots,
+  type HeaderFooterRelIds,
+  type SectionKind,
+  type SectionManager,
+} from './sections'
 import { buildStylesXml } from './styles'
 import type { DocxPackage, DocxRenderOptions } from './types'
 import { assertFootnoteReferences, documentHasFootnotes } from '../footnotes'
@@ -91,6 +99,14 @@ const DOCUMENT_NS =
   'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
   'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
+const DOCUMENT_ROOT_NS =
+  `${DOCUMENT_NS} ` +
+  'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" ' +
+  'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ' +
+  'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+  'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" ' +
+  'xmlns:v="urn:schemas-microsoft-com:vml" ' +
+  'xmlns:o="urn:schemas-microsoft-com:office:office"'
 const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
 const WML = 'application/vnd.openxmlformats-officedocument.wordprocessingml.'
@@ -190,15 +206,22 @@ export function renderDocxTraced(
     return [noteNumber(footnote.id, labels), lineCount * 4.2 + 2]
   })))
   const hasBackCover = Boolean(opts.coverLayout?.backCover?.enabled)
-  const headerFooterParts = buildHeaderFooterParts(primaryCoverStdCode(doc.meta.stdCode), opts.coverLayout?.watermark)
+  const wmSlots = watermarkHeaderSlots(opts.coverLayout?.watermark)
   const relIds: HeaderFooterRelIds = {
     header1: allocateRelId(),
     header2: allocateRelId(),
     footer1: allocateRelId(),
     footer2: allocateRelId(),
-    ...(hasBackCover ? { emptyHeader: allocateRelId(), emptyFooter: allocateRelId() } : {}),
-    ...(headerFooterParts.frontHeader1 ? { frontHeader1: allocateRelId() } : {}),
-    ...(headerFooterParts.frontHeader2 ? { frontHeader2: allocateRelId() } : {}),
+    ...(hasBackCover
+      ? {
+          emptyHeaderOdd: allocateRelId(),
+          emptyHeaderEven: allocateRelId(),
+          emptyFooterOdd: allocateRelId(),
+          emptyFooterEven: allocateRelId(),
+        }
+      : {}),
+    ...(wmSlots.odd ? { frontHeader1: allocateRelId() } : {}),
+    ...(wmSlots.even ? { frontHeader2: allocateRelId() } : {}),
   }
   const footnotesRelId = bodyFootnotes.length > 0 ? allocateRelId() : undefined
   const emptyHeaderFooterParts = hasBackCover ? buildEmptyHeaderFooterParts() : undefined
@@ -278,30 +301,50 @@ export function renderDocxTraced(
   body = keepLastContentWithEndMark(body)
   body += renderEndMark(ctx, finalContentLandscape)
   body += sectionManager.finalSectPr()
+  // 在封面、正文及终结线全部渲染完后再分配水印绘图 ID，确保正文 mediaIndex 不变且全包 docPr ID 唯一。
+  const headerFooterParts = buildHeaderFooterParts(
+    primaryCoverStdCode(doc.meta.stdCode),
+    opts.coverLayout?.watermark,
+    ctx.allocateDrawingId,
+  )
 
   if (bodyFootnotes.length > 0 && body.includes('w:orient="landscape"')) {
     ctx.warnings.push({ code: 'footnote-landscape-separator', message: '文档含条文脚注和横排节；Word 横排页的条文脚注分隔线尚未支持按版心1/4自动调整，请校对横排脚注及跨页延续。' })
   }
 
-  const documentXml = `${XML_DECL}<w:document ${DOCUMENT_NS}><w:body>${body}</w:body></w:document>`
+  const documentXml = `${XML_DECL}<w:document ${DOCUMENT_ROOT_NS}><w:body>${body}</w:body></w:document>`
+
+  let nextHeaderNum = 3
+  const emptyParts: DocxRelatedPart[] =
+    hasBackCover &&
+    relIds.emptyHeaderOdd &&
+    relIds.emptyHeaderEven &&
+    relIds.emptyFooterOdd &&
+    relIds.emptyFooterEven &&
+    emptyHeaderFooterParts
+      ? [
+          { id: relIds.emptyHeaderOdd, target: `word/header${nextHeaderNum++}.xml`, relationshipType: `${REL}header`, content: emptyHeaderFooterParts.emptyHeaderOdd, contentType: `${WML}header+xml` },
+          { id: relIds.emptyHeaderEven, target: `word/header${nextHeaderNum++}.xml`, relationshipType: `${REL}header`, content: emptyHeaderFooterParts.emptyHeaderEven, contentType: `${WML}header+xml` },
+          { id: relIds.emptyFooterOdd, target: 'word/footer3.xml', relationshipType: `${REL}footer`, content: emptyHeaderFooterParts.emptyFooterOdd, contentType: `${WML}footer+xml` },
+          { id: relIds.emptyFooterEven, target: 'word/footer4.xml', relationshipType: `${REL}footer`, content: emptyHeaderFooterParts.emptyFooterEven, contentType: `${WML}footer+xml` },
+        ]
+      : []
+  const frontHeaderParts: DocxRelatedPart[] = [
+    ...(relIds.frontHeader1 && headerFooterParts.frontHeader1 ? [{
+      id: relIds.frontHeader1, target: `word/header${nextHeaderNum++}.xml`, relationshipType: `${REL}header`, content: headerFooterParts.frontHeader1, contentType: `${WML}header+xml`,
+    }] : []),
+    ...(relIds.frontHeader2 && headerFooterParts.frontHeader2 ? [{
+      id: relIds.frontHeader2, target: `word/header${nextHeaderNum++}.xml`, relationshipType: `${REL}header`, content: headerFooterParts.frontHeader2, contentType: `${WML}header+xml`,
+    }] : []),
+  ]
 
   const relatedParts: DocxRelatedPart[] = [
     { id: relIds.header1, target: 'word/header1.xml', relationshipType: `${REL}header`, content: headerFooterParts.header1, contentType: `${WML}header+xml` },
     { id: relIds.header2, target: 'word/header2.xml', relationshipType: `${REL}header`, content: headerFooterParts.header2, contentType: `${WML}header+xml` },
     { id: relIds.footer1, target: 'word/footer1.xml', relationshipType: `${REL}footer`, content: headerFooterParts.footer1, contentType: `${WML}footer+xml` },
     { id: relIds.footer2, target: 'word/footer2.xml', relationshipType: `${REL}footer`, content: headerFooterParts.footer2, contentType: `${WML}footer+xml` },
-    ...(hasBackCover && relIds.emptyHeader && relIds.emptyFooter && emptyHeaderFooterParts
-      ? [
-          { id: relIds.emptyHeader, target: 'word/header3.xml', relationshipType: `${REL}header`, content: emptyHeaderFooterParts.emptyHeader, contentType: `${WML}header+xml` },
-          { id: relIds.emptyFooter, target: 'word/footer3.xml', relationshipType: `${REL}footer`, content: emptyHeaderFooterParts.emptyFooter, contentType: `${WML}footer+xml` },
-        ]
-      : []),
-    ...(relIds.frontHeader1 && headerFooterParts.frontHeader1 ? [{
-      id: relIds.frontHeader1, target: 'word/header4.xml', relationshipType: `${REL}header`, content: headerFooterParts.frontHeader1, contentType: `${WML}header+xml`,
-    }] : []),
-    ...(relIds.frontHeader2 && headerFooterParts.frontHeader2 ? [{
-      id: relIds.frontHeader2, target: 'word/header5.xml', relationshipType: `${REL}header`, content: headerFooterParts.frontHeader2, contentType: `${WML}header+xml`,
-    }] : []),
+    ...emptyParts,
+    ...frontHeaderParts,
     ...(footnotesRelId ? [{
       id: footnotesRelId,
       target: 'word/footnotes.xml',

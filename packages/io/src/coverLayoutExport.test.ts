@@ -72,7 +72,12 @@ describe('IO coverLayout cross-format integration', () => {
     expect(docXml).toContain('© 2026 测试学会');
     expect(Object.keys(zip.files).some((k) => k.startsWith('word/media/') && k.endsWith('.jpg'))).toBe(true);
     expect(zip.file('word/header3.xml')).toBeTruthy();
+    expect(zip.file('word/header4.xml')).toBeTruthy();
     expect(zip.file('word/footer3.xml')).toBeTruthy();
+    expect(zip.file('word/footer4.xml')).toBeTruthy();
+    const refIds = [...docXml.matchAll(/<w:(?:header|footer)Reference[^>]*r:id="([^"]+)"/g)].map((m) => m[1]);
+    expect(refIds.length).toBeGreaterThan(0);
+    expect(new Set(refIds).size).toBe(refIds.length);
   });
 
   it('passes coverLayout through buildPdfExportRequest', () => {

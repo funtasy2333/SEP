@@ -145,9 +145,15 @@ describe('DOCX coverLayout & backCover rendering', () => {
 
     assertWellFormed(pkg);
     expect(pkg.parts['word/header3.xml']).toBeDefined();
+    expect(pkg.parts['word/header4.xml']).toBeDefined();
     expect(pkg.parts['word/footer3.xml']).toBeDefined();
-    expect(pkg.parts['word/header3.xml']).not.toContain('STYLEREF');
-    expect(pkg.parts['word/footer3.xml']).not.toContain('PAGE');
+    expect(pkg.parts['word/footer4.xml']).toBeDefined();
+    for (const part of ['word/header3.xml', 'word/header4.xml']) {
+      expect(pkg.parts[part]).not.toContain('STYLEREF');
+    }
+    for (const part of ['word/footer3.xml', 'word/footer4.xml']) {
+      expect(pkg.parts[part]).not.toContain('PAGE');
+    }
 
     const docXml = pkg.parts['word/document.xml']!;
     expect(docXml.indexOf('SesCoverTitle')).toBeLessThan(docXml.indexOf('SesBackCoverCopyright'));
@@ -172,8 +178,10 @@ describe('DOCX coverLayout & backCover rendering', () => {
     const relMap = new Map(
       descendants(relsTree, 'Relationship').map((r) => [r.attrs.Id, r.attrs.Target]),
     );
-    expect(hdrRefs.every((r) => relMap.get(r.attrs['r:id']) === 'header3.xml')).toBe(true);
-    expect(ftrRefs.every((r) => relMap.get(r.attrs['r:id']) === 'footer3.xml')).toBe(true);
+    expect(hdrRefs.map((r) => relMap.get(r.attrs['r:id']))).toEqual(['header3.xml', 'header4.xml']);
+    expect(ftrRefs.map((r) => relMap.get(r.attrs['r:id']))).toEqual(['footer3.xml', 'footer4.xml']);
+    const allIds = [...hdrRefs, ...ftrRefs].map((r) => r.attrs['r:id']);
+    expect(new Set(allIds).size).toBe(4);
 
     const tocType = findChild(tocSect, 'w:type');
     const tocPgNum = findChild(tocSect, 'w:pgNumType');
@@ -305,11 +313,20 @@ describe('DOCX coverLayout & backCover rendering', () => {
       images: {}, formulaOmml: {}, stage: 'working_draft', createdAt: '2026-10-01T00:00:00.000Z',
       coverLayout: { backCover: { enabled: true, copyrightNotice: '版权声明' }, watermark },
     });
+    assertWellFormed(pkg);
     const relations = descendants(parseXml(pkg.parts['word/_rels/document.xml.rels']!), 'Relationship');
     const targets = new Map(relations.map((rel) => [rel.attrs.Id, rel.attrs.Target]));
     const sections = descendants(parseXml(pkg.parts['word/document.xml']!), 'w:sectPr');
-    const headers = sections.map((section) => descendants(section, 'w:headerReference')
-      .map((ref) => pkg.parts[`word/${targets.get(ref.attrs['r:id'])}`]!));
+    let currentOdd: string | undefined;
+    let currentEven: string | undefined;
+    const headers = sections.map((section) => {
+      for (const ref of descendants(section, 'w:headerReference')) {
+        const part = pkg.parts[`word/${targets.get(ref.attrs['r:id'])}`];
+        if (ref.attrs['w:type'] === 'even') currentEven = part;
+        else currentOdd = part;
+      }
+      return [currentOdd, currentEven].filter((p): p is string => p !== undefined);
+    });
 
     // 封面、版权页、目次、前言、引言竖排/横排、正文、横排附录、参考文献。
     expect(headers.map((parts) => parts.map((part) => part.includes(marker)))).toEqual([
@@ -321,7 +338,7 @@ describe('DOCX coverLayout & backCover rendering', () => {
     }
   });
 
-  it('injects text and image body watermarks per frequency (every vs alternate) and keeps backCover header3 clean', () => {
+  it('injects text and image body watermarks per frequency (every vs alternate) and keeps backCover header3/header4 clean', () => {
     const textEvery = renderDocxTraced(makeDoc(), {}, {
       images: {},
       formulaOmml: {},
@@ -336,6 +353,7 @@ describe('DOCX coverLayout & backCover rendering', () => {
     expect(textEvery.pkg.parts['word/header1.xml']).toContain('内部审阅');
     expect(textEvery.pkg.parts['word/header2.xml']).toContain('内部审阅');
     expect(textEvery.pkg.parts['word/header3.xml']).not.toContain('内部审阅');
+    expect(textEvery.pkg.parts['word/header4.xml']).not.toContain('内部审阅');
 
     const textAlt = renderDocxTraced(makeDoc(), {}, {
       images: {},
@@ -361,7 +379,10 @@ describe('DOCX coverLayout & backCover rendering', () => {
     });
     assertWellFormed(imgEvery.pkg);
     expect(imgEvery.pkg.binaries['word/media/watermark.png']).toBeDefined();
+    expect(imgEvery.pkg.parts['word/_rels/header1.xml.rels']).toContain('Id="rId1"');
     expect(imgEvery.pkg.parts['word/_rels/header1.xml.rels']).toContain('watermark.png');
+    expect(imgEvery.pkg.parts['word/_rels/header1.xml.rels']).not.toContain('rIdWm1');
+    expect(imgEvery.pkg.parts['word/_rels/header2.xml.rels']).toContain('Id="rId1"');
     expect(imgEvery.pkg.parts['word/_rels/header2.xml.rels']).toContain('watermark.png');
     expect(imgEvery.pkg.parts['word/header1.xml']).toContain('behindDoc="1"');
     expect(imgEvery.pkg.parts['word/header2.xml']).toContain('behindDoc="1"');
@@ -376,7 +397,9 @@ describe('DOCX coverLayout & backCover rendering', () => {
       },
     });
     assertWellFormed(imgAlt.pkg);
+    expect(imgAlt.pkg.parts['word/_rels/header1.xml.rels']).toContain('Id="rId1"');
     expect(imgAlt.pkg.parts['word/_rels/header1.xml.rels']).toContain('watermark.png');
+    expect(imgAlt.pkg.parts['word/_rels/header1.xml.rels']).not.toContain('rIdWm1');
     expect(imgAlt.pkg.parts['word/_rels/header2.xml.rels']).toBeUndefined();
     expect(imgAlt.pkg.parts['word/header2.xml']).not.toContain('behindDoc="1"');
   });

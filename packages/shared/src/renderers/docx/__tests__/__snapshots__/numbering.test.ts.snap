@@ -31,14 +31,14 @@ SesNoteN │ 注2： │ 前言次条注释〔期望注2：〕
 SesExLabel │ 示例： │
 SesExText │ — │ 前言示例内容〔前段期望示例：〕
 — │ — │
-§ type=nextPage pgNumType=upperRoman start=— orient=— refs=4
+§ type=nextPage pgNumType=upperRoman start=— orient=— refs=0
 SesFrontTitle │ — │ 引言
 SesPara │ — │ 引言说明文字。
 SesFigure │ — │ 〔图片缺失〕
 SesFigCap │ 图1 │ 引言图〔期望图1〕
 SesNote │ 注： │ 引言注释内容〔期望注：〕
 — │ — │
-§ type=nextPage pgNumType=upperRoman start=— orient=— refs=4
+§ type=nextPage pgNumType=upperRoman start=— orient=— refs=0
 SesBodyTitle │ — │ 编号一致性测试文档
 SesChapter │ 1 │ 范围〔期望1〕
 SesClause1 │ 1.1 │ 内容概述〔期望1.1〕
@@ -150,7 +150,7 @@ SesClause4 │ 5.1.1.1.1 │ 链四〔期望5.1.1.1.1〕
 SesClause5 │ 5.1.1.1.1.1 │ 链五〔期望5.1.1.1.1.1〕
 SesPara │ — │ 第五层条文。
 — │ — │
-§ type=oddPage pgNumType=decimal start=1 orient=— refs=4
+§ type=oddPage pgNumType=decimal start=1 orient=— refs=0
 SesAppendix │ 附录A │
 SesAppendixKind │ — │ （规范性）
 SesAppendixTitle │ — │ 附录内容一〔附录期望附录A〕
@@ -164,7 +164,7 @@ SesAppFigCap │ 图A.2 │ 附录图二〔期望图A.2〕
 SesAppTblCap │ 表A.1 │ 附录表一〔期望表A.1〕
 ┆SesTableHeader │ — │
 — │ — │
-§ type=nextPage pgNumType=decimal start=— orient=— refs=4
+§ type=nextPage pgNumType=decimal start=— orient=— refs=0
 SesAppendix │ 附录B │
 SesAppendixKind │ — │ （资料性）
 SesAppendixTitle │ — │ 附录内容二〔附录期望附录B〕
@@ -174,11 +174,11 @@ SesAppFigCap │ 图B.1 │ 附录B图一〔期望图B.1〕
 SesAppTblCap │ 表B.1 │ 附录B表一〔期望表B.1〕
 ┆SesTableHeader │ — │
 — │ — │
-§ type=nextPage pgNumType=decimal start=— orient=— refs=4
+§ type=nextPage pgNumType=decimal start=— orient=— refs=0
 SesBibTitle │ — │ 参考文献
 SesBibEntry │ [1] │ 标准二 内容说明〔期望[1]〕
 SesBibEntry │ [2] │ 标准一 内容说明〔期望[2]〕
 SesBibEntry │ [3] │ 标准三 内容说明〔期望[3]〕
 SesEndMark │ — │ 〔图〕
-§ type=nextPage pgNumType=decimal start=— orient=— refs=4"
+§ type=nextPage pgNumType=decimal start=— orient=— refs=0"
 `;
