@@ -233,8 +233,17 @@ function maybeSpill(outDir, prefix, itemId, data, inlineLimit) {
   const bytes = Buffer.byteLength(serialized, 'utf8');
   if (outDir && bytes > inlineLimit) {
     fs.mkdirSync(outDir, { recursive: true });
-    const safeId = itemId.replace(/[^A-Za-z0-9_.-]/g, '_');
-    const outPath = path.resolve(outDir, `${prefix}-${safeId}.json`);
+    const safeId =
+      itemId
+        .replace(/[^A-Za-z0-9_.-]/g, '_')
+        .replace(/^\.+/, '')
+        .slice(0, 64) || 'item';
+    const idHash = crypto
+      .createHash('sha256')
+      .update(itemId)
+      .digest('hex')
+      .slice(0, 12);
+    const outPath = path.resolve(outDir, `${prefix}-${safeId}-${idHash}.json`);
     fs.writeFileSync(outPath, serialized + '\n', 'utf8');
     return { spilled: true, outputPath: outPath, bytes };
   }

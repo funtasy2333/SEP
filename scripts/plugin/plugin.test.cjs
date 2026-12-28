@@ -456,6 +456,24 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
     assert.equal(mismatchReport.counts.failed, 1);
     assert.equal(mismatchReport.items[0].error.code, 'state-id-mismatch');
     assert.equal(docs.get(3).applyCount, doc3Before);
+
+    // 8. distinct manifest IDs that sanitize to the same stem (doc/1 vs doc?1) -> unique spill files, no overwrite
+    docs.set(4, { id: 4, revision: 1, content: 'D'.repeat(2000), applyCount: 0 });
+    const spillManifest = path.join(tmp, 'spill-collision.json');
+    fs.writeFileSync(spillManifest, JSON.stringify([
+      { id: 'doc/1', documentId: 1 },
+      { id: 'doc?1', documentId: 4 },
+    ]), 'utf8');
+    const spillRes = await runCli(['read', '--manifest', spillManifest, '--url', url, '--out-dir', outDir, '--inline-limit', '100']);
+    assert.equal(spillRes.code, 0);
+    const spillReport = JSON.parse(spillRes.stdout);
+    assert.equal(spillReport.counts.succeeded, 2);
+    const [s1, s2] = spillReport.items;
+    assert.notEqual(s1.outputPath, s2.outputPath);
+    assert.ok(fs.existsSync(s1.outputPath));
+    assert.ok(fs.existsSync(s2.outputPath));
+    assert.ok(JSON.parse(fs.readFileSync(s1.outputPath, 'utf8')).outline.body[0].title.startsWith('AAA'));
+    assert.ok(JSON.parse(fs.readFileSync(s2.outputPath, 'utf8')).outline.body[0].title.startsWith('DDD'));
   } finally {
     server.close();
     fs.rmSync(tmp, { recursive: true, force: true });

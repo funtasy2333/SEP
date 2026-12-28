@@ -3,6 +3,9 @@
  * 单一来源同步脚本：复用 `docs/wp9-authoring-reference.md` 与
  * `packages/shared/src/ir/authoringReferenceIndex.ts` 生成 Skill 按需参考文件。
  *
+ * 通过工作区 `typescript` 在内存中转译加载 `.ts` 源文件，兼容 Node 20.19+/22/24 且零警告，
+ * 同时保持 `@ses/shared` 纯 TS ESM 结构以支持 Vite/Webpack tree-shaking。
+ *
  * 用法：
  *   node scripts/plugin/sync-authoring-refs.mjs          # 重新生成
  *   node scripts/plugin/sync-authoring-refs.mjs --check  # 仅校验无漂移
@@ -11,17 +14,39 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-const require = createRequire(import.meta.url);
-const {
-  AUTHORING_REFERENCE_TOPICS,
-  sliceAuthoringReference,
-} = require('../../packages/shared/src/ir/authoringReferenceIndexCore.cjs');
+import vm from 'node:vm';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SOURCE_MD = join(ROOT, 'docs/wp9-authoring-reference.md');
+const INDEX_TS = join(ROOT, 'packages/shared/src/ir/authoringReferenceIndex.ts');
 const OUT_DIR = join(ROOT, 'plugins/ses-standard-expert/skills/ses-editor/references/authoring');
 const CHECK_ONLY = process.argv.includes('--check');
+
+function loadAuthoringIndexModule() {
+  const sharedPkg = new URL('../../packages/shared/package.json', import.meta.url);
+  const requireFromShared = createRequire(sharedPkg);
+  const ts = requireFromShared('typescript');
+  const source = readFileSync(INDEX_TS, 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: INDEX_TS,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  });
+  const mod = { exports: {} };
+  const fn = vm.runInThisContext(
+    `(function(exports, require, module, __filename, __dirname) { ${outputText}\n})`,
+    { filename: INDEX_TS },
+  );
+  fn(mod.exports, requireFromShared, mod, INDEX_TS, dirname(INDEX_TS));
+  return mod.exports;
+}
+
+const {
+  AUTHORING_REFERENCE_TOPICS,
+  sliceAuthoringReference,
+} = loadAuthoringIndexModule();
 
 function filenameFor(topic) {
   return `${topic.replaceAll('_', '-')}.md`;
