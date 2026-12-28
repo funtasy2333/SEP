@@ -20,22 +20,47 @@ const DEFAULT_URL = 'http://127.0.0.1:3000/mcp';
 const DEFAULT_INLINE_LIMIT = 16384;
 const CLIENT_INFO = { name: 'ses-batch-cli', version: '1.0.0' };
 
+const COMMAND_OPTIONS = {
+  read: ['read-only', 'out-dir', 'inline-limit'],
+  validate: ['summary-only', 'out-dir', 'inline-limit'],
+  export: ['overwrite', 'format'],
+  apply: ['dry-run', 'state-file', 'stop-on-conflict'],
+};
+const FLAGS = new Set(['dry-run', 'overwrite', 'summary-only', 'stop-on-conflict', 'auto-start', 'read-only']);
+
 function parseArgs(argv) {
   const [command, ...rest] = argv;
+  if (!Object.hasOwn(COMMAND_OPTIONS, command)) {
+    throw new Error('用法：ses-batch <read|validate|export|apply> --manifest <path> [--url <mcpUrl>] [--summary <path>]');
+  }
+  const allowed = new Set(['manifest', 'url', 'summary', 'auto-start', ...COMMAND_OPTIONS[command]]);
   const opts = {};
   for (let i = 0; i < rest.length; i++) {
     const token = rest[i];
-    if (!token.startsWith('--')) {
-      throw new Error(`未知位置参数：${token}`);
-    }
     const key = token.slice(2);
-    if (['dry-run', 'overwrite', 'summary-only', 'stop-on-conflict', 'auto-start', 'read-only'].includes(key)) {
+    if (!token.startsWith('--') || !allowed.has(key)) {
+      throw new Error(`${command} 不支持参数 ${token}`);
+    }
+    if (Object.hasOwn(opts, key)) throw new Error(`重复参数 ${token}`);
+    if (FLAGS.has(key)) {
       opts[key] = true;
       continue;
     }
     const value = rest[++i];
-    if (value === undefined) throw new Error(`参数 --${key} 缺少取值`);
+    if (!value?.trim() || value.startsWith('--')) throw new Error(`参数 ${token} 缺少取值`);
     opts[key] = value;
+  }
+  if (!opts.manifest) throw new Error('缺少必填参数：--manifest <path>');
+  if (opts['inline-limit'] !== undefined) {
+    const limit = Number(opts['inline-limit']);
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('--inline-limit 必须为非负整数');
+  }
+  if (command === 'apply' && opts.summary && !opts['dry-run']) {
+    opts['state-file'] ??= `${opts.summary}.state.json`;
+  }
+  const files = [opts.manifest, opts.summary, opts['state-file']].filter(Boolean).map((f) => path.resolve(f));
+  if (new Set(files).size !== files.length) {
+    throw new Error('清单、摘要和状态文件必须使用不同路径');
   }
   return { command, opts };
 }
@@ -102,11 +127,27 @@ function stableItemId(item, index) {
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
 }
 
-function validateUniqueManifestIds(manifest) {
+function validateManifest(manifest, command) {
   const seen = new Map();
   const duplicates = [];
   for (let i = 0; i < manifest.length; i++) {
-    const id = stableItemId(manifest[i], i);
+    const item = manifest[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`清单 items[${i}] 必须是对象`);
+    }
+    for (const key of ['overwrite', 'readOnly', 'summaryOnly', 'includeTableLayout']) {
+      if (item[key] !== undefined && typeof item[key] !== 'boolean') {
+        throw new Error(`清单 items[${i}].${key} 必须是布尔值`);
+      }
+    }
+    if (item.readOnly && (command === 'apply' || command === 'export')) {
+      throw new Error(`清单 items[${i}] 要求只读，无法执行 ${command}`);
+    }
+    if (command === 'read' && item.action !== undefined &&
+        !['outline', 'metadata', 'node', 'container'].includes(item.action)) {
+      throw new Error(`清单 items[${i}].action 无效`);
+    }
+    const id = stableItemId(item, i);
     if (seen.has(id)) {
       duplicates.push(`${id} (items ${seen.get(id)} and ${i})`);
     } else {
@@ -161,7 +202,8 @@ class McpHttpClient {
     if (parsed.error) {
       throw new Error(`MCP initialize 错误：${parsed.error.message}`);
     }
-    await this.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    const ready = await this.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    if (!ready.ok) throw new Error(`MCP 初始化通知失败（HTTP ${ready.status}）`);
   }
 
   async callTool(name, args = {}) {
@@ -194,6 +236,10 @@ class McpHttpClient {
         body = { text: firstText };
       }
     }
+    if (!result.isError && (!body || typeof body !== 'object' ||
+        (name === 'apply_operations' && !Number.isSafeInteger(body.revision)))) {
+      throw new Error(`${name} 响应无效，请先核对文档状态`);
+    }
     return { isError: Boolean(result.isError), body };
   }
 
@@ -212,20 +258,15 @@ class McpHttpClient {
 }
 
 async function ensureServerIfNeeded(url, autoStart) {
-  if (!autoStart) return;
+  // The SES launcher checks the local instance marker and only manages the default endpoint.
+  if (!autoStart || url !== DEFAULT_URL) return;
   const located = locateSes();
-  if (!located.ok) return;
-  try {
-    const probe = await fetch(`${url}/instance`, { signal: AbortSignal.timeout(1500) });
-    if (probe.ok) return;
-  } catch {
-    /* server offline, try local starter */
-  }
+  if (!located.ok) throw new Error(located.message);
   const starterPath = path.join(located.sesHome, 'scripts', 'mcp', 'start.cjs');
-  if (fs.existsSync(starterPath)) {
-    const { ensureReady, mode } = require(starterPath);
-    await ensureReady(mode, AbortSignal.timeout(60000));
-  }
+  if (!fs.existsSync(starterPath)) throw new Error('当前 SES 不支持按需启动，请手动启动');
+  const { ensureReady, mode } = require(starterPath);
+  require(path.join(located.sesHome, 'scripts', 'mcp', 'discovery.cjs')).loadAppsFlag?.();
+  await ensureReady(mode, AbortSignal.timeout(mode === 'portable' ? 60000 : 300000));
 }
 
 function maybeSpill(outDir, prefix, itemId, data, inlineLimit) {
@@ -262,7 +303,7 @@ function summarizeReport(command, items, extra = {}) {
   };
   for (const item of items) {
     if (item.status === 'succeeded') counts.succeeded++;
-    else if (item.status === 'skipped-already-applied') counts.skipped++;
+    else if (item.status === 'skipped-already-applied' || item.status === 'skipped-halted') counts.skipped++;
     else if (item.status === 'conflict') counts.conflict++;
     else if (item.status === 'would-apply') counts.wouldApply++;
     else if (item.status === 'invalid') counts.invalid++;
@@ -322,6 +363,7 @@ async function runRead(client, manifest, opts) {
     const item = manifest[i];
     const id = stableItemId(item, i);
     const action = item.action || (item.nodeId || item.container ? 'node' : 'outline');
+    const readOptions = opts['read-only'] || item.readOnly ? { readOnly: true } : {};
     let res;
     if (action === 'metadata') {
       res = await client.callTool('get_document_metadata', { documentId: item.documentId });
@@ -330,14 +372,16 @@ async function runRead(client, manifest, opts) {
         documentId: item.documentId,
         ...(item.nodeId ? { nodeId: item.nodeId } : {}),
         ...(item.container ? { container: item.container } : {}),
+        ...readOptions,
         ...(item.view ? { view: item.view } : {}),
+        ...(item.includeTableLayout !== undefined ? { includeTableLayout: item.includeTableLayout } : {}),
       });
     } else {
       res = await client.callTool('get_outline', {
         documentId: item.documentId,
         ...(item.maxDepth ? { maxDepth: item.maxDepth } : {}),
         ...(item.include ? { include: item.include } : {}),
-        ...(opts['read-only'] || item.readOnly ? { readOnly: true } : {}),
+        ...readOptions,
       });
     }
     if (res.isError) {
@@ -349,6 +393,7 @@ async function runRead(client, manifest, opts) {
         documentId: item.documentId,
         action,
         revision: res.body?.revision,
+        ...(res.body?.nodeIdsRepaired ? { nodeIdsRepaired: true } : {}),
         status: 'succeeded',
         bytes: payload.bytes,
         ...(payload.spilled ? { outputPath: payload.outputPath } : { data: payload.data }),
@@ -356,6 +401,16 @@ async function runRead(client, manifest, opts) {
     }
   }
   return summarizeReport('read', results);
+}
+
+// A spilled response owns the details. Keep only bounded per-format metadata here.
+function summarizeExports(checks) {
+  if (!checks) return undefined;
+  return Object.fromEntries(Object.entries(checks).map(([format, check]) => {
+    const { ok, available, source, problems, truncated } = check;
+    const problemCount = check.problemCount ?? problems?.length;
+    return [format, { ok, available, source, problemCount, truncated }];
+  }));
 }
 
 async function runValidate(client, manifest, opts) {
@@ -380,7 +435,8 @@ async function runValidate(client, manifest, opts) {
         documentId: item.documentId,
         revision: res.body?.revision,
         status: 'succeeded',
-        exports: res.body?.exports,
+        exports: payload.spilled ? summarizeExports(res.body?.exports) : res.body?.exports,
+        ...(res.body?.quality?.summary ? { qualitySummary: res.body.quality.summary } : {}),
         ...(res.body?.problemSummary
           ? { problemSummary: res.body.problemSummary }
           : Array.isArray(res.body?.problems)
@@ -429,17 +485,14 @@ async function runExport(client, manifest, opts) {
 async function runApply(client, manifest, opts) {
   const dryRun = Boolean(opts['dry-run']);
   const stopOnConflict = Boolean(opts['stop-on-conflict']);
-  const statePath = opts['state-file']
-    ? path.resolve(opts['state-file'])
-    : opts.summary && !dryRun
-      ? `${path.resolve(opts.summary)}.state.json`
-      : null;
-  let state = { succeeded: {} };
-  if (statePath && fs.existsSync(statePath)) {
+  const statePath = opts['state-file'] ? path.resolve(opts['state-file']) : null;
+  const state = { succeeded: Object.create(null) };
+  if (!dryRun && statePath && fs.existsSync(statePath)) {
     const loaded = readJsonFile(statePath);
-    if (loaded && typeof loaded.succeeded === 'object' && loaded.succeeded !== null) {
-      state = loaded;
+    if (!loaded?.succeeded || typeof loaded.succeeded !== 'object' || Array.isArray(loaded.succeeded)) {
+      throw new Error('状态文件格式错误，已中止写入');
     }
+    Object.assign(state.succeeded, loaded.succeeded);
   }
 
   const results = [];
@@ -449,6 +502,10 @@ async function runApply(client, manifest, opts) {
     const item = manifest[i];
     const id = stableItemId(item, i);
     const payloadHash = applyPayloadHash(item);
+    const previous = results.at(-1);
+    if (stopOnConflict && (previous?.status === 'conflict' || previous?.error?.status === 409)) {
+      halted = true;
+    }
     if (halted) {
       results.push({ id, documentId: item.documentId, status: 'skipped-halted' });
       continue;
@@ -632,7 +689,6 @@ async function runApply(client, manifest, opts) {
           actualRevision: res.body?.revision,
           error: res.body,
         });
-        if (stopOnConflict) halted = true;
       } else {
         results.push({ id, documentId: item.documentId, status: 'failed', error: res.body });
       }
@@ -668,22 +724,14 @@ async function runApply(client, manifest, opts) {
 
 async function main() {
   const { command, opts } = parseArgs(process.argv.slice(2));
-  if (!command || !['read', 'validate', 'export', 'apply'].includes(command)) {
-    console.error('用法：ses-batch <read|validate|export|apply> --manifest <path> [--url <mcpUrl>] [--summary <path>] [--out-dir <dir>] [--dry-run] [--state-file <path>]');
-    process.exit(2);
-  }
-  if (!opts.manifest) {
-    console.error('缺少必填参数：--manifest <path>');
-    process.exit(2);
-  }
   const manifest = loadManifest(path.resolve(opts.manifest));
-  validateUniqueManifestIds(manifest);
+  validateManifest(manifest, command);
   const url = opts.url || process.env.SES_MCP_URL || DEFAULT_URL;
 
   await ensureServerIfNeeded(url, Boolean(opts['auto-start']));
   const client = new McpHttpClient(url);
-  await client.initialize();
   try {
+    await client.initialize();
     let report;
     if (command === 'read') report = await runRead(client, manifest, opts);
     else if (command === 'validate') report = await runValidate(client, manifest, opts);

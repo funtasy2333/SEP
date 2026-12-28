@@ -173,12 +173,11 @@ def get_line_spacing_info(paragraph_format):
             else:
                 result["rule"] = f"{rule_name}"
 
-        if isinstance(pf.line_spacing, (int, float)) and pf.line_spacing < 10:
-            result["value"] = f"{pf.line_spacing}倍"
+        # python-docx 的倍数是浮点数，固定/最小间距为 Length（EMU）；不能按数值大小猜单位。
+        if result.get("rule") in ("固定值", "最小值"):
+            result["value"] = f"{emu_to_pt(pf.line_spacing)}磅"
         else:
-            # 固定值/最小值，单位是 EMU 或 Pt
-            pt_val = emu_to_pt(pf.line_spacing) if pf.line_spacing > 1000 else pf.line_spacing
-            result["value"] = f"{pt_val}磅"
+            result["value"] = f"{pf.line_spacing}倍"
     else:
         result["rule"] = "未设置（继承样式）"
     return result
@@ -203,6 +202,7 @@ def extract_page_setup(doc):
         # 纸张大小判断
         w, h = sec_info["page_width_mm"], sec_info["page_height_mm"]
         if w and h:
+            w, h = sorted((w, h))
             if abs(w - 210) < 3 and abs(h - 297) < 3:
                 sec_info["paper_size"] = "A4"
             elif abs(w - 297) < 3 and abs(h - 420) < 3:
@@ -210,7 +210,7 @@ def extract_page_setup(doc):
             elif abs(w - 216) < 3 and abs(h - 279) < 3:
                 sec_info["paper_size"] = "Letter"
             else:
-                sec_info["paper_size"] = f"自定义({w}×{h}mm)"
+                sec_info["paper_size"] = f"自定义({sec_info['page_width_mm']}×{sec_info['page_height_mm']}mm)"
         sections.append(sec_info)
     return sections
 
@@ -227,10 +227,10 @@ def extract_paragraph_info(para, index):
         "style_name": para.style.name if para.style else None,
         "alignment": get_alignment_name(para),
         "line_spacing": get_line_spacing_info(pf),
-        "space_before_pt": emu_to_pt(pf.space_before) if pf.space_before else None,
-        "space_after_pt": emu_to_pt(pf.space_after) if pf.space_after else None,
+        "space_before_pt": emu_to_pt(pf.space_before),
+        "space_after_pt": emu_to_pt(pf.space_after),
         "first_line_indent": first_indent_info,
-        "left_indent_mm": emu_to_mm(pf.left_indent) if pf.left_indent else None,
+        "left_indent_mm": emu_to_mm(pf.left_indent),
         "runs": [],
     }
 
@@ -328,7 +328,7 @@ def extract_tables(doc):
             "table_index": i,
             "rows": len(table.rows),
             "columns": len(table.columns),
-            "alignment": str(table.alignment) if table.alignment else "未设置",
+            "alignment": str(table.alignment) if table.alignment is not None else "未设置",
             "first_row_preview": [],
         }
         # 第一行预览（通常是表头）
@@ -443,7 +443,7 @@ def main():
     max_paragraphs = 30
     paragraphs = []
     for i, para in enumerate(doc.paragraphs):
-        if i >= max_paragraphs:
+        if len(paragraphs) >= max_paragraphs:
             break
         if para.text.strip():  # 跳过空段落
             paragraphs.append(extract_paragraph_info(para, i))
@@ -455,7 +455,7 @@ def main():
         "file": str(docx_path),
         "total_paragraphs": total_paragraphs,
         "non_empty_paragraphs": non_empty,
-        "paragraphs_shown": min(max_paragraphs, non_empty),
+        "paragraphs_shown": len(paragraphs),
         "page_setup": extract_page_setup(doc),
         "headers_footers": extract_headers_footers(doc),
         "paragraphs": paragraphs,

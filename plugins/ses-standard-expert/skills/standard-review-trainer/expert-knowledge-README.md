@@ -1,12 +1,11 @@
 # 专家知识库 — 使用说明
 
-本目录由 `/standard-review-trainer` skill 自动维护。
+用户经验库由 `/standard-review-trainer` 维护，路径按插件根目录的 `PLUGIN.md` 解析。插件缓存只读。
 
 ## 目录结构
 
 ```
-expert-knowledge/
-├── README.md                  # 本文件
+<USER_KNOWLEDGE_DIR>/
 ├── sessions/                  # 每场评审会的归档记录
 │   └── YYYY-MM-DD-[标准简称].md
 ├── accumulated-patterns.md    # 跨评审积累的通用经验（核心文件，供审查时自动加载）
@@ -16,13 +15,13 @@ expert-knowledge/
 ## 使用说明
 
 ### 录入新会议纪要
-发送评审会议纪要给 AI，触发 `/standard-review-trainer`，AI 会自动解析并更新本目录。
+发送评审会议纪要给 AI，触发 `/standard-review-trainer`，AI 会自动解析并更新用户经验库。
 
 ### 做标准审查
 直接使用 `/standard-review`，AI 会自动加载 `accumulated-patterns.md` 中的内容作为额外审查项（模块 F）。
 
 ### 提炼正式规则
-当 `proposed-rule-updates.md` 中积累了足够多的候选条目，可以告诉 AI "提炼规则"，由 AI 辅助将其合并入对应的 `references/` 文件。
+当 `proposed-rule-updates.md` 中积累了足够多的候选条目，可以告诉 AI "提炼规则"，先在用户经验库记录候选变更。仅在用户明确授权维护源码时合并到相应规则文件。
 
 ## 文件说明
 

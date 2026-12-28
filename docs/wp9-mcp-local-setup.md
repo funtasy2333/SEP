@@ -93,7 +93,7 @@ Windows 由系统的 `cmd.exe` 运行脚本。支持参数数组的客户端中�
 | `update_template` | 修改自定义模板的名称、默认元信息和封面版式等设置 | 否 |
 | `apply_template_operations` | 批量插入、替换、删除或移动自定义模板的正文节点 | 否 |
 
-\* 读取前会检查文档的 nodeId：缺失的补齐、重复的重新生成并保存（revision 加 1，发 system 事件，不生成版本记录），所以这两个工具在 MCP 的 annotations 里标为非只读（`readOnlyHint: false`，`destructiveHint: false`，`idempotentHint: true`）。nodeId 完整时不写库；补齐一次后重复调用结果相同。
+\* 只读审查时，`get_outline` 和 `get_node` 都须传 `readOnly: true`（包括容器和摘要）。此时仅在内存中补齐 id，不改变正文和 revision。若返回 `nodeIdsRepaired: true`，临时 id 可在同一修订版内用于只读定位。获准修改后，先按默认模式重新读取并核对正式 id 和 revision。默认读取前会检查文档的 nodeId：缺失的补齐、重复的重新生成并保存（revision 加 1，发 system 事件，不生成版本记录），所以这两个工具在 MCP 的 annotations 里标为非只读（`readOnlyHint: false`，`destructiveHint: false`，`idempotentHint: true`）。nodeId 完整时不写库；补齐一次后重复调用结果相同。
 
 典型流程（`initialize` 返回的说明里也有同样的要点）：
 
@@ -199,7 +199,7 @@ Agent 可先用 `create_document` 创建文档，再用 `get_outline` 找到模�
 - **会话保存在内存里**：服务端重启后，客户端原来的会话失效（服务端返回 404），客户端需要重新 `initialize`。Claude Code 2.1.296 实测会自动重新建立会话；其他客户端未验证。会话空闲 24 小时失效，同时最多 100 个，满了淘汰最久未使用的；
 - PDF 导出暂时关闭，返回 503（`pdf-export-disabled`）；
 - `export_document` 不支持指定 DOCX 的创建时间（`docProps/core.xml` 里是导出时刻），两次导出的 DOCX 只有这一处不同；
-- 若 `validate_document` 报告 `missing-id`，说明文档里有节点还没有 nodeId（多见于只在首页新建、从未在编辑器里打开过的文档）。`validate_document` 是只读的，不会补；先调用一次 `get_outline`（会补齐并保存）再校验；
+- 若 `validate_document` 报告 `missing-id`，说明文档里有节点还没有 nodeId（多见于只在首页新建、从未在编辑器里打开过的文档）。`validate_document` 是只读的，不会补；获准修改后才可调用默认 `get_outline`（会补齐并保存）再校验；
 - `problems` 与 `warnings` 不限条数；问题很多的文档，结果会很长；
 - `outputPath` 的目录限制只在 Linux 上完整测试过。Windows 的 `;` 分隔与盘符绝对路径的解析有单元测试（用 `path.win32` 在 Linux 上验证），但 Windows 上的 `realpath`、符号链接与权限行为未验证；
 - `outputPath` 的父目录不存在时先报 400（`parent-not-found`），不在允许目录内才报 403，所以调用方能从返回码区分出允许目录之外某个目录是否存在。这是检查顺序的结果（先确认目录，再用其真实路径判断是否在允许范围内），目录是否存在在本机上本来就不是秘密。

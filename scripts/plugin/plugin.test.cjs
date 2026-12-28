@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -18,6 +18,19 @@ const MCP_BRIDGE_SCRIPT = path.join(PLUGIN_ROOT, 'scripts/ses-plugin-mcp.cjs');
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
+
+function runCli(args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [BATCH_SCRIPT, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (c) => { out += c; });
+    child.stderr.on('data', (c) => { err += c; });
+    child.on('close', (code) => resolve({ code, stdout: out, stderr: err }));
+  });
+}
+
 
 function makeFakeSes(root, version = '0.4.2-preview') {
   const dir = path.join(root, 'My SES 安装 [测试]');
@@ -274,6 +287,23 @@ test('ses-knowledge: offline concept lookup, external raw dir, and persistent us
   }
 });
 
+test('ses-knowledge: reject writes under plugin or raw directories before creating files', (t) => {
+  const tmp = makeTempDir('ses-isolation-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const pluginRoot = path.join(tmp, 'plugin');
+  const raw = path.join(tmp, 'raw');
+  fs.mkdirSync(pluginRoot);
+  fs.mkdirSync(raw);
+  const alias = path.join(tmp, 'alias');
+  fs.symlinkSync(pluginRoot, alias, 'junction');
+  for (const root of [pluginRoot, raw, alias]) {
+    const userDir = path.join(root, 'new', 'knowledge');
+    const env = { SES_KNOWLEDGE_DIR: raw, SES_USER_KNOWLEDGE_DIR: userDir };
+    assert.throws(() => initUserDir({ pluginRoot, homeDir: tmp, env }), /只读/);
+    assert.equal(fs.existsSync(path.join(root, 'new')), false);
+  }
+});
+
 test('ses-migrate-check: detects legacy plugins and manual ses MCP entries without modifying files', () => {
   const tmp = makeTempDir('ses-mig-');
   try {
@@ -287,9 +317,33 @@ test('ses-migrate-check: detects legacy plugins and manual ses MCP entries witho
     const report = scanInstall(tmp);
     assert.equal(report.readOnly, true);
     assert.equal(report.findingCount, 5);
+    fs.writeFileSync(path.join(tmp, '.codex/config.toml'), '# [mcp_servers.ses]\n', 'utf8');
+    assert.equal(scanInstall(tmp).findingCount, 4);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('ses-batch: auto-start checks local SES settings and stops on instance mismatch', (t) => {
+  const tmp = makeTempDir('ses-batch-start-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const home = makeFakeSes(tmp);
+  const mcp = path.join(home, 'scripts', 'mcp');
+  fs.mkdirSync(mcp);
+  fs.copyFileSync(path.join(__dirname, '../mcp/discovery.cjs'), path.join(mcp, 'discovery.cjs'));
+  fs.writeFileSync(path.join(home, '.env'), 'SES_MCP_APPS=0');
+  fs.writeFileSync(path.join(mcp, 'start.cjs'), `
+    exports.mode = 'source';
+    exports.ensureReady = async () => { throw Error('ses-foreign apps=' + process.env.SES_MCP_APPS); };
+  `);
+  const manifest = path.join(tmp, 'items.json');
+  fs.writeFileSync(manifest, '[{"documentId":1}]');
+  const result = spawnSync(process.execPath, [BATCH_SCRIPT, 'read', '--auto-start', '--manifest', manifest], {
+    env: { ...process.env, SES_HOME: home, SES_MCP_URL: '', SES_MCP_APPS: '' },
+    encoding: 'utf8', timeout: 5000,
+  });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /ses-foreign apps=0/);
 });
 
 test('ses-batch: read (spill large), validate, export, apply --dry-run, success, partial fail, 409 conflict & idempotent retry', async () => {
@@ -354,7 +408,13 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
           ...(doc.needsNodeIdRepair && args.readOnly === true ? { nodeIdsRepaired: true } : {}),
         });
       }
+      if (name === 'get_node') {
+        if (doc.needsNodeIdRepair && args.readOnly !== true) doc.revision++;
+        return replyOk({ revision: doc.revision, nodeIdsRepaired: doc.needsNodeIdRepair,
+          ...(args.nodeId ? { node: { nodeId: args.nodeId } } : { container: { container: args.container } }) });
+      }
       if (name === 'validate_document') {
+        if (doc.diagnostics) return replyOk(doc.diagnostics);
         return replyOk({ revision: doc.revision, problemSummary: { total: 0, error: 0, warning: 0, info: 0 }, exports: { docx: { ok: true } } });
       }
       if (name === 'export_document') {
@@ -375,19 +435,49 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${server.address().port}/mcp`;
 
-  function runCli(args) {
-    return new Promise((resolve) => {
-      const child = spawn(process.execPath, [BATCH_SCRIPT, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '', err = '';
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', (c) => { out += c; });
-      child.stderr.on('data', (c) => { err += c; });
-      child.on('close', (code) => resolve({ code, stdout: out, stderr: err }));
-    });
-  }
-
   try {
+    // A missing option value must never swallow --dry-run or --read-only.
+    const guardManifest = path.join(tmp, 'guard.json');
+    const guardState = path.join(tmp, 'guard.state.json');
+    const edit = { id: '__proto__', documentId: 7, baseRevision: 0, operations: [{ op: 'delete', nodeId: 'p' }] };
+    docs.set(7, { id: 7, revision: 0, applyCount: 0 });
+    fs.writeFileSync(guardManifest, JSON.stringify([edit]));
+    for (const flags of [
+      ['--read-only'], ['--dryrun', 'true'], ['--state-file', '--dry-run'],
+      ['--summary', guardState, '--state-file', guardState], ['--summary', guardManifest],
+    ]) {
+      const result = await runCli(['apply', '--manifest', guardManifest, '--url', url, ...flags]);
+      assert.equal(result.code, 2, flags.join(' '));
+      assert.equal(docs.get(7).applyCount, 0);
+    }
+    fs.writeFileSync(guardManifest, JSON.stringify([{ documentId: 7, overwrite: 'false' }]));
+    const unsafeExport = await runCli(['export', '--manifest', guardManifest, '--url', url]);
+    assert.equal(unsafeExport.code, 2);
+    assert.deepEqual(seenClients, []);
+
+    fs.writeFileSync(guardManifest, JSON.stringify([edit]));
+    const applyArgs = ['apply', '--manifest', guardManifest, '--url', url, '--state-file', guardState];
+    fs.writeFileSync(guardState, '{"succeeded":[]}');
+    assert.equal((await runCli(applyArgs)).code, 2);
+    assert.equal(docs.get(7).applyCount, 0);
+    fs.writeFileSync(guardState, '{"succeeded":{}}');
+    assert.equal((await runCli(applyArgs)).code, 0);
+    const retry = await runCli(applyArgs);
+    assert.equal(JSON.parse(retry.stdout).counts.skipped, 1);
+    assert.equal(docs.get(7).applyCount, 1);
+
+    // Halted entries are skipped, and a dry run respects the same conflict policy.
+    fs.writeFileSync(guardManifest, JSON.stringify([{ ...edit, id: 'stale' }, { ...edit, baseRevision: 1 }]));
+    for (const flags of [[], ['--dry-run']]) {
+      const halted = await runCli(['apply', '--manifest', guardManifest, '--url', url, '--stop-on-conflict', ...flags]);
+      const { items, counts } = JSON.parse(halted.stdout);
+      assert.equal(halted.code, 1);
+      assert.deepEqual(items.map((item) => item.status), ['conflict', 'skipped-halted']);
+      assert.equal(counts.skipped, 1);
+      assert.equal(counts.failed, 0);
+      assert.equal(docs.get(7).applyCount, 1);
+    }
+
     // 1. read with spill for large doc 1
     const readManifest = path.join(tmp, 'read.json');
     const outDir = path.join(tmp, 'out');
@@ -405,6 +495,29 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
     const valRes = await runCli(['validate', '--manifest', valManifest, '--url', url, '--summary-only']);
     assert.equal(valRes.code, 0);
     assert.equal(JSON.parse(valRes.stdout).counts.succeeded, 1);
+
+    const diagnostic = 'BLOCKED'.repeat(15000);
+    docs.get(1).diagnostics = {
+      revision: 2, problems: [{ message: diagnostic }],
+      exports: {
+        docx: { ok: false, source: 'guard', message: diagnostic, problems: [diagnostic] },
+        pdf: { ok: false, available: true, problems: [diagnostic], problemCount: 75, truncated: true },
+        xml: { ok: true },
+      },
+    };
+    const summary = path.join(tmp, 'summary.json');
+    const spilled = await runCli(['validate', '--manifest', valManifest, '--url', url,
+      '--out-dir', outDir, '--inline-limit', '100', '--summary', summary]);
+    assert.equal(spilled.code, 0);
+    assert.ok(spilled.stdout.length < 2000);
+    assert.equal(fs.readFileSync(summary, 'utf8'), spilled.stdout);
+    const [validation] = JSON.parse(spilled.stdout).items;
+    assert.deepEqual(validation.exports, {
+      docx: { ok: false, source: 'guard', problemCount: 1 },
+      pdf: { ok: false, available: true, problemCount: 75, truncated: true },
+      xml: { ok: true },
+    });
+    assert.deepEqual(JSON.parse(fs.readFileSync(validation.outputPath, 'utf8')), docs.get(1).diagnostics);
 
     const expManifest = path.join(tmp, 'exp.json');
     fs.writeFileSync(expManifest, JSON.stringify([{ id: 'e1', documentId: 1, outputPath: 'a.docx' }]), 'utf8');
@@ -511,6 +624,22 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
     assert.equal(docs.get(5).revision, 0);
     assert.equal(docs.get(5).needsNodeIdRepair, true);
 
+    // Both the command flag and per-item option must protect node and container reads.
+    for (const globalFlag of [true, false]) {
+      const selectors = [{ nodeId: 'preview-5-0-1' }, { action: 'container', container: 'foreword' }];
+      fs.writeFileSync(readManifest, JSON.stringify(selectors.map((selector) => ({
+        documentId: 5, ...selector, readOnly: !globalFlag,
+      }))));
+      const result = await runCli(['read', '--manifest', readManifest, '--url', url,
+        ...(globalFlag ? ['--read-only'] : []), '--out-dir', outDir, '--inline-limit', '1']);
+      assert.equal(result.code, 0);
+      assert.equal(docs.get(5).revision, 0);
+      for (const item of JSON.parse(result.stdout).items) {
+        assert.equal(item.nodeIdsRepaired, true);
+        assert.ok(item.outputPath);
+      }
+    }
+
     // 10. apply --dry-run on archived doc -> conflict (read-only, zero mutations)
     docs.set(6, { id: 6, revision: 3, content: 'F', applyCount: 0, archivedAt: '2026-01-01T00:00:00.000Z' });
     const archivedManifest = path.join(tmp, 'dry-run-archived.json');
@@ -532,7 +661,7 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
 test('ses-batch: apply --dry-run falls back to validate_document on legacy server rejecting readOnly (never mutating get_outline)', async () => {
   const tmp = makeTempDir('ses-batch-legacy-');
   const doc = { id: 1, revision: 0, needsNodeIdRepair: true };
-  let mutatingOutlineCalls = 0;
+  let mutatingReadCalls = 0;
   let validateCalls = 0;
 
   const server = http.createServer((req, res) => {
@@ -565,11 +694,11 @@ test('ses-batch: apply --dry-run falls back to validate_document on legacy serve
       if (name === 'get_document_metadata') {
         return replyOk({ documentId: doc.id, revision: doc.revision, archivedAt: null, title: '旧版文档', stage: 'WD', meta: {} });
       }
-      if (name === 'get_outline') {
+      if (name === 'get_outline' || name === 'get_node') {
         if (args.readOnly === true) {
           return replyErr({ status: 400, code: 'bad-request', message: '不认识的参数：readOnly' });
         }
-        mutatingOutlineCalls += 1;
+        mutatingReadCalls += 1;
         doc.revision += 1;
         return replyOk({ revision: doc.revision, outline: { body: [] } });
       }
@@ -593,21 +722,17 @@ test('ses-batch: apply --dry-run falls back to validate_document on legacy serve
   ]), 'utf8');
 
   try {
-    const res = await new Promise((resolve) => {
-      const child = spawn(process.execPath, [BATCH_SCRIPT, 'apply', '--manifest', manifest, '--url', url, '--dry-run'], { stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '', err = '';
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', (c) => { out += c; });
-      child.stderr.on('data', (c) => { err += c; });
-      child.on('close', (code) => resolve({ code, stdout: out, stderr: err }));
-    });
+    const res = await runCli(['apply', '--manifest', manifest, '--url', url, '--dry-run']);
     assert.equal(res.code, 0);
     const report = JSON.parse(res.stdout);
     assert.equal(report.counts.wouldApply, 1);
     assert.equal(report.items[0].actualRevision, 0);
     assert.equal(report.items[0].nodeIdsRepairRequired, true);
-    assert.equal(mutatingOutlineCalls, 0);
+    fs.writeFileSync(manifest, JSON.stringify([{ documentId: 1, nodeId: 'ch-1' }, { documentId: 1, container: 'foreword' }]));
+    const readonly = await runCli(['read', '--manifest', manifest, '--url', url, '--read-only']);
+    assert.equal(readonly.code, 1);
+    assert.equal(JSON.parse(readonly.stdout).counts.failed, 2);
+    assert.equal(mutatingReadCalls, 0);
     assert.equal(validateCalls, 1);
     assert.equal(doc.revision, 0);
   } finally {

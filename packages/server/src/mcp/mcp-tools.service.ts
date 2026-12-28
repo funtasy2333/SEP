@@ -512,27 +512,27 @@ export class McpToolsService {
 
   private extractExcerpt(value: unknown, maxLen = 140): string {
     const parts: string[] = [];
+    let length = 0;
+    const append = (text: string) => {
+      const part = text.slice(0, maxLen + 1 - length);
+      parts.push(part);
+      length += part.length;
+    };
     const walk = (node: unknown): void => {
-      if (parts.join('').length >= maxLen) return;
-      if (typeof node === 'string') {
-        parts.push(node);
-        return;
-      }
+      if (length > maxLen) return;
+      if (typeof node === 'string') return append(node);
       if (Array.isArray(node)) {
-        for (const item of node) walk(item);
+        for (const item of node) {
+          if (length > maxLen) break;
+          walk(item);
+        }
         return;
       }
       if (!node || typeof node !== 'object') return;
       const rec = node as Record<string, unknown>;
-      if (typeof rec.text === 'string') {
-        parts.push(rec.text);
-        return;
-      }
-      if (typeof rec.latex === 'string') {
-        parts.push(rec.latex);
-        return;
-      }
-      for (const key of ['title', 'caption', 'term', 'content', 'definition', 'items', 'children']) {
+      if (typeof rec.text === 'string') return append(rec.text);
+      if (typeof rec.latex === 'string') return append(rec.latex);
+      for (const key of ['ref', 'title', 'caption', 'term', 'content', 'definition', 'items', 'children']) {
         if (key in rec) walk(rec[key]);
       }
     };
@@ -548,11 +548,13 @@ export class McpToolsService {
       'container',
       'view',
       'includeTableLayout',
+      'readOnly',
     ]);
     const documentId = parseDocumentId(args.documentId);
     const nodeId = optionalNonEmptyString(args, 'nodeId', '节点 id');
     const container = optionalNonEmptyString(args, 'container', '容器名');
     const view = optionalEnum(args, 'view', NODE_VIEWS) ?? 'full';
+    const options = { persistRepairs: !optionalBoolean(args, 'readOnly') };
     const includeTableLayout = optionalBoolean(args, 'includeTableLayout') ?? true;
     if ((nodeId === undefined) === (container === undefined)) {
       throw new BadRequestException(
@@ -561,9 +563,9 @@ export class McpToolsService {
     }
 
     if (nodeId !== undefined) {
-      const result = await this.ops.node(documentId, nodeId);
+      const { node, ...meta } = await this.ops.node(documentId, nodeId, options);
       if (view === 'summary') {
-        const { ir, tableLayout, ...rest } = result.node;
+        const { ir, tableLayout, ...rest } = node;
         const irRec = ir as unknown as Record<string, unknown>;
         const rawChildren = Array.isArray(irRec.children)
           ? (irRec.children as Array<Record<string, unknown>>)
@@ -577,7 +579,7 @@ export class McpToolsService {
                 ? this.extractExcerpt(irRec.term, 80)
                 : undefined;
         return jsonResult({
-          revision: result.revision,
+          ...meta,
           node: {
             ...rest,
             ...(title ? { title } : {}),
@@ -606,18 +608,22 @@ export class McpToolsService {
           },
         });
       }
-      if (!includeTableLayout && result.node.tableLayout) {
-        const { tableLayout: _omitted, ...nodeWithoutLayout } = result.node;
-        return jsonResult({ revision: result.revision, node: nodeWithoutLayout });
+      if (!includeTableLayout && node.tableLayout) {
+        const { tableLayout: _omitted, ...nodeWithoutLayout } = node;
+        return jsonResult({ ...meta, node: nodeWithoutLayout });
       }
-      return jsonResult(result);
+      return jsonResult({ ...meta, node });
     }
 
-    const result = await this.ops.container(documentId, container!);
+    const { container: body, ...meta } = await this.ops.container(
+      documentId,
+      container!,
+      options,
+    );
     if (view === 'summary') {
-      const { nodes, ...rest } = result.container;
+      const { nodes, ...rest } = body;
       return jsonResult({
-        revision: result.revision,
+        ...meta,
         container: {
           ...rest,
           nodeCount: nodes.length,
@@ -633,7 +639,7 @@ export class McpToolsService {
         },
       });
     }
-    return jsonResult(result);
+    return jsonResult({ ...meta, container: body });
   }
 
   /**

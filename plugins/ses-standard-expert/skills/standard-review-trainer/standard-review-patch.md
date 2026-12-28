@@ -1,4 +1,6 @@
-# standard-review SKILL.md 需要追加的内容
+# 独立维护版本的模块 F 参考补丁
+
+随包版本已包含模块 F，无需重复追加。仅供维护独立源码时参考，不得修改插件安装缓存。
 
 在 `standard-review/SKILL.md` 的 **"第二步：审查流程"** 末尾（模块 E 之后）追加以下内容：
 
@@ -6,7 +8,7 @@
 
 ### 模块 F：专家积累经验检查（自动触发）
 
-> 若 `references/expert-knowledge/accumulated-patterns.md` 存在，读取并执行本模块；否则跳过。
+> 若 `<USER_KNOWLEDGE_DIR>/accumulated-patterns.md` 存在，读取并执行本模块；否则跳过。
 
 从积累文件中提取与当前标准**类别**和**领域**匹配的条目（优先级 ⭐⭐ 及以上），逐一作为额外检查项执行。
 

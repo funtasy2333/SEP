@@ -144,21 +144,20 @@ export function optionalIntegerInRange(
   return value;
 }
 
-/** 可选的枚举数组（非空，可限制去重后长度）。 */
+/** 可选的枚举数组（非空，按输入 Schema 限制总长度，再去重）。 */
 export function optionalEnumArray<T extends string>(
   args: ToolArgs,
   key: string,
   allowed: readonly T[],
-  maxUnique?: number,
+  maxItems?: number,
 ): T[] | undefined {
   const value = args[key];
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length === 0) {
     throw invalid(`参数「${key}」必须是非空数组`);
   }
-  const unique = [...new Set(value.map((item) => parseEnum(item, key, allowed)))];
-  if (maxUnique !== undefined && unique.length > maxUnique) {
-    throw invalid(`参数「${key}」最多包含 ${maxUnique} 个去重项`);
+  if (maxItems !== undefined && value.length > maxItems) {
+    throw invalid(`参数「${key}」最多包含 ${maxItems} 项`);
   }
-  return unique;
+  return [...new Set(value.map((item) => parseEnum(item, key, allowed)))];
 }

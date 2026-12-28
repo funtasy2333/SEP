@@ -626,6 +626,7 @@ describe('MCP 工具', () => {
         'container',
         'view',
         'includeTableLayout',
+        'readOnly',
       ]);
       expect(getNode.properties.container.enum).toEqual([
         'foreword',
@@ -1297,6 +1298,47 @@ describe('MCP 工具', () => {
       }
     });
 
+    it('get_node readOnly:true 可复用预览 id，完整、摘要及查找失败都不保存修复', async () => {
+      const id = await createSampleDoc(
+        doc(chapter(null, '范围', para('dup', '甲'), para('dup', '乙'))) as never,
+      );
+      const before = await t.documents.findOne(id);
+      const events = collectEvents(id);
+      const update = jest.spyOn(t.documents, 'update');
+      const args = { documentId: id, readOnly: true };
+      const preview = await mcp.call('get_outline', args);
+      const nodeId = preview.body.outline.body[0].nodeId as string;
+      for (const view of ['summary', 'full']) {
+        const node = await mcp.call('get_node', { ...args, nodeId, view });
+        expect(node.body).toMatchObject({
+          revision: 0,
+          nodeIdsRepaired: true,
+          node: { nodeId },
+        });
+        const container = await mcp.call('get_node', {
+          ...args,
+          container: 'foreword',
+          view,
+        });
+        expect(container.body).toMatchObject({
+          revision: 0,
+          nodeIdsRepaired: true,
+          container: { exists: false },
+        });
+      }
+      const missing = await mcp.call('get_node', { ...args, nodeId: 'absent' });
+      expect(missing.body.status).toBe(404);
+      expect(update).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+      expect(await t.documents.findOne(id)).toMatchObject({
+        revision: 0,
+        content: before.content,
+      });
+      const normal = await mcp.call('get_node', { documentId: id, nodeId: 'dup' });
+      expect(normal.body.revision).toBe(1);
+      expect(normal.body).not.toHaveProperty('nodeIdsRepaired');
+    });
+
     it('get_outline readOnly:true：不补写库内 nodeId、不递增 revision、不发事件，且后续默认读取仍会修复', async () => {
       const bare = () =>
         doc(chapter(null, '范围', para(null, '没有 nodeId 的段落。'))) as never;
@@ -1820,6 +1862,10 @@ describe('MCP 工具', () => {
     });
 
     it('多余参数或同时传 topic/topics 返回 400', async () => {
+      const oversized = await mcp.call('get_authoring_reference', {
+        topics: Array(7).fill('paragraph'),
+      });
+      expect(oversized.body.status).toBe(400);
       const result = await mcp.call('get_authoring_reference', { lang: 'en' });
       expect(result.isError).toBe(true);
       expect(result.body.status).toBe(400);

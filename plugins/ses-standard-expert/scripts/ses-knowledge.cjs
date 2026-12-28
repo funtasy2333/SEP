@@ -35,6 +35,14 @@ function countMarkdownFiles(dir) {
   return count;
 }
 
+function isDirectory(dir) {
+  try {
+    return Boolean(dir && fs.statSync(dir).isDirectory());
+  } catch {
+    return false;
+  }
+}
+
 function resolveKnowledgeDirs(options = {}) {
   const env = options.env || process.env;
   const homeDir = options.homeDir || os.homedir();
@@ -49,7 +57,7 @@ function resolveKnowledgeDirs(options = {}) {
     (typeof config.knowledgeDir === 'string' ? config.knowledgeDir.trim() : '') ||
     null;
   const rawResolved = rawDir ? path.resolve(rawDir) : null;
-  const rawExists = Boolean(rawResolved && fs.existsSync(rawResolved));
+  const rawExists = isDirectory(rawResolved);
 
   const userDir =
     env.SES_USER_KNOWLEDGE_DIR?.trim() ||
@@ -67,7 +75,7 @@ function resolveKnowledgeDirs(options = {}) {
     rawAvailable: rawExists,
     rawFileCount: rawExists ? countMarkdownFiles(rawResolved) : 0,
     userDir: userResolved,
-    userExists: fs.existsSync(userResolved),
+    userExists: isDirectory(userResolved),
     userFileCount: countMarkdownFiles(userResolved),
   };
 }
@@ -141,11 +149,33 @@ function findKnowledge(query, options = {}) {
   };
 }
 
+// Resolve existing ancestors before mkdir, including links to a read-only directory.
+function canonicalPath(target) {
+  let current = path.resolve(target);
+  while (!fs.lstatSync(current, { throwIfNoEntry: false })) {
+    const parent = path.dirname(current);
+    if (parent === current) throw new Error(`无法解析知识目录：${target}`);
+    current = parent;
+  }
+  return path.resolve(fs.realpathSync.native(current), path.relative(current, target));
+}
+
 function initUserDir(options = {}) {
   const dirs = resolveKnowledgeDirs(options);
   const sessionsDir = path.join(dirs.userDir, 'sessions');
-  fs.mkdirSync(sessionsDir, { recursive: true });
   const patternsFile = path.join(dirs.userDir, 'accumulated-patterns.md');
+  const proposedFile = path.join(dirs.userDir, 'proposed-rule-updates.md');
+  const protectedDirs = [options.pluginRoot || PLUGIN_ROOT, dirs.rawDir].filter(Boolean).map(canonicalPath);
+  for (const target of [dirs.userDir, sessionsDir, patternsFile, proposedFile]) {
+    const resolved = canonicalPath(target);
+    for (const root of protectedDirs) {
+      const rel = path.relative(root, resolved);
+      if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) {
+        throw new Error('插件与外部原文目录只读，请另设 SES_USER_KNOWLEDGE_DIR');
+      }
+    }
+  }
+  fs.mkdirSync(sessionsDir, { recursive: true });
   if (!fs.existsSync(patternsFile)) {
     fs.writeFileSync(
       patternsFile,
@@ -153,7 +183,6 @@ function initUserDir(options = {}) {
       'utf8',
     );
   }
-  const proposedFile = path.join(dirs.userDir, 'proposed-rule-updates.md');
   if (!fs.existsSync(proposedFile)) {
     fs.writeFileSync(
       proposedFile,
@@ -178,7 +207,12 @@ if (require.main === module) {
     }
     console.log(JSON.stringify(findKnowledge(query), null, 2));
   } else if (cmd === 'init-user-dir') {
-    console.log(JSON.stringify(initUserDir(), null, 2));
+    try {
+      console.log(JSON.stringify(initUserDir(), null, 2));
+    } catch (error) {
+      console.error(JSON.stringify({ ok: false, error: error.message }));
+      process.exitCode = 1;
+    }
   } else {
     console.error('用法：node scripts/ses-knowledge.cjs <status|find <query>|init-user-dir>');
     process.exit(2);

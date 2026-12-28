@@ -16,6 +16,10 @@ class PluginPackagingTest(unittest.TestCase):
         errors = MOD.validate_plugin(check_sync=True)
         self.assertEqual(errors, [], f'Unexpected validation errors: {errors}')
 
+    def test_detect_windows_home_in_markdown_and_json(self):
+        for value in (r'C:\Users\张三\file', r'D:\\Users\\name', 'c:/users/name/document'):
+            self.assertTrue(any(pattern.search(value) for pattern in MOD.ABS_PATH_PATTERNS), value)
+
     def test_build_all_six_host_archives(self):
         version = MOD.read_json(MOD.PLUGIN_DIR / 'plugin.json')['version']
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,6 +74,42 @@ class PluginPackagingTest(unittest.TestCase):
                         self.assertIn('.codebuddy-plugin/mcp.json', names)
                         self.assertIn('.codebuddy-plugin/marketplace.json', names)
                         self.assertNotIn('plugin.json', names)
+
+    @unittest.skipUnless(importlib.util.find_spec('docx'), 'requires python-docx')
+    def test_extract_real_landscape_document_with_blank_paragraphs(self):
+        import subprocess
+        import sys
+        from docx import Document
+        from docx.enum.section import WD_ORIENT
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        from docx.shared import Mm, Pt
+
+        document = Document()
+        section = document.sections[0]
+        section.orientation = WD_ORIENT.LANDSCAPE
+        section.page_width, section.page_height = Mm(297), Mm(210)
+        table = document.add_table(rows=1, cols=1)
+        table.alignment = WD_TABLE_ALIGNMENT.LEFT
+        fmt = document.add_paragraph('第一段').paragraph_format
+        fmt.line_spacing = 10.0
+        fmt.space_before = fmt.space_after = Pt(0)
+        fmt.left_indent = Mm(0)
+        for _ in range(32):
+            document.add_paragraph()
+        document.add_paragraph('第二段')
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / 'layout.docx'
+            document.save(fixture)
+            script = MOD.PLUGIN_DIR / 'skills/doc-format-review/scripts/extract_format.py'
+            result = json.loads(subprocess.check_output([sys.executable, script, fixture]))
+        self.assertEqual(result['page_setup'][0]['paper_size'], 'A4')
+        self.assertEqual(result['tables'][0]['alignment'], str(WD_TABLE_ALIGNMENT.LEFT))
+        self.assertEqual(result['paragraphs_shown'], 2)
+        self.assertEqual([p['index'] for p in result['paragraphs']], [0, 33])
+        first = result['paragraphs'][0]
+        self.assertEqual(first['line_spacing']['value'], '10.0倍')
+        for key in ('space_before_pt', 'space_after_pt', 'left_indent_mm'):
+            self.assertEqual(first[key], 0)
 
     def _load_extract_format(self):
         import enum

@@ -33,7 +33,7 @@ FORBIDDEN_NAMES = {'.DS_Store', '.codex-marketplace-install.json', '.mcp.json'}
 ABS_PATH_PATTERNS = [
     re.compile(r'/Users/[A-Za-z0-9._-]+'),
     re.compile(r'/home/[A-Za-z0-9._-]+'),
-    re.compile(r'[A-Za-z]:\\\\Users\\\\[A-Za-z0-9._-]+'),
+    re.compile(r'[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s]+', re.IGNORECASE),
 ]
 
 MD_LINK_RE = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
@@ -63,9 +63,12 @@ def validate_plugin(check_sync: bool = True) -> list[str]:
     # 1. Forbidden files, paths, and suffixes
     for rel, path in iter_plugin_files():
         rel_posix = rel.as_posix()
+        if path.is_symlink():
+            errors.append(f'Symlink cannot be packaged: {rel_posix}')
+            continue
         if rel.name in FORBIDDEN_NAMES:
             errors.append(f'Forbidden file present: {rel_posix}')
-        if 'wiki/raw/' in rel_posix or any(part in FORBIDDEN_PARTS for part in rel.parts):
+        if any(part.casefold() in FORBIDDEN_PARTS for part in rel.parts):
             errors.append(f'Forbidden directory/part present: {rel_posix}')
         if path.suffix.lower() in FORBIDDEN_SUFFIXES:
             errors.append(f'Forbidden binary/document suffix present: {rel_posix}')
@@ -150,7 +153,7 @@ def validate_plugin(check_sync: bool = True) -> list[str]:
         fp = PLUGIN_DIR / posix_bin
         if not fp.is_file():
             errors.append(f'Missing POSIX entrypoint: {posix_bin}')
-        elif not (fp.stat().st_mode & stat.S_IXUSR):
+        elif sys.platform != 'win32' and not (fp.stat().st_mode & stat.S_IXUSR):
             errors.append(f'POSIX entrypoint not executable: {posix_bin}')
 
     for cmd_bin in ('bin/ses-plugin-mcp.cmd', 'bin/ses-batch.cmd'):
@@ -218,6 +221,8 @@ def build_zip(target: str, output_dir: Path, version: str) -> Path:
     with zipfile.ZipFile(archive_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for rel, path in iter_plugin_files():
             rel_posix = rel.as_posix()
+            if path.is_symlink():
+                raise ValueError(f'Symlink cannot be packaged: {rel_posix}')
             if not should_include_for_target(rel_posix, target):
                 continue
             if target == 'antigravity' and rel_posix == 'plugin.json':

@@ -97,6 +97,7 @@ describe('审查→授权修改→校验→复核闭环（隔离测试库 + 合�
     const summaryBefore = await mcp.call('get_node', {
       documentId,
       nodeId: scopeId,
+      readOnly: true,
       view: 'summary',
     });
     expect(summaryBefore.isError).toBe(false);
@@ -106,6 +107,7 @@ describe('审查→授权修改→校验→复核闭环（隔离测试库 + 合�
     const metricBefore = await mcp.call('get_node', {
       documentId,
       nodeId: 'p-metric',
+      readOnly: true,
     });
     const valBefore = await mcp.call('validate_document', {
       documentId,

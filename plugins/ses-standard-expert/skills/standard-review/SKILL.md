@@ -7,7 +7,7 @@ description: 标准技术审查专家助手。当用户需要审查标准草稿�
 
 ## 插件与独立技能兼容
 
-若本技能随插件安装，先读取上两级目录的 [PLUGIN.md](../../PLUGIN.md)，按其中约定解析知识库、同包流程和成果路径。插件缓存只读；专家纪要与待合并知识保存到当前工作项目。若独立复制本技能且该文件不存在，继续按本技能的独立使用流程执行。
+若本技能随插件安装，先读取上两级目录的 [PLUGIN.md](../../PLUGIN.md)，按其中约定解析知识库、同包流程和成果路径。插件缓存只读；专家纪要与候选规则按插件约定保存到用户可写经验库。若独立复制本技能且该文件不存在，继续按本技能的独立使用流程执行。
 
 ## 概述
 
@@ -19,7 +19,7 @@ description: 标准技术审查专家助手。当用户需要审查标准草稿�
 
 本 skill 支持与 `/standard-review-trainer` 联动：通过录入历次专家评审会议纪要，AI 会积累真实的审查经验，在后续审查中自动引用这些经验作为额外检查项（模块 F）。
 
-知识库位于 `references/expert-knowledge/` 目录，核心文件是 `accumulated-patterns.md`。若该文件存在，审查时会自动加载并执行模块 F。首次使用时该目录不存在，不影响正常审查。
+插件模式下，`<USER_KNOWLEDGE_DIR>` 指 `PLUGIN.md` 第 2 节规定的用户可写经验库。独立模式可使用原有的 `references/expert-knowledge/`。核心文件是 `accumulated-patterns.md`。若该文件存在，审查时会自动加载并执行模块 F。首次使用时该目录不存在，不影响正常审查。
 
 ---
 
@@ -185,7 +185,7 @@ CCS X10
 
 ### 检查专家知识库
 
-识别完标准类别和领域后，检查 `references/expert-knowledge/accumulated-patterns.md` 是否存在：
+识别完标准类别和领域后，检查 `<USER_KNOWLEDGE_DIR>/accumulated-patterns.md` 是否存在：
 - **若存在**：读取该文件，提取与当前标准**类别**和**领域**匹配的条目，记录下来，留待模块 F 使用
 - **若不存在**：跳过此步骤，不影响后续审查
 
@@ -276,7 +276,7 @@ CCS X10
 > - **未检索到**：可能编号有误，或为小众行业标准，提示用户人工核查
 >
 > 应逐条核查规范性引用的标准：
-> 
+>
 > 若使用 **web_search** 工具后，仍无法查询到引用标准的现行有效情况，应使用claude for chrome工具，调用浏览器访问国家数字标准馆。若搜索引擎或页面入口被验证码阻挡，可使用国家标准信息公共服务平台 JSON 接口 `https://std.samr.gov.cn/gb/search/gbQueryPage?pageNumber=1&pageSize=10&searchText=[标准编号]` 辅助查询，提取 `C_STD_CODE`、`C_C_NAME`、`STATE`、`ISSUE_DATE`、`ACT_DATE` 等字段；具体做法见 `references/docx-preprocess-fallback-and-standard-status.md`。
 
 **C3 术语和定义**
@@ -368,7 +368,7 @@ CCS X10
 
 ### 模块 G：专家积累经验检查
 
-> 若第一步中已从 `references/expert-knowledge/accumulated-patterns.md` 提取到相关条目，则执行本模块；否则跳过。
+> 若第一步中已从 `<USER_KNOWLEDGE_DIR>/accumulated-patterns.md` 提取到相关条目，则执行本模块；否则跳过。
 
 本模块利用历次专家评审会议中积累的真实审查经验，作为额外的检查维度。这些经验来自一线评审专家在实际评审会上提出的问题，比固定清单更贴近真实审查场景。
 
@@ -452,7 +452,7 @@ CCS 号：[XXX]（如 X10）
 
 当被审查稿件位于 SES 中时，必须按 [review-to-edit-loop.md](../ses-editor/references/review-to-edit-loop.md) 与 [ses-editor](../ses-editor/SKILL.md) 协同：
 
-1. **只要求审查时严格只读**：不得调用任何写入工具，正文与 `revision` 保持不变。
+1. **只要求审查时严格只读**：调用 `get_outline` 和 `get_node` 时均传 `readOnly:true`，不得调用任何写入工具，正文与 `revision` 保持不变。
 2. **结构化意见字段**：每条意见必须包含 `findingId`、条款位置（条款号 / `nodeId`）、原文摘录、问题类型（`drafting` 起草规范性 / `technical` 技术指标 / `editorial` 编辑性 / `metadata` 元数据）、依据与核实状态（`verified-raw` / `concept-index` / `missing-raw-unverified`）、修改建议。
 3. **仅修改授权范围**：如用户要求“只改起草规范性问题，技术指标保留”，仅筛选 `drafting` 写入，`technical` 明确列入未改动清单及原因。缺失外部原文（`missing-raw-unverified`）的条目不得作为确定性修改依据。
 4. **写入前核对与回读复核**：核对 `documentId`、`uid`、`revision`、目标 `nodeId` 与原文后调用 `apply_operations`；遇 `409` 必须重新读取定位并评估，禁止直接重试；写入后调用 `validate_document` 并对已改节点 `get_node` 回读核对，输出已改项、未改动项及版本/校验摘要。

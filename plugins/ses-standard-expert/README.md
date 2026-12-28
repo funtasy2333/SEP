@@ -102,7 +102,7 @@ node scripts/ses-migrate-check.cjs --format markdown
 详见 [batch-cli.md](skills/ses-editor/references/batch-cli.md)。常用命令：
 
 ```bash
-./bin/ses-batch read --manifest read.json --out-dir ./batch-out --summary read-summary.json
+./bin/ses-batch read --read-only --manifest read.json --out-dir ./batch-out --summary read-summary.json
 ./bin/ses-batch validate --manifest docs.json --summary-only --summary validate-summary.json
 ./bin/ses-batch export --manifest exports.json --format docx --summary export-summary.json
 ./bin/ses-batch apply --manifest edits.json --dry-run --summary preview.json

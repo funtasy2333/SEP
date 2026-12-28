@@ -45,7 +45,7 @@ function scanInstall(homeDir = os.homedir()) {
   }
   const codexConfig = path.join(homeDir, '.codex', 'config.toml');
   const codexText = readTextSafe(codexConfig);
-  if (codexText && /\[mcp_servers\.ses\]/.test(codexText)) {
+  if (codexText && /^\s*\[\s*mcp_servers\s*\.\s*(?:ses|"ses"|'ses')\s*\]\s*(?:#.*)?$/m.test(codexText)) {
     findings.push({
       host: 'codex',
       kind: 'manual-mcp',
