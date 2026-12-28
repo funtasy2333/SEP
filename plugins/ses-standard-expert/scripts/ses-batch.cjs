@@ -60,6 +60,34 @@ function loadManifest(manifestPath) {
   throw new Error('清单必须是 JSON 数组，或含 items 数组的对象');
 }
 
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys
+    .filter((k) => value[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`)
+    .join(',')}}`;
+}
+
+function applyPayloadHash(item) {
+  return crypto
+    .createHash('sha256')
+    .update(
+      canonicalJson({
+        documentId: item.documentId,
+        baseRevision: item.baseRevision,
+        operations: item.operations,
+        note: item.note ?? null,
+      }),
+    )
+    .digest('hex');
+}
+
 function stableItemId(item, index) {
   if (typeof item.id === 'string' && item.id.trim()) return item.id.trim();
   const payload = JSON.stringify({
@@ -72,6 +100,22 @@ function stableItemId(item, index) {
     index,
   });
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
+}
+
+function validateUniqueManifestIds(manifest) {
+  const seen = new Map();
+  const duplicates = [];
+  for (let i = 0; i < manifest.length; i++) {
+    const id = stableItemId(manifest[i], i);
+    if (seen.has(id)) {
+      duplicates.push(`${id} (items ${seen.get(id)} and ${i})`);
+    } else {
+      seen.set(id, i);
+    }
+  }
+  if (duplicates.length > 0) {
+    throw new Error(`清单中存在重复 id，已中止执行（未写入任何文档）：${duplicates.join('；')}`);
+  }
 }
 
 class McpHttpClient {
@@ -394,17 +438,42 @@ async function runApply(client, manifest, opts) {
   for (let i = 0; i < manifest.length; i++) {
     const item = manifest[i];
     const id = stableItemId(item, i);
+    const payloadHash = applyPayloadHash(item);
     if (halted) {
       results.push({ id, documentId: item.documentId, status: 'skipped-halted' });
       continue;
     }
     if (!dryRun && Object.hasOwn(state.succeeded, id)) {
-      results.push({
-        id,
-        documentId: item.documentId,
-        status: 'skipped-already-applied',
-        previousResult: state.succeeded[id],
-      });
+      const prev = state.succeeded[id];
+      if (
+        prev &&
+        prev.documentId === item.documentId &&
+        prev.payloadHash === payloadHash
+      ) {
+        results.push({
+          id,
+          documentId: item.documentId,
+          status: 'skipped-already-applied',
+          previousResult: prev,
+        });
+      } else {
+        results.push({
+          id,
+          documentId: item.documentId,
+          status: 'failed',
+          error: {
+            status: 409,
+            code: 'state-id-mismatch',
+            message:
+              '状态文件中已存在同 id 记录，但目标文档或修改载荷不一致；请使用新的 id 或核对状态文件后重试',
+            expected: { documentId: item.documentId, payloadHash },
+            recorded: {
+              documentId: prev?.documentId,
+              payloadHash: prev?.payloadHash,
+            },
+          },
+        });
+      }
       continue;
     }
 
@@ -481,6 +550,9 @@ async function runApply(client, manifest, opts) {
     }
 
     const record = {
+      documentId: item.documentId,
+      baseRevision: item.baseRevision,
+      payloadHash,
       revision: res.body?.revision,
       versionId: res.body?.versionId,
       appliedAt: new Date().toISOString(),
@@ -515,6 +587,7 @@ async function main() {
     process.exit(2);
   }
   const manifest = loadManifest(path.resolve(opts.manifest));
+  validateUniqueManifestIds(manifest);
   const url = opts.url || process.env.SES_MCP_URL || DEFAULT_URL;
 
   await ensureServerIfNeeded(url, Boolean(opts['auto-start']));

@@ -430,6 +430,32 @@ test('ses-batch: read (spill large), validate, export, apply --dry-run, success,
     assert.equal(docs.get(1).applyCount, 1); // NOT duplicated!
     assert.equal(docs.get(2).applyCount, 1);
     assert.ok(seenClients.every((c) => c === 'ses-batch-cli'));
+
+    // 6. duplicate explicit id in a single manifest (even without --state-file) -> exit 2, zero writes
+    const dupManifest = path.join(tmp, 'dup.json');
+    const doc3Before = docs.get(3).applyCount;
+    fs.writeFileSync(dupManifest, JSON.stringify([
+      { id: 'same-id', documentId: 3, baseRevision: 1, operations: [{ op: 'insert', parent: 'ch-3', position: 'end', content: ['first'] }] },
+      { id: 'same-id', documentId: 2, baseRevision: 6, operations: [{ op: 'insert', parent: 'ch-2', position: 'end', content: ['second'] }] },
+    ]), 'utf8');
+    const dupRes = await runCli(['apply', '--manifest', dupManifest, '--url', url]);
+    assert.equal(dupRes.code, 2);
+    assert.ok(dupRes.stderr.includes('same-id'));
+    assert.equal(docs.get(3).applyCount, doc3Before);
+    assert.equal(docs.get(2).applyCount, 1);
+
+    // 7. reusing persisted state id with different document/payload -> failed state-id-mismatch (not skipped)
+    const mismatchManifest = path.join(tmp, 'mismatch.json');
+    fs.writeFileSync(mismatchManifest, JSON.stringify([
+      { id: 'ok-1', documentId: 3, baseRevision: 1, operations: [{ op: 'insert', parent: 'ch-3', position: 'end', content: ['different'] }] },
+    ]), 'utf8');
+    const mismatchRes = await runCli(['apply', '--manifest', mismatchManifest, '--url', url, '--state-file', stateFile]);
+    assert.equal(mismatchRes.code, 1);
+    const mismatchReport = JSON.parse(mismatchRes.stdout);
+    assert.equal(mismatchReport.counts.skipped, 0);
+    assert.equal(mismatchReport.counts.failed, 1);
+    assert.equal(mismatchReport.items[0].error.code, 'state-id-mismatch');
+    assert.equal(docs.get(3).applyCount, doc3Before);
   } finally {
     server.close();
     fs.rmSync(tmp, { recursive: true, force: true });
