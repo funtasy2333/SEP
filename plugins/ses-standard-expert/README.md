@@ -17,7 +17,7 @@
 | Codex | `ses-standard-expert-<ver>-codex.zip` | `.codex-plugin/plugin.json` + `.codex-plugin/mcp.json` |
 | Claude Code | `ses-standard-expert-<ver>-claude-code.zip` | `.claude-plugin/plugin.json` + `.claude-plugin/mcp.json` |
 | Antigravity | `ses-standard-expert-<ver>-antigravity.zip` | `plugin.json` + `mcp_config.json` + `rules/AGENTS.md` |
-| WorkBuddy（CodeBuddy） | `ses-standard-expert-<ver>-workbuddy.zip` | `.codebuddy-plugin/plugin.json` + `.codebuddy-plugin/mcp.json` + 根目录 `.mcp.json` |
+| WorkBuddy（CodeBuddy） | `ses-standard-expert-<ver>-workbuddy.zip` | `.codebuddy-plugin/plugin.json` + `.codebuddy-plugin/mcp.json` + 根目录 `.mcp.json`（WorkBuddy 当前仅加载技能，MCP 需独立配置） |
 | Open Agent Plugins v1.1.0 | `ses-standard-expert-<ver>-agent-plugin.zip` | 闭集 `plugin.json` + `mcp.json` |
 
 请优先使用对应宿主的专用包。每个宿主只需启用一个名为 `ses` 的 MCP 服务。插件桥接需要宿主能通过 PATH 调用 Node.js（建议 20.19 或更新版本）。
@@ -48,9 +48,32 @@
 运行 `agy plugin list --json`，确认插件已启用，包含 7 个技能、1 条规则和 1 个 `ses` 服务。重新加载宿主后调用 `list_documents` 验证实际连接。
 
 ### WorkBuddy（CodeBuddy）
-- 通过 `.codebuddy-plugin/marketplace.json` 或解压 `workbuddy` 包导入并启用 `ses-standard-expert`。
-- 如果以前只加载了技能，请更新或重新导入插件，检查插件根目录有 `.mcp.json`，重载连接器或重启会话。用 `list_documents` 做只读验证。离线快照也能列出工具，因此仅看工具列表无法确认连接。
-- 如使用手动 HTTP 接入，请避免同时启用同名插件服务。切换前请备份配置，确认插件可用后再清理旧配置。
+实测当前 WorkBuddy **支持加载插件中的技能，但不会自动加载插件内置的 MCP 配置**，请按两步完成接入：
+
+1. **安装技能套件**：在 WorkBuddy 中进入 **「技能 → 套件 → 点击 `+` 号添加市场」**，输入 `https://github.com/funtasy2333/SEP`，安装 `ses-standard-expert` 技能套件（CodeBuddy 亦可通过 `.codebuddy-plugin/marketplace.json` 或解压 `workbuddy` 包导入）。
+2. **独立安装 `ses` MCP 服务（二选一）**：
+   - **方式 A：让 WorkBuddy 自动安装（推荐，优先配置 stdio 按需启动）**
+     直接将下方通用提示词发给 WorkBuddy（兼容 macOS 与 Windows，如未运行过 0.5.1 Preview 启动器，可在末尾顺手附上本机 SES 绝对路径）：
+
+     > 请在当前 WorkBuddy 中独立配置名为 ses 的本地 MCP 服务，保留其他 MCP 服务和原有工具授权，只启用一种连接方式：
+     > 1. 优先确认本机 SES 安装目录：先检查 `~/.ses/last-install.json`（Windows 为 `%USERPROFILE%\.ses\last-install.json`）中的 `sesHome`，以及常见安装位置（macOS：`~/Applications/SES`、`/Applications/SES`；Windows：`%LOCALAPPDATA%\SES`、`%USERPROFILE%\SES`）；如仍未找到，再询问我本机 SES 的实际绝对路径（或直接读取我下面提供的路径）。
+     > 2. 若该目录下存在当前平台的 stdio 启动器（macOS 为 `ses-mcp.command`，Windows 为 `ses-mcp.cmd`），优先按 stdio 方式配置：
+     >    - macOS：`command` 填 `ses-mcp.command` 的绝对路径，`args` 为 `[]`；
+     >    - Windows：`command` 填 `C:\Windows\System32\cmd.exe`，`args` 为 `["/d", "/c", "<SES绝对路径>\ses-mcp.cmd"]`（整条路径作为单个参数传入，兼容空格与中文）。
+     > 3. 若当前安装目录没有 `ses-mcp` 入口（例如旧版 0.4.2 Preview），则改用 Streamable HTTP 直连 `http://127.0.0.1:3000/mcp`（`type` 为 `"http"`，并提醒我先手动启动 SES）。
+     > 4. 配置保存并重载连接后，调用只读工具 `list_documents` 验证（返回空列表也表示连接成功），把配置方式、实际路径和验证结果告诉我。
+
+   - **方式 B：Streamable HTTP 直连（连接方式不变）**
+     先手动启动 SES，再在 WorkBuddy MCP 设置中合并以下条目（修改过 `PORT` 时替换端口），重载后调用 `list_documents` 验证：
+     ```json
+     {
+       "mcpServers": {
+         "ses": { "type": "http", "url": "http://127.0.0.1:3000/mcp" }
+       }
+     }
+     ```
+
+> 插件包内仍保留 `.codebuddy-plugin/mcp.json` 与根目录 `.mcp.json` 以兼容 CodeBuddy 及后续支持插件 MCP 的宿主版本。若宿主本身已自动加载插件中的 `ses` MCP，请勿再重复配置同名独立服务；离线快照也能列出工具，务必以 `list_documents` 实际调用结果为准。
 
 ### Open Agent Plugins v1.1.0 兼容宿主
 - 直接加载 `agent-plugin` 包根目录的 `plugin.json` 与 `mcp.json`。
@@ -69,7 +92,7 @@
    - macOS：`~/Applications/SES`、`/Applications/SES`、`~/SES`
    - Windows：`%LOCALAPPDATA%\SES`、`%USERPROFILE%\SES`、`%ProgramFiles%\SES`
 
-手动路径有误时会直接报错。失效的自动记录会跳过。原版 0.5.0-preview 启动器没有登记功能，已有快捷方式仍可使用。若快捷方式也失效，或想固定某个安装，请在插件目录运行下方命令，将示例路径换成自己信任的 SES 根目录。
+手动路径有误时会直接报错。失效的自动记录会跳过。0.5.1-preview 及更新版本的启动器已支持自动登记；原版 0.5.0-preview 启动器没有登记功能，已有快捷方式仍可使用。若快捷方式也失效，或想固定某个安装，请在插件目录运行下方命令，将示例路径换成自己信任的 SES 根目录。
 
 ```powershell
 node scripts/ses-locate.cjs --set-home "C:/应用/我的 SES"
@@ -113,7 +136,7 @@ node scripts/ses-migrate-check.cjs --format markdown
 
 如检测到已安装的独立 `standard-expert` 插件或手动注册的 `ses` MCP 条目：
 1. 启用 `ses-standard-expert` 后，停用/卸载旧版 `standard-expert` 插件（避免技能重复触发）；
-2. 移除或注释手动配置中的 `ses` MCP 条目（避免注册两个 SES 服务）。
+2. 在自动加载插件 MCP 的宿主中，移除或注释手动配置中的 `ses` MCP 条目（避免注册两个 SES 服务）；WorkBuddy 当前不加载插件内 MCP，请保留独立的 `ses` MCP 配置。
 3. **回退方式**：停用/卸载本插件，重新启用旧插件或恢复原手动 MCP 条目即可；文档、数据库、外部知识目录与用户经验库完全不受影响。
 
 ## CLI 批处理
