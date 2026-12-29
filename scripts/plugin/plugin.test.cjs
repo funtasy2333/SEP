@@ -79,6 +79,282 @@ test('ses-locate: supports spaces/CJK paths, config priority, missing & version 
   }
 });
 
+test('macOS: independent plugin reads SES.app, stale records, moved installs and explicit overrides', (t) => {
+  const tmp = fs.realpathSync(makeTempDir('ses-standalone-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const pluginRoot = path.join(tmp, 'plugins', 'standalone');
+  fs.cpSync(path.join(PLUGIN_ROOT, 'scripts'), path.join(pluginRoot, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(PLUGIN_ROOT, 'compatibility.json'), path.join(pluginRoot, 'compatibility.json'));
+  const locator = require(path.join(pluginRoot, 'scripts/ses-locate.cjs'));
+  const opts = { platform: 'darwin', homeDir: tmp, env: {} };
+  const locate = () => locator.locateSes(opts);
+  const original = makeFakeSes(path.join(tmp, 'PycharmProjects'), '0.5.0-preview');
+  const moved = makeFakeSes(path.join(tmp, 'moved'));
+  const record = path.join(tmp, '.ses/last-install.json');
+  const config = path.join(tmp, '.ses/plugin-config.json');
+  fs.mkdirSync(path.dirname(record));
+  fs.writeFileSync(record, JSON.stringify({ sesHome: path.join(tmp, 'missing') }));
+  const shortcut = folder => path.join(tmp, folder, 'SES.app/Contents/Resources/ses-root.txt');
+  for (const folder of ['Desktop', 'Applications']) fs.mkdirSync(path.dirname(shortcut(folder)), { recursive: true });
+  fs.writeFileSync(shortcut('Desktop'), moved);
+  fs.writeFileSync(shortcut('Applications'), '\uFEFF' + original + '\r\n');
+  assert.equal(locate().sesHome, original);
+  assert.equal(locate().source, 'SES.app');
+  fs.writeFileSync(shortcut('Applications'), '../relative');
+  assert.equal(locate().sesHome, moved);
+  fs.writeFileSync(shortcut('Applications'), original);
+  fs.writeFileSync(record, JSON.stringify({ sesHome: moved }));
+  assert.equal(locate().sesHome, moved);
+  assert.equal(locate().source, record);
+  fs.writeFileSync(config, JSON.stringify({ sesHome: original }));
+  assert.equal(locate().sesHome, original);
+  opts.env.SES_HOME = path.join(tmp, 'explicit-missing');
+  assert.equal(locate().status, 'missing');
+});
+
+test('marketplace copies never shadow the installed SES, even under a custom CODEX_HOME', (t) => {
+  const tmp = makeTempDir('ses-marketplace-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const env = { CODEX_HOME: path.join(tmp, 'custom codex') };
+  const real = makeFakeSes(tmp);
+  fs.renameSync(real, path.join(tmp, 'SES'));
+  const expected = path.join(tmp, 'SES');
+  const record = path.join(tmp, '.ses/last-install.json');
+  fs.mkdirSync(path.dirname(record));
+  for (const base of [path.join(tmp, '.codex/.tmp/marketplaces'), path.join(env.CODEX_HOME, 'marketplaces'),
+                      path.join(tmp, '.codex/plugins/cache'), path.join(tmp, '.workbuddy/plugins/marketplaces')]) {
+    const cached = makeFakeSes(base);
+    fs.mkdirSync(path.join(cached, 'packages/server/node_modules'), { recursive: true });
+    const opts = { env, homeDir: tmp, platform: 'darwin', pluginRoot: path.join(cached, 'plugins/ses-standard-expert-codex') };
+    fs.writeFileSync(record, JSON.stringify({ sesHome: cached }));
+    assert.equal(locateSes(opts).sesHome, expected);
+    assert.equal(locateSes({ ...opts, env: { SES_HOME: cached } }).sesHome, cached);
+  }
+  const checkout = makeFakeSes(path.join(tmp, 'fresh clone'));
+  const pluginRoot = path.join(checkout, 'plugins/ses-standard-expert');
+  const opts = { env, homeDir: tmp, platform: 'darwin', pluginRoot };
+  assert.equal(locateSes(opts).sesHome, expected);
+  fs.mkdirSync(path.join(checkout, '.ses-run'));
+  fs.writeFileSync(path.join(checkout, '.ses-run/mcp-instance'), 'test');
+  assert.equal(locateSes(opts).sesHome, checkout);
+});
+
+test('Windows: last successful launch follows a moved installation, manual paths take priority', (t) => {
+  const tmp = makeTempDir('ses-move-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const old = makeFakeSes(tmp);
+  fs.mkdirSync(path.join(old, 'packages/server/node_modules'), { recursive: true });
+  const moved = makeFakeSes(path.join(tmp, 'nested folder'), '0.5.0-preview');
+  const profile = path.join(tmp, '.ses');
+  fs.mkdirSync(profile);
+  const hint = path.join(profile, 'last-install.json');
+  const config = path.join(profile, 'plugin-config.json');
+  // Use a valid source checkout as the lower-priority fallback on every OS.
+  const opts = { platform: 'win32', homeDir: tmp, env: {}, pluginRoot: path.join(old, 'plugins', 'test') };
+  assert.equal(locateSes(opts).sesHome, old);
+  for (const invalid of ['{', '{"sesHome":"relative"}', JSON.stringify({ sesHome: path.join(tmp, 'removed') })]) {
+    fs.writeFileSync(hint, invalid);
+    assert.equal(locateSes(opts).sesHome, old);
+  }
+  const nodePath = path.join(moved, '.ses-runtime', 'node.exe');
+  fs.mkdirSync(path.dirname(nodePath));
+  fs.writeFileSync(nodePath, '');
+  fs.writeFileSync(hint, JSON.stringify({ sesHome: moved }));
+  const detected = locateSes(opts);
+  assert.equal(detected.sesHome, moved);
+  assert.equal(detected.mode, 'portable');
+  assert.equal(detected.nodePath, nodePath);
+  assert.equal(detected.mcpScript, path.join(moved, 'scripts', 'ses-mcp.cjs'));
+  fs.writeFileSync(config, JSON.stringify({ sesHome: old }));
+  assert.equal(locateSes(opts).sesHome, old);
+  assert.equal(locateSes({ ...opts, env: { SES_HOME: moved } }).sesHome, moved);
+  fs.writeFileSync(config, JSON.stringify({ sesHome: path.join(tmp, 'bad') }));
+  assert.equal(locateSes(opts).status, 'missing');
+});
+
+function buildWindowsLnk({
+  targetPath = '',
+  envTargetPath = '',
+  name = '',
+  relativePath = '',
+  workingDirectory = '',
+  arguments: args = '',
+  iconLocation = '',
+  unicodeLinkInfo = false,
+  includeIdList = true,
+}) {
+  let flags = 0x80; // IsUnicode
+  const parts = [];
+  if (includeIdList) {
+    flags |= 0x01;
+    // Minimal IDList: 2-byte size (2) + 2-byte terminator (0x0000)
+    const idList = Buffer.alloc(4);
+    idList.writeUInt16LE(2, 0);
+    parts.push(idList);
+  }
+  if (targetPath) {
+    flags |= 0x02; // HasLinkInfo
+    const headerSize = unicodeLinkInfo ? 36 : 28;
+    const volumeId = Buffer.alloc(17);
+    volumeId.writeUInt32LE(17, 0);
+    volumeId.writeUInt32LE(3, 4); // DRIVE_FIXED
+    volumeId.writeUInt32LE(16, 12); // VolumeLabelOffset -> empty NUL
+    const localAnsi = Buffer.from(targetPath + '\0', 'latin1');
+    const suffixAnsi = Buffer.from('\0', 'latin1');
+    const localUni = unicodeLinkInfo ? Buffer.from(targetPath + '\0', 'utf16le') : Buffer.alloc(0);
+    const suffixUni = unicodeLinkInfo ? Buffer.from('\0', 'utf16le') : Buffer.alloc(0);
+    const totalSize = headerSize + volumeId.length + localAnsi.length + suffixAnsi.length + localUni.length + suffixUni.length;
+    const info = Buffer.alloc(headerSize);
+    info.writeUInt32LE(totalSize, 0);
+    info.writeUInt32LE(headerSize, 4);
+    info.writeUInt32LE(0x01, 8); // VolumeIDAndLocalBasePath
+    info.writeUInt32LE(headerSize, 12); // VolumeIDOffset
+    info.writeUInt32LE(headerSize + volumeId.length, 16); // LocalBasePathOffset
+    info.writeUInt32LE(0, 20); // CommonNetworkRelativeLinkOffset
+    info.writeUInt32LE(headerSize + volumeId.length + localAnsi.length, 24); // CommonPathSuffixOffset
+    if (unicodeLinkInfo) {
+      info.writeUInt32LE(headerSize + volumeId.length + localAnsi.length + suffixAnsi.length, 28);
+      info.writeUInt32LE(headerSize + volumeId.length + localAnsi.length + suffixAnsi.length + localUni.length, 32);
+    }
+    parts.push(info, volumeId, localAnsi, suffixAnsi, localUni, suffixUni);
+  }
+  const addString = (flag, value) => {
+    if (!value) return;
+    flags |= flag;
+    const data = Buffer.from(value, 'utf16le');
+    const len = Buffer.alloc(2);
+    len.writeUInt16LE(value.length, 0);
+    parts.push(len, data);
+  };
+  addString(0x04, name);
+  addString(0x08, relativePath);
+  addString(0x10, workingDirectory);
+  addString(0x20, args);
+  addString(0x40, iconLocation);
+  if (envTargetPath) {
+    flags |= 0x200; // HasExpString
+    const block = Buffer.alloc(788);
+    block.writeUInt32LE(788, 0);
+    block.writeUInt32LE(0xa0000001, 4);
+    Buffer.from(envTargetPath, 'latin1').copy(block, 8, 0, 259);
+    Buffer.from(envTargetPath, 'utf16le').copy(block, 268, 0, 518);
+    parts.push(block);
+  }
+  parts.push(Buffer.alloc(4)); // TerminalBlock
+
+  const header = Buffer.alloc(76);
+  header.writeUInt32LE(0x4c, 0);
+  Buffer.from('0114020000000000c000000000000046', 'hex').copy(header, 4);
+  header.writeUInt32LE(flags, 20);
+  return Buffer.concat([header, ...parts]);
+}
+
+test('Windows: SES.lnk reader handles Unicode paths, brackets, startup args and rejects untrusted shortcuts', (t) => {
+  const { defaultCandidates } = require(path.join(PLUGIN_ROOT, 'scripts/ses-locate.cjs'));
+  const tmp = makeTempDir('SES 插件 ');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const programs = path.join(tmp, 'Programs');
+  const desktop = path.join(tmp, 'Desktop');
+  const startup = path.join(tmp, 'Startup');
+  for (const dir of [programs, desktop, startup]) fs.mkdirSync(dir, { recursive: true });
+
+  const root = 'D:\\a\\_temp\\SES [preview] 中文 path\\SES';
+  const launcher = `${root}\\scripts\\ses-windows.ps1`;
+  const psExe = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const env = {
+    SystemRoot: 'C:\\Windows',
+    SES_START_MENU_DIR: programs,
+    SES_DESKTOP_DIR: desktop,
+    SES_STARTUP_DIR: startup,
+  };
+
+  // 1. Standard Start Menu shortcut (ANSI LinkInfo + UTF-16LE StringData with CJK & brackets)
+  fs.writeFileSync(path.join(programs, 'SES.lnk'), buildWindowsLnk({
+    targetPath: psExe,
+    name: 'SES 标准化文件编辑系统',
+    workingDirectory: root,
+    arguments: `-NoLogo -NoProfile -ExecutionPolicy Bypass -File "${launcher}" start -GuiError`,
+    iconLocation: `${root}\\scripts\\ses.ico`,
+  }));
+  assert.equal(defaultCandidates({ platform: 'win32', env, homeDir: tmp })[0], root);
+
+  // 2. Startup shortcut using EnvironmentVariableDataBlock (%SystemRoot%) without LinkInfo
+  fs.rmSync(path.join(programs, 'SES.lnk'));
+  fs.writeFileSync(path.join(startup, 'SES.lnk'), buildWindowsLnk({
+    envTargetPath: '%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    workingDirectory: root,
+    arguments: `-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${launcher}" start -NoOpen`,
+  }));
+  assert.equal(defaultCandidates({ platform: 'win32', env, homeDir: tmp })[0], root);
+
+  // 3. Unicode LinkInfo with different casing in SystemRoot
+  fs.rmSync(path.join(startup, 'SES.lnk'));
+  fs.writeFileSync(path.join(desktop, 'SES.lnk'), buildWindowsLnk({
+    targetPath: 'C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    unicodeLinkInfo: true,
+    workingDirectory: root,
+    arguments: `-File "${launcher}" start`,
+  }));
+  assert.equal(defaultCandidates({ platform: 'win32', env, homeDir: tmp })[0], root);
+
+  // 4. Reject untrusted/mismatched/malformed shortcuts
+  const badShortcuts = [
+    buildWindowsLnk({ targetPath: 'C:\\Windows\\System32\\cmd.exe', workingDirectory: root, arguments: `-File "${launcher}" start` }),
+    buildWindowsLnk({ targetPath: psExe, workingDirectory: root, arguments: `-File "D:\\other\\scripts\\ses-windows.ps1" start` }),
+    buildWindowsLnk({ targetPath: psExe, workingDirectory: root, arguments: `-File "${launcher}" stop` }),
+    buildWindowsLnk({ targetPath: psExe, workingDirectory: '\\\\server\\share\\SES', arguments: '-File "\\\\server\\share\\SES\\scripts\\ses-windows.ps1" start' }),
+    Buffer.from('not-a-valid-lnk-file'),
+  ];
+  for (const bad of badShortcuts) {
+    fs.writeFileSync(path.join(desktop, 'SES.lnk'), bad);
+    assert.ok(!defaultCandidates({ platform: 'win32', env, homeDir: tmp }).includes(root));
+  }
+});
+
+test('WorkBuddy: explicit configuration and tools/call from the root .mcp.json', (t) => {
+  const tmp = makeTempDir('ses-workbuddy-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const sesHome = makeFakeSes(tmp, '0.5.0-preview');
+  const config = path.join(tmp, '.ses', 'plugin-config.json');
+  const env = { ...process.env, SES_PLUGIN_CONFIG: config };
+  delete env.SES_HOME;
+  const bind = home => spawnSync(process.execPath, ['scripts/ses-locate.cjs', '--set-home', home], {
+    cwd: PLUGIN_ROOT, env, encoding: 'utf8',
+  });
+  const first = bind(sesHome);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(config)).sesHome, sesHome);
+  fs.writeFileSync(config, '\uFEFF{"knowledgeDir":"D:/knowledge"}');
+  assert.equal(bind(sesHome).status, 0);
+  const saved = fs.readFileSync(config, 'utf8');
+  assert.deepEqual(JSON.parse(saved), { knowledgeDir: 'D:/knowledge', sesHome });
+  assert.equal(bind(path.join(tmp, 'missing')).status, 1);
+  assert.equal(fs.readFileSync(config, 'utf8'), saved);
+
+  const { mcpServers } = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, '.mcp.json')));
+  assert.deepEqual(Object.keys(mcpServers), ['ses']);
+  const { command, args, env: serverEnv } = mcpServers.ses;
+  assert.equal(command, 'node');
+  const expand = arg => arg.replace('${CODEBUDDY_PLUGIN_ROOT}', PLUGIN_ROOT);
+  assert.equal(expand(serverEnv.SES_PLUGIN_ROOT), PLUGIN_ROOT);
+  const input = [
+    { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'workbuddy', version: '1' } } },
+    { method: 'notifications/initialized' },
+    { id: 2, method: 'tools/call', params: { name: 'list_documents', arguments: {} } },
+  ].map(msg => JSON.stringify({ jsonrpc: '2.0', ...msg })).join('\n') + '\n';
+  const run = spawnSync(command, args.map(expand), {
+    cwd: tmp, env: { ...env, SES_PLUGIN_ROOT: expand(serverEnv.SES_PLUGIN_ROOT) },
+    input, encoding: 'utf8', timeout: 5000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const replies = run.stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(JSON.parse(replies[1].result.content[0].text), { ok: true, from: 'fake-ses' });
+
+  fs.writeFileSync(config, '{');
+  assert.equal(bind(sesHome).status, 1);
+  assert.equal(fs.readFileSync(config, 'utf8'), '{');
+});
+
 test('ses-plugin-mcp: offline discovery without SES, structured 503 on call, delegates when compatible', async () => {
   const tmp = makeTempDir('ses-bridge-');
   try {

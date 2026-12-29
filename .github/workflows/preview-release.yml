@@ -113,6 +113,8 @@ jobs:
               $env:PSModulePath = $savedModules
               Pop-Location
             }
+            node scripts/plugin/live-smoke.cjs "$root"
+            if ($LASTEXITCODE -ne 0) { throw 'Standalone WorkBuddy plugin smoke test failed' }
             python scripts/upgrade_e2e.py portable-smoke --root $root
             if ($LASTEXITCODE -ne 0) { throw 'Offline editor and DOCX smoke test failed' }
           } finally {
@@ -268,6 +270,7 @@ jobs:
           printf 'SES_GITHUB_API=http://127.0.0.1:9\n' > "$root/.env"
           python3 scripts/test_mcp_package.py --smoke "$root"
           PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash "$root/启动SES.command"
+          node scripts/plugin/live-smoke.cjs "$root"
           python3 scripts/upgrade_e2e.py portable-smoke --platform macos --root "$root"
       - name: Restart the macOS release with the upgrade test endpoint
         run: |

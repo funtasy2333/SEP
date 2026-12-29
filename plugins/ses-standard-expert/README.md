@@ -13,19 +13,20 @@
 
 | 宿主 | 发行包 | 核心清单 |
 | --- | --- | --- |
-| 通用多宿主源包 | `ses-standard-expert-<ver>-universal.zip` | 含以下全部 5 种规范 |
+| 通用多宿主源包 | `ses-standard-expert-<ver>-universal.zip` | 含 5 种清单，供开发与分发使用 |
 | Codex | `ses-standard-expert-<ver>-codex.zip` | `.codex-plugin/plugin.json` + `.codex-plugin/mcp.json` |
 | Claude Code | `ses-standard-expert-<ver>-claude-code.zip` | `.claude-plugin/plugin.json` + `.claude-plugin/mcp.json` |
 | Antigravity | `ses-standard-expert-<ver>-antigravity.zip` | `plugin.json` + `mcp_config.json` + `rules/AGENTS.md` |
-| WorkBuddy（CodeBuddy） | `ses-standard-expert-<ver>-workbuddy.zip` | `.codebuddy-plugin/plugin.json` + `.codebuddy-plugin/mcp.json` |
+| WorkBuddy（CodeBuddy） | `ses-standard-expert-<ver>-workbuddy.zip` | `.codebuddy-plugin/plugin.json` + `.codebuddy-plugin/mcp.json` + 根目录 `.mcp.json` |
 | Open Agent Plugins v1.1.0 | `ses-standard-expert-<ver>-agent-plugin.zip` | 闭集 `plugin.json` + `mcp.json` |
 
-所有发行包在每个宿主中**仅注册一个**名为 `ses` 的 MCP 服务，不会重复注册。
+请优先使用对应宿主的专用包。每个宿主只需启用一个名为 `ses` 的 MCP 服务。插件桥接需要宿主能通过 PATH 调用 Node.js（建议 20.19 或更新版本）。
 
 ## 安装、升级、停用与卸载
 
 ### Codex
-- 通过仓库市场文件 `.agents/plugins/marketplace.json` 或解压 `codex` 包安装 `ses-standard-expert`。
+- 将 `https://github.com/funtasy2333/SEP.git` 添加为插件市场，刷新市场并安装 `ses-standard-expert`。也可以解压 `codex` 专用包，将解压出的插件目录添加为本地市场。
+- 仓库的 `.agents/plugins/marketplace.json` 指向独立目录 `plugins/ses-standard-expert-codex`。只支持 Agent Plugins 1.0.0 的 Codex 会优先解析根级 `plugin.json`，请勿直接导入含 1.1.0 清单的通用源包。
 - 停用/卸载在 Codex 插件管理中操作；升级后刷新插件列表即可。
 
 ### Claude Code
@@ -37,11 +38,19 @@
 - 停用/卸载：`claude plugin disable` / `claude plugin uninstall ses-standard-expert@ses-plugin-marketplace`。
 
 ### Antigravity
-- 将 `antigravity` 包解压至 `~/.gemini/config/plugins/ses-standard-expert/`（或在项目内放入 `.agents/plugins/`）。
-- 在 **Customizations / Plugins** 页面开启、停用或卸载。
+
+以下方式任选一种。使用 Antigravity CLI 1.6.4 时，安装命令接受仓库地址或插件目录。ZIP 可以直接校验，安装前需要解压。
+
+- 从 GitHub 安装，运行 `agy plugin install https://github.com/funtasy2333/SEP`。
+- 从专用 ZIP 安装，解压后在上级目录运行 `agy plugin install ./ses-standard-expert`。
+- 手动安装，将专用 ZIP 直接解压到 `~/.gemini/config/plugins/`。确认清单位于 `~/.gemini/config/plugins/ses-standard-expert/plugin.json`，避免出现两层同名目录。
+
+运行 `agy plugin list --json`，确认插件已启用，包含 7 个技能、1 条规则和 1 个 `ses` 服务。重新加载宿主后调用 `list_documents` 验证实际连接。
 
 ### WorkBuddy（CodeBuddy）
 - 通过 `.codebuddy-plugin/marketplace.json` 或解压 `workbuddy` 包导入并启用 `ses-standard-expert`。
+- 如果以前只加载了技能，请更新或重新导入插件，检查插件根目录有 `.mcp.json`，重载连接器或重启会话。用 `list_documents` 做只读验证。离线快照也能列出工具，因此仅看工具列表无法确认连接。
+- 如使用手动 HTTP 接入，请避免同时启用同名插件服务。切换前请备份配置，确认插件可用后再清理旧配置。
 
 ### Open Agent Plugins v1.1.0 兼容宿主
 - 直接加载 `agent-plugin` 包根目录的 `plugin.json` 与 `mcp.json`。
@@ -53,10 +62,20 @@
 ### 1. 本地 SES 定位优先级（macOS / Windows）
 1. 环境变量 `SES_HOME`
 2. 配置文件 `~/.ses/plugin-config.json`（Windows：`%USERPROFILE%\.ses\plugin-config.json`）的 `sesHome`
-3. 若插件位于 SEP 源码仓内，自动探测仓库根目录
-4. 默认安装目录：
+3. macOS 和 Windows 启动器最近一次成功启动的目录，记录在 `~/.ses/last-install.json`。移动安装位置后，在新位置运行一次 `启动SES.command` 或 `启动SES.cmd` 并重载插件。
+4. SES 创建的快捷方式。macOS 依次读取 `~/Applications`、桌面、`/Applications` 下的 `SES.app/Contents/Resources/ses-root.txt`。Windows 从开始菜单、桌面和启动文件夹中读取 `SES.lnk` 的工作目录并核对启动参数。插件不会运行快捷方式。
+5. 插件所在的 SEP 源码仓库。仓库需有本地依赖、运行时或启动记录。自动定位跳过宿主市场缓存。
+6. 默认安装目录：
    - macOS：`~/Applications/SES`、`/Applications/SES`、`~/SES`
    - Windows：`%LOCALAPPDATA%\SES`、`%USERPROFILE%\SES`、`%ProgramFiles%\SES`
+
+手动路径有误时会直接报错。失效的自动记录会跳过。原版 0.5.0-preview 启动器没有登记功能，已有快捷方式仍可使用。若快捷方式也失效，或想固定某个安装，请在插件目录运行下方命令，将示例路径换成自己信任的 SES 根目录。
+
+```powershell
+node scripts/ses-locate.cjs --set-home "C:/应用/我的 SES"
+```
+
+命令会验证入口和版本，再更新用户配置中的 `sesHome`，并保留知识目录等其他字段。若已设置 `SES_HOME`，请直接修改该环境变量。要恢复自动定位，请取消环境变量并移除配置中的 `sesHome`。
 
 路径含空格、中文或括号均原生支持（全程使用参数数组，不经过 shell 字符串拼接）。可用以下命令自检：
 
@@ -115,6 +134,9 @@ node scripts/ses-migrate-check.cjs --format markdown
 
 ```bash
 pnpm plugin:sync-refs   # 从 docs/wp9-authoring-reference.md 同步写作参考分片
+pnpm plugin:sync-codex  # 更新独立市场目录，和源文件一起提交，勿直接编辑生成目录
 pnpm plugin:check       # 校验受限文件、本机路径、站内链接、5 套清单与同步一致性
 pnpm plugin:package     # 输出 6 种宿主发行包到 release/plugin/
 ```
+
+使用已安装的 Codex CLI 运行 `node --test scripts/plugin/codex-read.cjs`，验证仓库市场能读取全部 7 个技能和唯一的 `ses` 服务。CI 使用 Codex CLI 0.159.2。

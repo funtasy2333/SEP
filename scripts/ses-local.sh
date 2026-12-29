@@ -129,6 +129,24 @@ require_runtime() {
   return 1
 }
 
+# Keep the last successful install separate from explicit plugin settings.
+save_install_path() {
+  "$1" - "$ROOT" "$HOME" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const [, , sesHome, home] = process.argv;
+const dir = path.join(home, '.ses');
+fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+const tmp = path.join(dir, 'last-install.' + process.pid + '.tmp');
+fs.writeFileSync(tmp, JSON.stringify({ sesHome }), { flag: 'wx', mode: 0o600 });
+try {
+  fs.renameSync(tmp, path.join(dir, 'last-install.json'));
+} finally {
+  fs.rmSync(tmp, { force: true });
+}
+NODE
+}
+
 start() {
   local runtime="" node_exe entry="dist/main.js" client_dist="" frontend_role=client
   local ready_url=http://127.0.0.1:3000/api/documents
@@ -233,6 +251,7 @@ start() {
   fi
   curl --fail --silent --max-time 5 http://localhost:5173/api/documents >/dev/null
   success=1
+  save_install_path "$node_exe" || echo "提示：无法记录 SES 目录，插件可通过 SES_HOME 手动指定位置。" >&2
   echo "SES 已启动：http://localhost:5173/"
   echo "日志目录：$RUN"
   if [ "${SES_NO_SHORTCUT:-0}" != 1 ] && [ "${SES_NO_OPEN:-0}" != 1 ] && [ -f "$ROOT/scripts/ses-desktop.sh" ]; then

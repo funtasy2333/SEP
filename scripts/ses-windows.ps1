@@ -232,6 +232,29 @@ function Start-SesService([string]$Role, [string]$Entry, [string[]]$ExtraArgumen
     throw "SES $Role failed to start. Check $script:SesRun/$Role-error.log"
 }
 
+# Discovery hint only. Never edit plugin-config.json or fail startup on a profile write error.
+function Save-SesInstallPath {
+    try {
+        $dir = Join-Path $env:USERPROFILE '.ses'
+        [void][IO.Directory]::CreateDirectory($dir)
+        $file = Join-Path $dir 'last-install.json'
+        $temp = Join-Path $dir ([IO.Path]::GetRandomFileName())
+        try {
+            $json = @{ sesHome = $script:SesRoot } | ConvertTo-Json -Compress
+            [IO.File]::WriteAllText($temp, $json)
+            if ([IO.File]::Exists($file)) {
+                [IO.File]::Replace($temp, $file, [NullString]::Value)
+            } else {
+                [IO.File]::Move($temp, $file)
+            }
+        } finally {
+            [IO.File]::Delete($temp)
+        }
+    } catch {
+        Write-Host "Warning: unable to save SES location for plugins: $($_.Exception.Message)"
+    }
+}
+
 function Invoke-SesMain([string]$Mode) {
     if ($env:OS -ne 'Windows_NT') { throw 'This launcher supports Windows only.' }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -315,6 +338,7 @@ function Invoke-SesMain([string]$Mode) {
         }
         Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:5173/api/documents' -TimeoutSec 5 | Out-Null
         $success = $true
+        Save-SesInstallPath
         Write-Host 'SES is running: http://127.0.0.1:5173/'
         Write-Host "Logs: $script:SesRun"
         if ((-not $NoShortcut) -and (-not $NoOpen) -and ($env:SES_NO_SHORTCUT -ne '1') -and ($env:SES_NO_OPEN -ne '1')) {

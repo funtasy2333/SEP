@@ -52,6 +52,8 @@ jobs:
         run: |
           node --test scripts/plugin/*.test.cjs
           python3 -m unittest discover -s scripts -p 'test_package_plugin.py'
+      - name: Read the repository marketplace with Codex (Agent Plugins 1.0.0)
+        run: npm exec --yes --package=@openai/codex@0.159.2 -- node --test scripts/plugin/codex-read.cjs
       - name: Typecheck shared
         run: pnpm --filter @ses/shared exec tsc --noEmit -p .
       - name: Typecheck io
