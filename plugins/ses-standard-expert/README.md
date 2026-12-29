@@ -1,7 +1,7 @@
 # SES 标准化专家一体化插件（`ses-standard-expert`）
 
 在 SEP 仓库内独立维护、独立发版的一体化插件。安装一次即可获得：
-- **标准化专业知识**（191 页可离线检索的概念蒸馏库 + 可配置外部本地原文库）
+- **标准化专业知识**（287 页可离线检索的概念蒸馏库 + 可配置外部本地原文库）
 - **专业工作流技能**（统一入口 `standard-expert`、标准起草 `standard-editor`、标准体系构建 `standard-system-construct`、技术审查 `standard-review`、经验沉淀 `standard-review-trainer`、文档格式审查 `doc-format-review`）
 - **SES 文档编辑技能与按需分层参考**（`ses-editor`）
 - **单一 `ses` MCP 服务桥接**（工具发现不启动 SES，首次业务调用按需启动，保留 MCP Apps 卡片能力）

@@ -9,10 +9,10 @@
 
 `concepts/` 目录为随插件分发的蒸馏概念页，可离线直接查阅。
 
-## 外部本地语料映射：raw/标准/ —— 标准原文（14 份，不随包分发）
+## 外部本地语料映射：raw/标准/ —— 标准原文（18 份，不随包分发）
 
 | 文件 | 内容 | 什么问题来查它 |
-|---|---|---|
+| --- | --- | --- |
 | GBT 1.1-2020 标准化工作导则 第1部分：标准化文件的结构和起草规则.md | 标准化文件的结构、要素编写、条款表述（"应/宜/可/能/必须"助动词）、规范性引用、附录规则 | 标准怎么写、章节怎么编排、某要素是否必备、措辞规范 |
 | GBT 20000.1-2014 标准化工作指南 第1部分：标准化和相关活动的通用术语.md | 标准化领域通用术语的规范定义 | 任何标准化术语的准确定义（标准、规范、规程、合格评定等） |
 | GBT 13016-2018 标准体系构建原则和要求.md | 标准体系概念、构建原则、标准体系结构图、标准明细表、编制说明 | 构建标准体系、画体系结构图、编标准明细表 |
@@ -28,8 +28,16 @@
 | GBT 262402010 系统工程 系统工程过程的应用和管理.md | GB/T 26240—2010 标准原文，系统工程过程 SEP、需求分析、功能分析、合成、验证、控制、SBS、MOE/MOP/TPM 等 | 查系统工程过程应用、系统工程管理、规约树、系统分解结构、技术评审等 |
 | GBT+15496-2017 企业标准体系 要求.md | GB/T 15496—2017 标准原文，企业标准体系总体要求、构建、运行、评价与改进 | 查企业标准体系构建、产品实现/基础保障/岗位标准体系、标准明细表、体系编制说明 |
 | GBT+24421.2-2023 服务业组织标准化工作指南 第2部分：标准体系构建.md | GB/T 24421.2—2023 标准原文，服务业组织标准体系构建原则、方法、结构及内容 | 查服务业组织标准体系、服务通用基础/服务提供/服务保障/岗位标准体系、标准体系表 |
+| GB_T 1.2-2020.md | GB/T 1.2—2020 标准原文，以ISO/IEC标准化文件为基础起草国家标准化文件的规则：一致性程度（等同IDT/修改MOD/非等效NEQ）、双编号、结构调整与技术差异、起草步骤、要素编写 | 查采用国际标准怎么起草、一致性程度判定、双编号规则、助动词翻译规则 |
 
-## raw/书籍/ —— 书籍与资料（18 份）
+| GBT 10112-2019 术语工作 原则与方法.md | 客体、概念及其关系、概念体系、定义、指称、术语构成；以OCR为底本并校正已确认识别差异 | 查概念分析、内涵定义、属种与整体部分区别、循环定义、术语选定 |
+| GB 3100-1993 国际单位制及其应用.md | SI构成、基本和导出单位、词头、倍数单位、单位名称和符号、并用单位；保留1993版边界 | 查单位选取、组合单位、词头、名称读法、符号书写；历史定义不直接当作最新SI定义 |
+| GB 3101-1993 有关量、单位和符号的一般原则.md | 量值、量方程和数值方程、量纲、一贯单位制、字体下标、修约；原PDF标识GB 3101—93，现登记GB/T 3101—1993 | 查量与数值区别、公式单位条件、正斜体、数值与单位间隔、修约规则 |
+
+三项标准的原始OCR和PDF保存在 `raw/标准/原始文件/`；外部知识目录中的入库校核说明（`raw/标准/校核记录/三项基础标准入库校核说明.md`）记录已确认OCR差异、原PDF异常、版本登记与未全量校勘边界。
+
+
+## raw/书籍/ —— 书籍与资料（23 份）
 
 ### 标准研制、编写与审查（实务首选）
 
@@ -49,6 +57,13 @@
 - **标准化学——标准化的科学理论.md** —— 麦绿波著（注意与上一本是两本书）。标准化的元理论：原理、定律、标准化熵、通用化/系列化/模块化/组合化、标准化系统工程、标准化指标体系与效益评价方法。
 - **标准经济学——理论、证据与政策.md** —— Knut Blind 著中译本。查：标准对创新、贸易、市场的定量影响，标准化政策的经济学依据。
 - **论系统工程（新世纪版）.md** —— 钱学森等著，系统工程奠基文集。重点篇目：《组织管理的技术——系统工程》（1978，总体设计部、系统工程定义）、《标准化和标准学研究》（1979，标准化是一门系统工程、标准学）、《什么叫系统工程》（附录，系统工程分门别类与共性方法）。查：系统工程基本思想、总体设计部方法、标准化的系统工程定位、定性定量相结合。
+
+- **标准化战略的理论与实践研究（邝兵）.md** —— 邝兵著（武汉大学出版社，2011），国内较早系统研究标准化战略的专著。全书八章：标准及标准化基本理论→标准化从基础走向战略→基于战略管理理论的标准化战略→企业标准化战略（价值链分析）→国家标准化战略（国际比较）→中国标准化问题及成因→中国实施标准化战略的对策→深圳实践案例。查：标准化战略理论基础、企业/国家标准化战略分析、中国标准化战略对策、战略管理视角下的标准化、标准化对经济贡献的定量评价。
+
+- **The Aims and Principles of Standardization.md** —— 桑德斯（T.R.B. Sanders）著，ISO/STACO 标准化原理经典（英文）。查：标准化的目的（简化/互换性/沟通/符号与代码/总体经济/安全/消费者利益/共同体利益/贸易壁垒）、标准化的七项原则、标准化的主体/方面/级别、标准与质量术语定义。
+- **标准化是一门新学科 (（印）魏尔曼（C.Verman）著；中国科学技术情报研究所编辑) .md** —— 魏尔曼著，曾任印度标准学会领导人、ISO 副主席，1980 中文版。查：标准化空间三维模型（专业/内容/级别）、利益团体四类、标准化的内容十类、标准分级体系（个别/企业/行业/国家/国际+地区级）、标准的贯彻实施、质量检定标志、说明性标签、装船前检查、消费者标准、发展中国家标准化、超标准化。
+- **Standards Recipes for Reality (Lawrence Busch).md** —— Busch 著（MIT Press 2011），STS 领域标准研究代表作。查：标准的四种类型（奥林匹克/过滤器/等级/分类）、可通约性与耦合、标准—测试—指标三分、标准层级、标准的客观性（五种观念）、标准与制裁（连续谱）、三方认证体制 TSR、标准与量化、标准的权力（匿名/自然化/顺手性）。
+- **World Development Report 2025-STANDARDS for DEVELOPMENT.md** —— 世界银行 2025 旗舰报告。查：适应—对齐—主导框架（Adapt-Align-Author）、雄心—能力匹配模型、标准作为发展的核心基础设施、质量基础设施（计量/标准化/合格评定/认可/市场监督）、标准的政策工具箱（五种用法）、分层标准、基于标准的治理、东亚三国标准战略、标准类型学、国际标准治理失衡与改革建议。
 
 ### 标准体系结构设计方法
 
@@ -76,7 +91,55 @@
 | 服务型制造标准体系建设指南（2024）.md | 工信部，2024 | 基础通用/核心要素/业务类型/融合业态应用要素式 |
 | 国家数据标准体系建设指南（2024）.md | 国家数据局等，2024 | "供得出、流得动、用得好、保安全"业务主线式七段 |
 
-## concepts/ —— 概念页（190 页，增量生长）
+## concepts/ —— 概念页（287 页，增量生长）
+
+### 术语工作与概念分析（GB/T 10112—2019）
+
+- [客体（术语学）](concepts/object-in-terminology.md) —— 术语工作所处理的可感知或可想象的事物
+- [概念（术语学）](concepts/concept-in-terminology.md) —— 术语工作中，概念是特定语境或专业领域内客体在人们心理上的反映，也是组织专业知识的知识单元
+- [一般概念](concepts/general-concept.md) —— 反映两个或多个客体的概念，这些客体因具有某些共同性质而归为同一类别
+- [个体概念](concepts/individual-concept.md) —— 反映单一客体的概念；客体虽由多个部分构成，但在所讨论语境中作为单一整体处理时，也可对应个体概念
+- [概念特征](concepts/characteristic-of-concept.md) —— 由客体性质抽象而得、参与形成概念的认识成分
+- [概念内涵](concepts/concept-intension.md) —— 作为整体构成某个概念的一组特征
+- [概念外延](concepts/concept-extension.md) —— 被抽象为某个概念的客体集合
+- [属种关系](concepts/generic-relation.md) —— 概念之间的一种层级关系：种概念继承属概念的全部特征，并具有用于区分的附加特征
+- [整体与部分关系](concepts/partitive-relation.md) —— 上位概念表示整体、下位概念表示该整体组成部分的一种层级关系
+- [关联关系（术语学）](concepts/associative-relation.md) —— 借助经验在概念之间建立的非层级关系
+- [概念体系](concepts/concept-system.md) —— 依据概念之间的关系形成的结构化概念集合，反映特定专业领域的知识组织
+- [内涵定义](concepts/intensional-definition.md) —— 通过直接上位概念与区别特征界定概念的定义形式
+- [定义替代原则](concepts/definition-substitution-principle.md) —— 通过以定义替换文本中的相应指称，检验替换后是否发生意义改变或信息丢失的定义检查方法
+- [循环定义](concepts/circular-definition.md) —— 定义依赖自身或相互依赖的定义而无法有效揭示概念特征的情况
+- [外延定义](concepts/extensional-definition.md) —— 通过列举相应下位概念界定上位概念的定义形式
+- [指称](concepts/designation.md) —— 以语言或非语言形式表示概念的表达手段
+- [术语与概念的对应](concepts/term-concept-correspondence.md) —— 在给定专业领域、语言和语境中管理术语与概念的对应关系，以降低异义、同义和准同义引起的沟通歧义
+- [术语构成原则](concepts/term-formation-principles.md) —— 创制或选择术语和名称时，使表达与概念体系、语言规律和实际沟通需要相协调的原则
+- [术语资源](concepts/terminological-resource.md) —— 包含独立条目、以专门语言记录概念，并使用一种或多种人类语言提供相关数据的文本或数据资源
+- [约定定义](concepts/stipulative-definition.md) —— 为特定目的、在限定场合下赋予某一词汇特定含义的定义
+
+### 国际单位制及单位应用（GB 3100—1993）
+
+- [国际单位制（SI）](concepts/international-system-of-units.md) —— 由基本单位、导出单位及其十进倍数和分数单位构成的国际单位体系
+- [SI基本单位](concepts/si-base-unit.md) —— 国际单位制中与所选七个基本量对应的基本单位
+- [SI导出单位](concepts/si-derived-unit.md) —— 由SI基本单位按代数形式表示的单位
+- [SI词头](concepts/si-prefix.md) —— 加在单位之前、用于构成十进倍数和分数单位的名称与符号
+- [单位的倍数与分数单位](concepts/multiples-and-submultiples-of-units.md) —— 由词头与单位结合形成的十进倍数单位或分数单位，用于使量的数值在特定应用中便于表达和比较
+- [单位名称](concepts/unit-name.md) —— 用于口述和叙述性文字的计量单位语言名称
+- [单位符号](concepts/unit-symbol.md) —— 表示计量单位的规定符号
+- [可与SI并用的非SI单位](concepts/non-si-units-used-with-si.md) —— 处于国际单位制以外，但在规定范围和条件下可与SI单位并用的单位
+
+### 量、符号与数字表达（GB/T 3101—1993）
+
+- [物理量](concepts/physical-quantity.md) —— 用于定量描述物理现象的量
+- [量值与数值](concepts/quantity-value.md) —— 一个量可用数值与单位的乘积表达
+- [量方程式](concepts/quantity-equation.md) —— 以量符号表示量之间关系的方程式，其形式不依赖所选单位
+- [数值方程式](concepts/numerical-value-equation.md) —— 描述以特定单位表示的量的数值之间关系的方程式
+- [量的量纲](concepts/dimension-of-quantity.md) —— 在选定量制中，以基本量的量纲乘方之积表达某一量与基本量之间关系的形式
+- [一贯单位制](concepts/coherent-system-of-units.md) —— 相对于给定量制和方程组，各导出单位由基本单位按相应代数关系组成、且单位方程不引入非1数字因数的单位制
+- [量的符号](concepts/quantity-symbol.md) —— 用于在公式及叙述中表示量的字母符号，通常采用单个拉丁或希腊字母，也可带下标或其他说明标记
+- [量符号的下标](concepts/quantity-subscript.md) —— 附于量符号，用以区分不同量、应用条件或不同取值的标记
+- [量纲一的量](concepts/dimension-one-quantity.md) —— 在给定量制中，所有基本量纲指数均为零、量纲积为1的量
+- [数的修约](concepts/numerical-rounding.md) —— 用所选修约区间的某个整数倍替代已知数的数据处理方法
+- [物理量命名用语](concepts/physical-quantity-naming.md) —— 通过“系数”“因数”“比”“比量”“密度”“摩尔”等用语，提示物理量之间关系与运算结构的命名方法
 
 ### 基础概念（GB/T 20000.1-2014 术语）
 
@@ -118,6 +181,7 @@
 ### 标准的功能类型
 
 - [规范标准](concepts/specification-standard.md) —— 规定要求及证实方法的标准
+- [规范类标准编写知识](concepts/规范类标准编写知识.md) —— 基于 9 份 GB/T 规范标准归纳的规范类标准结构骨架与编写实务
 - [规程标准](concepts/code-of-practice-standard.md) —— 推荐良好惯例或程序的标准
 - [指南标准](concepts/guide-standard.md) —— 提供一般性、方向性信息的标准
 - [产品标准](concepts/product-standard.md) —— 规定产品要求以保证适用性的标准
@@ -184,6 +248,9 @@
 - [标准化技术组织](concepts/standardizing-technical-organization.md) —— TC、SC、WG 等负责标准起草的组织
 - [标准的协调](concepts/standard-harmonization.md) —— 不同标准之间的协调关系
 - [规范性文件的采用](concepts/adoption-of-standard.md) —— 以另一文件为基础编制文件（等同/修改/非等效）
+- [一致性程度](concepts/consistency-degree.md) —— 国家标准化文件与ISO/IEC文件一致性程度的三个等级（IDT/MOD/NEQ）及判定规则
+- [双编号](concepts/double-numbering.md) —— 等同采用时「GB/T xxxx—20xx/ISO xxxxx:20xx」的双编号格式
+- [反之亦然原则](concepts/vice-versa-principle.md) —— 等同采用时符合国标即符合ISO/IEC文件的双向等效原则
 - [标准化的目的](concepts/standardization-purpose.md) —— 品种控制、兼容性、安全、环保等
 - [标准化三角形](concepts/standardization-triangle.md) —— 制定—实施—信息反馈的基本过程模式
 - [标准化金字塔](concepts/standardization-pyramid.md) —— 标准化三角形循环迁升的发展模型
@@ -310,6 +377,12 @@
 - [标准与技术创新](concepts/standards-and-innovation.md) —— 标准对创新的促进与抑制双重作用
 - [标准与国际贸易](concepts/standards-and-trade.md) —— 标准对贸易的促进与壁垒双重作用
 - [标准与经济增长](concepts/standards-and-economic-growth.md) —— 标准对宏观经济增长贡献的定量研究
+- [标准化战略](concepts/standardization-strategy.md) —— 将标准化提升至战略高度、获取持续竞争优势的全局性谋划（企业/国家层面）
+- [标准化作用的定量评价](concepts/standardization-quantitative-evaluation.md) —— 德国/英国/中国的标准化对经济增长贡献率实证研究及邝兵的评述
+- [企业标准化战略（价值链视角）](concepts/enterprise-standardization-strategy-value-chain.md) —— 运用波特价值链理论分析标准化在企业九种价值活动中的战略作用和五个战略意义
+- [中国标准化战略对策](concepts/china-standardization-strategy-measures.md) —— 邝兵提出的指导思想、四大发展取向与六大工程
+- [从经济学角度对标准化作用的再认识](concepts/standardization-economic-perspective.md) —— 邝兵从技术创新/交易成本/国际贸易/可持续发展四维度阐述标准化战略的经济学基础
+- [战略管理理论视角下的标准化战略](concepts/standardization-strategic-management.md) —— 从战略管理理论的演变轨迹论证标准化成为战略的必然性
 
 ### 标准化与治理
 
@@ -324,3 +397,63 @@
 ### 合格评定
 
 - [合格评定](concepts/conformity-assessment.md) —— 认证、认可、检验、检测等活动
+
+### 标准的社会学研究（Busch《Standards: Recipes for Reality》）
+
+- [标准的四种类型](concepts/four-types-of-standards.md) —— 奥林匹克式/过滤器/等级/分类四类型及模糊集合关系
+- [可通约性与耦合](concepts/commensurability-and-coupling.md) —— 标准间可换算程度、物理连接与通信捆绑形成的耦合与路径依赖
+- [标准、测试与指标](concepts/standards-tests-and-indicators.md) —— 标准、测试、指标三分及测试的七特征
+- [标准与隐喻](concepts/standards-and-metaphors.md) —— 标准是"测量过的比较"、物质化隐喻
+- [标准层级](concepts/layers-of-standardization.md) —— 多重标准化嵌套网络、任一环节缺失动摇整体有效性
+- [标准的客观性](concepts/objectivity-of-standards.md) —— 五种客观性观念、客观性是"社会克隆的胜利"
+- [标准与制裁](concepts/standards-and-sanctions.md) —— 制裁连续谱（required/prescribed/noted/proscribed/prohibited）与软法
+- [三方认证体制](concepts/tripartite-standards-regime.md) —— 标准+认证+认可的替代治理模式、第一/二/三方认证
+- [标准与量化](concepts/quantification-and-standards.md) —— 量化利弊、量化四害、统计治国术
+- [标准的权力](concepts/power-of-standards.md) —— 标准权力的匿名性、自然化与顺手性
+
+### 标准化原理与实务（Verman《标准化是一门新学科》）
+
+- [标准化空间](concepts/standardization-space.md) —— 专业（领域）/内容/级别三维模型与第五属性时间
+- [利益团体](concepts/interest-groups.md) —— 生产者/商人/消费者/技术人员四类标准利益团体
+- [标准化的内容](concepts/standardization-content.md) —— 标准化空间Y轴的十类内容与基础标准
+- [标准分级体系](concepts/standard-level-system.md) —— 个别/企业/行业/国家/国际五级+地区级、双向渠道
+- [个别级标准](concepts/individual-level-standard.md) —— 为特殊需要专门制订的基本级别标准
+- [标准的贯彻实施](concepts/standard-implementation.md) —— 宣传、教育、政府采购、法律纳入等贯彻手段
+- [质量检定标志](concepts/certification-marking.md) —— 第三者保证、检定商标、质量管理制度与费用
+- [说明性标签](concepts/informative-label.md) —— 如实标注实测性能、与检定标志的并存共荣
+- [装船前检查](concepts/pre-shipment-inspection.md) —— 出口国强制装船前质量数量检查制度
+- [消费者标准](concepts/consumer-standard.md) —— 用性能评判质量、消费者四权与配套制度
+- [发展中国家标准化](concepts/standardization-in-developing-countries.md) —— 标准化作为基础结构、四步采用次序
+- [超标准化](concepts/over-standardization.md) —— 超标准化比低标准化更危险、六种典型情形
+
+### 标准化的目的与原理（ISO/STACO 桑德斯《The Aims and Principles of Standardization》）
+
+- [桑德斯七原则](concepts/sanders-seven-principles.md) —— 简化/协商一致/实施/选择与固定/定期复审/要求与试验方法匹配/强制实施七原则
+- [标准化的六大目的](concepts/standardization-six-aims.md) —— 简化/沟通/总体经济性/安全健康/消费者与社区利益/消除贸易壁垒
+- [标准的选择与固定](concepts/standard-selection-and-fixing.md) —— 桑德斯原则4：选择最适当对象并在一段时期内固定
+- [标准的定期复审与修订](concepts/standards-review-and-revision.md) —— 桑德斯原则5：五年检查、十年内可能实质性修订
+- [要求与试验方法的匹配](concepts/requirement-and-test-method.md) —— 桑德斯原则6：规格须含符合性判定方法与试验说明
+- [标准化方面](concepts/standardization-aspect.md) —— 对象须满足的一组要求/条件，对象—方面—级别三维之Y轴
+- [功能互换性](concepts/functional-interchangeability.md) —— 影响操作的特性标准化到必要精度即可互换
+- [作为管理工具的标准化](concepts/standardization-as-management-tool.md) —— 轮毂—轮辐模型、价值分析、优先级记点法与经验曲线
+- [消费者与标准化](concepts/consumer-and-standardization.md) —— 消费者运动、认证标志、信息标签、比较试验
+- [质量、质量控制与可靠性](concepts/quality-and-reliability.md) —— 质量/质控/质量保证定义、统计抽样与可靠性量化
+- [标准的沟通功能](concepts/communication-function-of-standards.md) —— 制造者与顾客的沟通手段、符号与代码、设计数据库
+- [法规援用标准原则](concepts/reference-to-standards-principle.md) —— 立法援用标准而非分立技术法规、标准缺失本身即贸易壁垒
+- [企业标准手册](concepts/company-standards-book.md) —— 企业标准化的成文载体、设计部门为轮毂、品种收缩版
+- [国际标准制定程序](concepts/international-standard-development-process.md) —— DP→DIS→理事会、75%赞成票、五年复审
+
+### 标准与发展（世界银行《World Development Report 2025》）
+
+- [适应—对齐—主导框架](concepts/adapt-align-author-framework.md) —— 国家标准战略演进三阶段、雄心—能力平衡
+- [标准作为发展的核心基础设施](concepts/standards-as-development-infrastructure.md) —— 计量/兼容/质量三大功能与四个发展杠杆
+- [标准与福祉：健康与教育](concepts/standards-for-human-capital.md) —— 投入/过程/测量标准、能力匹配逐步提高门槛
+- [标准与金融、环境稳定](concepts/standards-for-stability.md) —— 金融与环境标准作为风险管理工具
+- [基于标准的治理](concepts/standards-based-governance.md) —— 预算/招聘/采购三类治理标准、从经验治理到标准治理
+- [质量基础设施](concepts/quality-infrastructure.md) —— 计量/标准化/合格评定/认可/市场监督系统与建设顺序
+- [标准的政策工具箱](concepts/standards-as-policy-toolbox.md) —— 五种标准用法光谱、"法律写结果、标准写细节"
+- [分层标准](concepts/tiered-standards.md) —— 同一标准分层级、通往国际标准的"扶梯"
+- [东亚标准战略比较](concepts/east-asia-standard-strategy.md) —— 日韩中三国从标准接受者到标准制定者
+- [标准的历史演进视角](concepts/history-of-standards.md) —— 计量/质量/兼容三类标准的演进与精度阶梯
+- [标准类型学](concepts/standards-typology.md) —— WDR 定义四要素、六维分类、三类核心功能标准
+- [标准的国际治理与合作](concepts/international-standards-governance.md) —— ISO/IEC/ITU 体系、参与失衡与全球共同体建议

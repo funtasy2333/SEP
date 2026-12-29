@@ -62,7 +62,7 @@ Agent 可以在 SES 中新建、读取、修改、套用模板、校验和导出
 
 仓库内置独立维护的一体化插件 [`plugins/ses-standard-expert`](plugins/ses-standard-expert/README.md)，原生支持 **Codex**、**Claude Code**、**Antigravity**、**WorkBuddy（CodeBuddy）** 与 **Open Agent Plugins v1.1.0** 五种宿主规范（可由 `pnpm plugin:package` 构建 6 种发行包）：
 
-- 集成 **191 页可离线检索的标准化概念蒸馏库**（支持按需挂载外部本地标准原文目录与用户可写经验库）
+- 集成 **287 页可离线检索的标准化概念蒸馏库**（支持按需挂载外部本地标准原文目录与用户可写经验库）
 - 内置 **专业工作流技能**（统一入口 `standard-expert`、标准起草 `standard-editor`、标准体系构建 `standard-system-construct`、技术审查 `standard-review`、经验沉淀 `standard-review-trainer`、文档格式审查 `doc-format-review`）与分层按需读取的 **`ses-editor` 编辑技能**
 - 自动桥接单一 **`ses` MCP 服务**（离线快照发现不唤醒后端，首次业务调用按需启动，保留 MCP Apps 卡片能力）并提供 **`bin/ses-batch` CLI 批处理工具**（支持只读查询、批量校验、批量导出及带 `--dry-run` 与 `--state-file` 幂等重试的批量修改）
 
