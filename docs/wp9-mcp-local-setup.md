@@ -4,7 +4,7 @@
 
 ## 1. 选择连接方式
 
-- **一体化插件（推荐）**：[plugins/ses-standard-expert/README.md](../plugins/ses-standard-expert/README.md) 支持 Codex、Claude Code、Antigravity、WorkBuddy 与 Open Agent Plugins v1.1.0，整合标准化知识、审查工作流、`ses-editor` 技能、`ses` MCP 服务桥接与 CLI 批处理（`bin/ses-batch`）。在自动加载插件 MCP 的宿主（如 Codex、Claude Code、Antigravity）中安装插件后**不要**再手动重复注册 `ses` MCP 服务；**WorkBuddy** 实测仅加载插件技能、不支持插件内置 MCP，在「技能 → 套件 → `+` 添加市场（`https://github.com/funtasy2333/SEP`）」安装技能后，需按第 2 节或插件 README 中的通用提示词独立安装 `ses` MCP（Streamable HTTP 直连方式不变）。
+- **一体化插件（推荐）**：[plugins/ses-standard-expert/README.md](../plugins/ses-standard-expert/README.md) 支持 Codex、Claude Code、Antigravity、WorkBuddy 与 Open Agent Plugins v1.1.0，整合标准化知识、审查工作流、`ses-editor` 技能、`ses` MCP 服务桥接与 CLI 批处理（`bin/ses-batch`）。安装插件后**不要**再手动重复注册 `ses` MCP 服务。
 - 本地 stdio 按需启动适合带有新版入口的 macOS 和 Windows 安装目录，配置后可直接进入第 2 节。
 - HTTP 适合手动管理服务、使用自定义端口或仅有旧版安装包的用户。发行包可双击「启动SES」，源码开发可按以下步骤启动。
 

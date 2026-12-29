@@ -19,7 +19,7 @@ node scripts/ses-locate.cjs --json
 - `incompatible`：本地 SES 版本超出插件 `compatibility.json` 支持范围。升级 SES 或切换到匹配的插件版本。
 - `invalid`：指定的 `SES_HOME` 缺少 `scripts/ses-mcp.cjs`。请指向完整 SES 安装目录，勿单独复制入口脚本。
 
-macOS 或 Windows 移动安装目录后，请在新位置运行新版 `启动SES.command` 或 `启动SES.cmd`，成功后重载插件。旧版可以通过 `SES.app` 或 `SES.lnk` 恢复路径。仍找不到时可在插件目录执行 `node scripts/ses-locate.cjs --set-home "<SES 安装目录>"`。若已有 `SES_HOME` 或 `sesHome`，请先检查该路径。WorkBuddy 当前仅加载插件中的技能、不支持插件内置 MCP，请在「技能 → 套件 → `+` 添加市场（`https://github.com/funtasy2333/SEP`）」安装技能后，独立配置 `ses` MCP（让 WorkBuddy 自动配置 stdio 启动器，或通过 Streamable HTTP 直连 `http://127.0.0.1:3000/mcp`），并用 `list_documents` 验证实际连接。
+macOS 或 Windows 移动安装目录后，请在新位置运行新版 `启动SES.command` 或 `启动SES.cmd`，成功后重载插件。旧版可以通过 `SES.app` 或 `SES.lnk` 恢复路径。仍找不到时可在插件目录执行 `node scripts/ses-locate.cjs --set-home "<SES 安装目录>"`。若已有 `SES_HOME` 或 `sesHome`，请先检查该路径。WorkBuddy 只显示技能时，检查插件根目录是否包含 `.mcp.json`，以及宿主能否运行 `node`。用 `list_documents` 验证实际连接。
 
 ## 2. 路径含空格或中文
 
