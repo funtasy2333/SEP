@@ -8,7 +8,7 @@
       "name": "ses-standard-expert",
       "source": {
         "source": "local",
-        "path": "./plugins/ses-standard-expert"
+        "path": "./plugins/ses-standard-expert-codex"
       },
       "policy": {
         "installation": "AVAILABLE",

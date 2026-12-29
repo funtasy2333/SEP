@@ -113,6 +113,10 @@ jobs:
               $env:PSModulePath = $savedModules
               Pop-Location
             }
+            $located = node plugins/ses-standard-expert/scripts/ses-locate.cjs --json | ConvertFrom-Json
+            if (!$located.ok -or $located.sesHome -ne $root -or $located.mode -ne 'portable') {
+              throw 'Plugin failed to locate the running Windows ZIP'
+            }
             python scripts/upgrade_e2e.py portable-smoke --root $root
             if ($LASTEXITCODE -ne 0) { throw 'Offline editor and DOCX smoke test failed' }
           } finally {

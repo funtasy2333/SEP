@@ -16,6 +16,12 @@ class PluginPackagingTest(unittest.TestCase):
         errors = MOD.validate_plugin(check_sync=True)
         self.assertEqual(errors, [], f'Unexpected validation errors: {errors}')
 
+    def test_codex_marketplace_matches_standalone_distribution(self):
+        self.assertEqual(MOD.check_codex_marketplace(), [])
+        self.assertTrue((MOD.CODEX_DIR / '.codex-plugin/plugin.json').is_file())
+        for name in ('plugin.json', 'mcp.json', '.mcp.json', 'mcp_config.json'):
+            self.assertFalse((MOD.CODEX_DIR / name).exists(), name)
+
     def test_detect_windows_home_in_markdown_and_json(self):
         for value in (r'C:\Users\张三\file', r'D:\\Users\\name', 'c:/users/name/document'):
             self.assertTrue(any(pattern.search(value) for pattern in MOD.ABS_PATH_PATTERNS), value)
@@ -43,6 +49,14 @@ class PluginPackagingTest(unittest.TestCase):
                     # Strict CRLF on Windows cmd bins
                     cmd_raw = zf.read('ses-standard-expert/bin/ses-plugin-mcp.cmd')
                     self.assertNotIn(b'\n', cmd_raw.replace(b'\r\n', b''))
+
+                    if target in ('workbuddy', 'universal'):
+                        root = json.loads(zf.read('ses-standard-expert/.mcp.json'))
+                        buddy = json.loads(zf.read('ses-standard-expert/.codebuddy-plugin/mcp.json'))
+                        self.assertEqual(root, buddy)
+                        self.assertEqual(list(root['mcpServers']), ['ses'])
+                    else:
+                        self.assertNotIn('.mcp.json', names)
 
                     if target == 'agent-plugin':
                         p = json.loads(zf.read('ses-standard-expert/plugin.json'))

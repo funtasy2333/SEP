@@ -144,6 +144,27 @@ class Downloads(unittest.TestCase):
         result = self.run_ps("if ((Test-SesVersion 'v20.18.9' '20.19.0') -or !(Test-SesVersion 'v20.19.0' '20.19.0') -or (Test-SesVersion 'invalid' '20.19.0')) { throw 'version floor' }")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_plugin_hint_tracks_moved_install_and_preserves_settings(self):
+        with tempfile.TemporaryDirectory(prefix='SES [test] 中文 ') as temp:
+            profile = Path(temp)
+            folder = profile / '.ses'
+            folder.mkdir()
+            explicit = folder / 'plugin-config.json'
+            explicit.write_bytes(b'{"sesHome":"manual"}')
+            root = str(profile).replace("'", "''")
+            result = self.run_ps(f"$env:USERPROFILE = '{root}'; " + r"""
+                $script:SesRoot = Join-Path $env:USERPROFILE 'old'
+                Save-SesInstallPath
+                $script:SesRoot = Join-Path $env:USERPROFILE 'new [path]'
+                Save-SesInstallPath
+                $env:USERPROFILE = Join-Path $env:USERPROFILE '.ses/plugin-config.json'
+                Save-SesInstallPath
+            """)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads((folder / 'last-install.json').read_text(encoding='utf-8')),
+                             {'sesHome': str(profile / 'new [path]')})
+            self.assertEqual(explicit.read_bytes(), b'{"sesHome":"manual"}')
+
     def test_source_mode_clears_inherited_client_dist(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -153,6 +174,7 @@ class Downloads(unittest.TestCase):
             (root / 'ses-build.json').write_text('{"version":"0.3.3-preview","channel":"commit","commit":"abc"}', encoding='utf-8')
             root_ps = str(root).replace("'", "''")
             result = self.run_ps(f"$script:SesRoot = '{root_ps}'; $script:SesRun = Join-Path $script:SesRoot '.ses-run'; " + r"""
+                $env:USERPROFILE = $script:SesRoot
                 $script:ObservedClientDist = [ordered]@{}
                 function Assert-SesPort([int]$Port, [string]$Role) {}
                 function Initialize-SesRuntime { $script:SesNode = 'node.exe'; $script:SesPnpm = 'pnpm.cjs' }

@@ -9,7 +9,7 @@ const COMPAT_PATH = path.join(PLUGIN_ROOT, 'compatibility.json');
 
 function readJson(filePath) {
   try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
   } catch {
     return null;
   }
@@ -70,6 +70,11 @@ function readSesVersion(sesHome) {
 
 function defaultCandidates({ platform = process.platform, env = process.env, homeDir = os.homedir(), pluginRoot = PLUGIN_ROOT } = {}) {
   const candidates = [];
+  // Windows 启动器在就绪后记录路径。搬迁或卸载留下的旧记录不阻断后续探测。
+  if (platform === 'win32') {
+    const lastHome = readJson(path.join(homeDir, '.ses', 'last-install.json'))?.sesHome;
+    if (typeof lastHome === 'string' && path.isAbsolute(lastHome)) candidates.push(lastHome);
+  }
   // 若插件位于 SEP 源码仓库内（plugins/ses-standard-expert），自动探测仓库根目录
   const repoCandidate = path.resolve(pluginRoot, '../..');
   if (fs.existsSync(path.join(repoCandidate, 'scripts', 'ses-mcp.cjs'))) {
@@ -156,7 +161,7 @@ function locateSes(options = {}) {
   const homeDir = options.homeDir || os.homedir();
   const pluginRoot = options.pluginRoot || PLUGIN_ROOT;
   const compat = options.compat || readJson(COMPAT_PATH) || {
-    pluginVersion: '1.0.0',
+    pluginVersion: '1.0.1',
     compatibleSes: { min: '0.4.2', maxExclusive: '0.6.0' },
   };
 
@@ -195,6 +200,30 @@ function locateSes(options = {}) {
   };
 }
 
+// Only an explicit CLI action may change user settings. Never execute the chosen
+// installation during setup or search arbitrary drive roots for executables.
+function setSesHome(input) {
+  if (!input?.trim()) throw new Error('用法：node scripts/ses-locate.cjs --set-home "<SES 安装目录>"');
+  if (process.env.SES_HOME?.trim()) throw new Error('SES_HOME 已设置且优先级更高，请修改或取消该环境变量。');
+  const result = locateSes({ env: { SES_HOME: input } });
+  if (!result.ok) throw new Error(result.message);
+
+  const file = getConfigPath();
+  const config = fs.existsSync(file) ? readJson(file) : {};
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('配置文件不是有效的 JSON 对象，未覆盖：' + file);
+  }
+  config.sesHome = result.sesHome;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(config, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  try {
+    fs.renameSync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
 module.exports = {
   PLUGIN_ROOT,
   getConfigPath,
@@ -208,6 +237,14 @@ module.exports = {
 };
 
 if (require.main === module) {
+  if (process.argv[2] === '--set-home') {
+    try {
+      setSesHome(process.argv[3]);
+    } catch (error) {
+      console.error(error.message);
+      process.exit(1);
+    }
+  }
   const result = locateSes();
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify(result, null, 2));

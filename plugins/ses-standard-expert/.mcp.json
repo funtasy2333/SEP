@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ses": {
+      "command": "node",
+      "args": [
+        "${CODEBUDDY_PLUGIN_ROOT}/scripts/ses-plugin-mcp.cjs"
+      ],
+      "env": {
+        "SES_PLUGIN_ROOT": "${CODEBUDDY_PLUGIN_ROOT}"
+      }
+    }
+  }
+}

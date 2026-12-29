@@ -79,6 +79,82 @@ test('ses-locate: supports spaces/CJK paths, config priority, missing & version 
   }
 });
 
+test('Windows: last successful launch follows a moved installation, manual paths take priority', (t) => {
+  const tmp = makeTempDir('ses-move-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const old = makeFakeSes(tmp);
+  const moved = makeFakeSes(path.join(tmp, 'nested folder'), '0.5.0-preview');
+  const profile = path.join(tmp, '.ses');
+  fs.mkdirSync(profile);
+  const hint = path.join(profile, 'last-install.json');
+  const config = path.join(profile, 'plugin-config.json');
+  // Use a valid source checkout as the lower-priority fallback on every OS.
+  const opts = { platform: 'win32', homeDir: tmp, env: {}, pluginRoot: path.join(old, 'plugins', 'test') };
+  assert.equal(locateSes(opts).sesHome, old);
+  for (const invalid of ['{', '{"sesHome":"relative"}', JSON.stringify({ sesHome: path.join(tmp, 'removed') })]) {
+    fs.writeFileSync(hint, invalid);
+    assert.equal(locateSes(opts).sesHome, old);
+  }
+  const nodePath = path.join(moved, '.ses-runtime', 'node.exe');
+  fs.mkdirSync(path.dirname(nodePath));
+  fs.writeFileSync(nodePath, '');
+  fs.writeFileSync(hint, JSON.stringify({ sesHome: moved }));
+  const detected = locateSes(opts);
+  assert.equal(detected.sesHome, moved);
+  assert.equal(detected.mode, 'portable');
+  assert.equal(detected.nodePath, nodePath);
+  assert.equal(detected.mcpScript, path.join(moved, 'scripts', 'ses-mcp.cjs'));
+  fs.writeFileSync(config, JSON.stringify({ sesHome: old }));
+  assert.equal(locateSes(opts).sesHome, old);
+  assert.equal(locateSes({ ...opts, env: { SES_HOME: moved } }).sesHome, moved);
+  fs.writeFileSync(config, JSON.stringify({ sesHome: path.join(tmp, 'bad') }));
+  assert.equal(locateSes(opts).status, 'missing');
+});
+
+test('WorkBuddy: explicit configuration and tools/call from the root .mcp.json', (t) => {
+  const tmp = makeTempDir('ses-workbuddy-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const sesHome = makeFakeSes(tmp, '0.5.0-preview');
+  const config = path.join(tmp, '.ses', 'plugin-config.json');
+  const env = { ...process.env, SES_PLUGIN_CONFIG: config };
+  delete env.SES_HOME;
+  const bind = home => spawnSync(process.execPath, ['scripts/ses-locate.cjs', '--set-home', home], {
+    cwd: PLUGIN_ROOT, env, encoding: 'utf8',
+  });
+  const first = bind(sesHome);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(config)).sesHome, sesHome);
+  fs.writeFileSync(config, '\uFEFF{"knowledgeDir":"D:/knowledge"}');
+  assert.equal(bind(sesHome).status, 0);
+  const saved = fs.readFileSync(config, 'utf8');
+  assert.deepEqual(JSON.parse(saved), { knowledgeDir: 'D:/knowledge', sesHome });
+  assert.equal(bind(path.join(tmp, 'missing')).status, 1);
+  assert.equal(fs.readFileSync(config, 'utf8'), saved);
+
+  const { mcpServers } = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, '.mcp.json')));
+  assert.deepEqual(Object.keys(mcpServers), ['ses']);
+  const { command, args, env: serverEnv } = mcpServers.ses;
+  assert.equal(command, 'node');
+  const expand = arg => arg.replace('${CODEBUDDY_PLUGIN_ROOT}', PLUGIN_ROOT);
+  assert.equal(expand(serverEnv.SES_PLUGIN_ROOT), PLUGIN_ROOT);
+  const input = [
+    { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'workbuddy', version: '1' } } },
+    { method: 'notifications/initialized' },
+    { id: 2, method: 'tools/call', params: { name: 'list_documents', arguments: {} } },
+  ].map(msg => JSON.stringify({ jsonrpc: '2.0', ...msg })).join('\n') + '\n';
+  const run = spawnSync(command, args.map(expand), {
+    cwd: tmp, env: { ...env, SES_PLUGIN_ROOT: expand(serverEnv.SES_PLUGIN_ROOT) },
+    input, encoding: 'utf8', timeout: 5000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const replies = run.stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(JSON.parse(replies[1].result.content[0].text), { ok: true, from: 'fake-ses' });
+
+  fs.writeFileSync(config, '{');
+  assert.equal(bind(sesHome).status, 1);
+  assert.equal(fs.readFileSync(config, 'utf8'), '{');
+});
+
 test('ses-plugin-mcp: offline discovery without SES, structured 503 on call, delegates when compatible', async () => {
   const tmp = makeTempDir('ses-bridge-');
   try {

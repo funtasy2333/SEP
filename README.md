@@ -66,7 +66,7 @@ Agent 可以在 SES 中新建、读取、修改、套用模板、校验和导出
 - 内置 **专业工作流技能**（统一入口 `standard-expert`、标准起草 `standard-editor`、标准体系构建 `standard-system-construct`、技术审查 `standard-review`、经验沉淀 `standard-review-trainer`、文档格式审查 `doc-format-review`）与分层按需读取的 **`ses-editor` 编辑技能**
 - 自动桥接单一 **`ses` MCP 服务**（离线快照发现不唤醒后端，首次业务调用按需启动，保留 MCP Apps 卡片能力）并提供 **`bin/ses-batch` CLI 批处理工具**（支持只读查询、批量校验、批量导出及带 `--dry-run` 与 `--state-file` 幂等重试的批量修改）
 
-> 安装并启用一体化插件后，插件已自动注册 `ses` MCP 服务，**请勿**在同一宿主中重复手动添加下方 `ses` MCP 配置。安装、迁移检测与知识目录配置详见 [一体化插件说明](plugins/ses-standard-expert/README.md)。
+> Windows 用户请先在任意安装目录运行新版 `启动SES.cmd`，启动成功后插件即可定位该目录。旧版启动器可按插件说明手动指定路径。安装并启用一体化插件后，插件已自动注册 `ses` MCP 服务，**请勿**在同一宿主中重复手动添加下方 `ses` MCP 配置。安装、迁移检测与知识目录配置详见 [一体化插件说明](plugins/ses-standard-expert/README.md)。
 
 #### 方式二：直接配置本地 `ses` MCP 服务
 
@@ -273,6 +273,7 @@ pnpm dev:server   # 仅后端
 
 ```bash
 pnpm build            # 构建所有工作区包
+pnpm plugin:sync-codex # 插件源码改动后同步 Codex 市场目录
 pnpm plugin:check     # 校验 ses-standard-expert 一体化插件清单与同步状态
 pnpm plugin:package   # 输出 6 种宿主插件发行包到 release/plugin/
 ```

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Codex 市场使用独立目录，保留通用包的 Open Agent Plugins 1.1.0 清单。新增 Codex `plugin/read` 回归测试。
+- WorkBuddy 增加根级 `.mcp.json`，与 CodeBuddy 使用相同的 `ses` 桥接配置。
+- Windows 可读取新版 SES 启动器记录的安装位置。旧版启动器用户可用 `ses-locate.cjs --set-home` 指定安装目录。
+
 ## 1.0.0 (2026-12-28)
 
 - 首次以 SEP 仓库内独立维护、独立发版的一体化插件形式发布（Issue #179）。

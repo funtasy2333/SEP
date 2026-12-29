@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -11,6 +12,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_DIR = ROOT / 'plugins' / 'ses-standard-expert'
+CODEX_DIR = ROOT / 'plugins' / 'ses-standard-expert-codex'
+CODEX_MARKETPLACE = ROOT / '.agents/plugins/marketplace.json'
 SERVER_SNAPSHOT = ROOT / 'scripts' / 'mcp' / 'snapshot.json'
 
 TARGETS = ('universal', 'codex', 'claude-code', 'antigravity', 'workbuddy', 'agent-plugin')
@@ -48,7 +51,7 @@ def read_json(path: Path):
 
 def iter_plugin_files():
     for path in sorted(PLUGIN_DIR.rglob('*')):
-        if not path.is_file():
+        if not path.is_file() and not path.is_symlink():
             continue
         rel = path.relative_to(PLUGIN_DIR)
         yield rel, path
@@ -66,7 +69,7 @@ def validate_plugin(check_sync: bool = True) -> list[str]:
         if path.is_symlink():
             errors.append(f'Symlink cannot be packaged: {rel_posix}')
             continue
-        if rel.name in FORBIDDEN_NAMES:
+        if rel.name in FORBIDDEN_NAMES and rel_posix != '.mcp.json':
             errors.append(f'Forbidden file present: {rel_posix}')
         if any(part.casefold() in FORBIDDEN_PARTS for part in rel.parts):
             errors.append(f'Forbidden directory/part present: {rel_posix}')
@@ -128,6 +131,7 @@ def validate_plugin(check_sync: bool = True) -> list[str]:
         '.codex-plugin/mcp.json',
         '.claude-plugin/mcp.json',
         '.codebuddy-plugin/mcp.json',
+        '.mcp.json',
     ]
     for rel in host_mcp_files:
         fp = PLUGIN_DIR / rel
@@ -138,6 +142,11 @@ def validate_plugin(check_sync: bool = True) -> list[str]:
         servers = list(data.get('mcpServers', {}).keys())
         if servers != ['ses']:
             errors.append(f'{rel} must register exactly one MCP server named "ses", got {servers}')
+
+    workbuddy = PLUGIN_DIR / '.mcp.json'
+    codebuddy = PLUGIN_DIR / '.codebuddy-plugin/mcp.json'
+    if workbuddy.is_file() and codebuddy.is_file() and read_json(workbuddy) != read_json(codebuddy):
+        errors.append('WorkBuddy .mcp.json must match .codebuddy-plugin/mcp.json')
 
     for rel in ('.codex-plugin/plugin.json', '.claude-plugin/plugin.json', '.codebuddy-plugin/plugin.json'):
         fp = PLUGIN_DIR / rel
@@ -197,6 +206,8 @@ def build_antigravity_manifest(base_manifest: dict) -> dict:
 
 
 def should_include_for_target(rel_posix: str, target: str) -> bool:
+    if rel_posix == '.mcp.json':
+        return target in ('workbuddy', 'universal')
     if target == 'universal':
         return True
     if target == 'codex':
@@ -210,6 +221,36 @@ def should_include_for_target(rel_posix: str, target: str) -> bool:
     if target == 'agent-plugin':
         return not rel_posix.startswith(('.codex-plugin/', '.claude-plugin/', '.codebuddy-plugin/', 'rules/')) and rel_posix not in ('mcp_config.json', 'CLAUDE.md')
     raise ValueError(f'Unknown target: {target}')
+
+
+def check_codex_marketplace(sync: bool = False) -> list[str]:
+    """GitHub installs copy the plugin directory alone, without a build step."""
+    entry = next((p for p in read_json(CODEX_MARKETPLACE)['plugins'] if p['name'] == PLUGIN_DIR.name), None)
+    if not entry or entry['source'] != {'source': 'local', 'path': './' + CODEX_DIR.relative_to(ROOT).as_posix()}:
+        return ['Codex marketplace must point to the standalone Codex directory']
+
+    expected = {rel: src for rel, src in iter_plugin_files() if should_include_for_target(rel.as_posix(), 'codex')}
+    actual = set()
+    for dst in [CODEX_DIR, *CODEX_DIR.rglob('*')]:
+        if dst.is_symlink():
+            return [f'Symlink in Codex directory: {dst}']
+        if dst.is_file():
+            actual.add(dst.relative_to(CODEX_DIR))
+
+    # Never delete unexpected files (e.g. local notes) when refreshing the mirror.
+    errors = [f'Unexpected Codex file, remove manually: {rel}' for rel in sorted(actual - expected.keys())]
+    for rel, src in expected.items():
+        dst = CODEX_DIR / rel
+        if rel in actual and dst.read_bytes() == src.read_bytes() and (
+            sys.platform == 'win32' or not ((src.stat().st_mode ^ dst.stat().st_mode) & stat.S_IXUSR)
+        ):
+            continue
+        if sync:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(src, dst)
+        else:
+            errors.append(f'Codex copy missing or stale: {rel}. Run pnpm plugin:sync-codex')
+    return errors
 
 
 def build_zip(target: str, output_dir: Path, version: str) -> Path:
@@ -239,16 +280,9 @@ def build_zip(target: str, output_dir: Path, version: str) -> Path:
 
         # Include single-host marketplace descriptor pointing at `./` inside standalone package
         if target == 'codex':
-            mp = {
-                'name': 'ses-plugin-marketplace',
-                'interface': {'displayName': 'SES 标准化专家插件市场'},
-                'plugins': [{
-                    'name': 'ses-standard-expert',
-                    'source': {'source': 'local', 'path': './'},
-                    'policy': {'installation': 'AVAILABLE', 'authentication': 'ON_INSTALL'},
-                    'category': 'Productivity',
-                }],
-            }
+            mp = read_json(CODEX_MARKETPLACE)
+            mp['plugins'] = [p for p in mp['plugins'] if p['name'] == archive_root]
+            mp['plugins'][0]['source']['path'] = './'
             zf.writestr(f'{archive_root}/.agents/plugins/marketplace.json', json.dumps(mp, ensure_ascii=False, indent=2) + '\n')
         elif target == 'claude-code':
             mp = {
@@ -283,10 +317,13 @@ def main():
     parser.add_argument('--output', type=Path, default=ROOT / 'release' / 'plugin')
     parser.add_argument('--target', choices=TARGETS, help='Build only one host package (default: all 6)')
     parser.add_argument('--check-only', action='store_true', help='Run validation checks without building archives')
+    parser.add_argument('--sync-codex', action='store_true', help='Update the checked-in Codex marketplace copy')
     parser.add_argument('--skip-sync-check', action='store_true')
     args = parser.parse_args()
 
     errors = validate_plugin(check_sync=not args.skip_sync_check)
+    if not errors:
+        errors.extend(check_codex_marketplace(sync=args.sync_codex))
     if errors:
         print('Plugin validation FAILED:', file=sys.stderr)
         for err in errors:
