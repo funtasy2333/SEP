@@ -50,6 +50,9 @@ def read_json(path: Path):
 
 
 def iter_plugin_files():
+    # Antigravity scans the checkout directly and rejects root-level rules in
+    # strict mode. Add the entry point only when building other distributions.
+    yield Path('AGENTS.md'), ROOT / 'scripts/plugin/agent-entry.md'
     for path in sorted(PLUGIN_DIR.rglob('*')):
         if not path.is_file() and not path.is_symlink():
             continue
@@ -97,9 +100,18 @@ def validate_plugin(check_sync: bool = True) -> list[str]:
                     if target.startswith('file://'):
                         errors.append(f'file:// link in {rel_posix}: {target}')
                         continue
-                    resolved = (path.parent / target).resolve()
+                    resolved = (PLUGIN_DIR / rel.parent / target).resolve()
                     if not resolved.exists():
                         errors.append(f'Broken relative link in {rel_posix}: {target}')
+
+    if (PLUGIN_DIR / 'AGENTS.md').exists():
+        errors.append('Keep source rules in rules/AGENTS.md so Antigravity loads them')
+    for skill in (PLUGIN_DIR / 'skills').glob('*/SKILL.md'):
+        # Antigravity CLI 1.6.4 truncates the UTF-8 body after 24,000 bytes.
+        content = skill.read_text(encoding='utf-8')
+        body = re.sub(r'\A---\n.*?\n---\n', '', content, count=1, flags=re.S)
+        if len(body.encode('utf-8')) > 24000:
+            errors.append(f'{skill.parent.name}: move long instructions into references/ (24000-byte limit)')
 
     # 4. Validate snapshot consistency
     plugin_snapshot = PLUGIN_DIR / 'scripts' / 'snapshot.json'
@@ -208,6 +220,10 @@ def build_antigravity_manifest(base_manifest: dict) -> dict:
 def should_include_for_target(rel_posix: str, target: str) -> bool:
     if rel_posix == '.mcp.json':
         return target in ('workbuddy', 'universal')
+    if rel_posix == 'AGENTS.md':
+        return target != 'antigravity'
+    if rel_posix == 'rules/AGENTS.md':
+        return True
     if target == 'universal':
         return True
     if target == 'codex':

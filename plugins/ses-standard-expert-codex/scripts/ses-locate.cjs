@@ -248,7 +248,7 @@ function locateSes(options = {}) {
   const homeDir = options.homeDir || os.homedir();
   const pluginRoot = options.pluginRoot || PLUGIN_ROOT;
   const compat = options.compat || readJson(COMPAT_PATH) || {
-    pluginVersion: '1.0.2',
+    pluginVersion: '1.0.3',
     compatibleSes: { min: '0.4.2', maxExclusive: '0.6.0' },
   };
 

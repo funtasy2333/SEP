@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-请遵循本插件根目录的 [AGENTS.md](AGENTS.md) 与 [PLUGIN.md](PLUGIN.md)。
+请遵循本插件的 [专家规则](rules/AGENTS.md) 与 [PLUGIN.md](PLUGIN.md)。
 
 - 统一入口技能：`skills/standard-expert/SKILL.md`
 - SES 文档编辑技能：`skills/ses-editor/SKILL.md`

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+- Antigravity 从 `rules/AGENTS.md` 加载专家规则，其他宿主发行包保留根级入口。
+- 将标准审查的 DOCX 和 PDF 预处理说明拆为按需读取的参考文件，避免 Antigravity 截断报告和写入授权流程。
+- 补充 GitHub、解压目录和手动安装方法。
+
 ## 1.0.2
 
 - macOS 与 Windows 启动器统一登记最近一次成功启动的安装位置。插件可从旧版 SES.app 或 SES.lnk 恢复路径。

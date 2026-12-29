@@ -1,5 +1,5 @@
 {
-  "pluginVersion": "1.0.2",
+  "pluginVersion": "1.0.3",
   "compatibleSes": {
     "min": "0.4.2",
     "maxExclusive": "0.6.0"

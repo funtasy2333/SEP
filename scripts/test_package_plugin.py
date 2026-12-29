@@ -37,6 +37,9 @@ class PluginPackagingTest(unittest.TestCase):
                     names = {n.split('/', 1)[1] for n in zf.namelist()}
                     self.assertFalse(any('wiki/raw/' in n for n in names), f'{target} leaked wiki/raw/')
                     self.assertFalse(any(n.endswith(('.db', '.pdf', '.docx', '.DS_Store')) for n in names))
+                    self.assertEqual(len(names), len(zf.namelist()), 'duplicate ZIP entry')
+                    self.assertIn('rules/AGENTS.md', names)
+                    self.assertEqual('AGENTS.md' in names, target != 'antigravity')
                     self.assertIn('skills/ses-editor/SKILL.md', names)
                     self.assertIn('skills/standard-expert/SKILL.md', names)
                     self.assertIn('scripts/snapshot.json', names)
@@ -71,7 +74,10 @@ class PluginPackagingTest(unittest.TestCase):
                         self.assertEqual(p.get('logo'), 'assets/logo.svg')
                         self.assertEqual(len(p.get('suggestedPrompts', [])), 3)
                         self.assertIn('mcp_config.json', names)
-                        self.assertIn('rules/AGENTS.md', names)
+                        self.assertIn('skills/standard-review/references/input-preparation.md', names)
+                        review = zf.read('ses-standard-expert/skills/standard-review/SKILL.md')
+                        self.assertIn(b'references/input-preparation.md', review)
+                        self.assertIn(b'review-to-edit-loop.md', review[:24000])
                         self.assertNotIn('mcp.json', names)
                     elif target == 'codex':
                         self.assertIn('.codex-plugin/plugin.json', names)

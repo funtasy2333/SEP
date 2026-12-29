@@ -38,8 +38,14 @@
 - 停用/卸载：`claude plugin disable` / `claude plugin uninstall ses-standard-expert@ses-plugin-marketplace`。
 
 ### Antigravity
-- 将 `antigravity` 包解压至 `~/.gemini/config/plugins/ses-standard-expert/`（或在项目内放入 `.agents/plugins/`）。
-- 在 **Customizations / Plugins** 页面开启、停用或卸载。
+
+以下方式任选一种。使用 Antigravity CLI 1.6.4 时，安装命令接受仓库地址或插件目录。ZIP 可以直接校验，安装前需要解压。
+
+- 从 GitHub 安装，运行 `agy plugin install https://github.com/funtasy2333/SEP`。
+- 从专用 ZIP 安装，解压后在上级目录运行 `agy plugin install ./ses-standard-expert`。
+- 手动安装，将专用 ZIP 直接解压到 `~/.gemini/config/plugins/`。确认清单位于 `~/.gemini/config/plugins/ses-standard-expert/plugin.json`，避免出现两层同名目录。
+
+运行 `agy plugin list --json`，确认插件已启用，包含 7 个技能、1 条规则和 1 个 `ses` 服务。重新加载宿主后调用 `list_documents` 验证实际连接。
 
 ### WorkBuddy（CodeBuddy）
 - 通过 `.codebuddy-plugin/marketplace.json` 或解压 `workbuddy` 包导入并启用 `ses-standard-expert`。

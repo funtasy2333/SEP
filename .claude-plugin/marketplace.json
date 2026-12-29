@@ -8,7 +8,7 @@
     {
       "name": "ses-standard-expert",
       "source": "./plugins/ses-standard-expert",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "description": "一体化标准化专家插件：整合 GB/T 1.1 知识问答、标准起草、体系构建、技术审查、文档格式检查、专家经验沉淀，以及 SES 文档编辑与 CLI 批处理。"
     }
   ]
