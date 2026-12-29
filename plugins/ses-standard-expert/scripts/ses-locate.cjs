@@ -69,44 +69,218 @@ function readSesVersion(sesHome) {
   return null;
 }
 
-// Only read shortcut metadata. Never launch a link or evaluate its arguments.
-function windowsShortcuts(env) {
-  if (process.platform !== 'win32' || !process.env.SystemRoot) return [];
-  const powershell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  const script = String.raw`
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $shell = New-Object -ComObject WScript.Shell
-    $dirs = @(
-      $(if ($env:SES_START_MENU_DIR) { $env:SES_START_MENU_DIR } else { [Environment]::GetFolderPath('Programs') })
-      $(if ($env:SES_DESKTOP_DIR) { $env:SES_DESKTOP_DIR } else { [Environment]::GetFolderPath('Desktop') })
-      $(if ($env:SES_STARTUP_DIR) { $env:SES_STARTUP_DIR } else { [Environment]::GetFolderPath('Startup') })
-    )
-    foreach ($dir in $dirs) {
-      if (!$dir) { continue }
-      try {
-        $file = Join-Path $dir 'SES.lnk'
-        if (![IO.File]::Exists($file)) { continue }
-        $link = $shell.CreateShortcut($file)
-        $root = $link.WorkingDirectory
-        if ($root -notmatch '^[a-z]:\\' -or $link.TargetPath -ne "$PSHOME\powershell.exe") { continue }
-        $launcher = [IO.Path]::Combine($root, 'scripts\ses-windows.ps1')
-        if ($link.Arguments -match ('-File "' + [regex]::Escape($launcher) + '" start(\s|$)')) {
-          [Console]::WriteLine($root)
+const LNK_CLSID = Buffer.from('0114020000000000c000000000000046', 'hex');
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function readNullTerminatedAnsi(buf, start, end) {
+  if (start < 0 || start >= end) return '';
+  let i = start;
+  while (i < end && buf[i] !== 0) i++;
+  return buf.toString('latin1', start, i);
+}
+
+function readNullTerminatedUtf16LE(buf, start, end) {
+  if (start < 0 || start >= end) return '';
+  let i = start;
+  while (i + 1 < end && !(buf[i] === 0 && buf[i + 1] === 0)) i += 2;
+  return buf.toString('utf16le', start, i);
+}
+
+function joinLinkInfoPath(base, suffix) {
+  if (!base) return '';
+  if (!suffix) return base;
+  if (base.endsWith('\\') || suffix.startsWith('\\')) return base + suffix;
+  return base + '\\' + suffix;
+}
+
+// Parse MS-SHLLINK (.lnk) binary metadata directly so non-ANSI paths work on
+// every Windows locale without WScript.Shell or console codepage conversion.
+function parseWindowsShortcut(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 76) return null;
+  if (buf.readUInt32LE(0) !== 0x4c || !buf.subarray(4, 20).equals(LNK_CLSID)) return null;
+
+  const flags = buf.readUInt32LE(20);
+  let offset = 76;
+
+  if (flags & 0x01) { // HasLinkTargetIDList
+    if (offset + 2 > buf.length) return null;
+    offset += 2 + buf.readUInt16LE(offset);
+    if (offset > buf.length) return null;
+  }
+
+  let targetPath = '';
+  if (flags & 0x02) { // HasLinkInfo
+    if (offset + 4 > buf.length) return null;
+    const infoStart = offset;
+    const infoSize = buf.readUInt32LE(infoStart);
+    if (infoSize < 28 || infoStart + infoSize > buf.length) return null;
+    const infoEnd = infoStart + infoSize;
+    const headerSize = buf.readUInt32LE(infoStart + 4);
+    const infoFlags = buf.readUInt32LE(infoStart + 8);
+    if ((infoFlags & 0x01) && headerSize >= 28 && headerSize <= infoSize) {
+      if (headerSize >= 36) {
+        const localUni = buf.readUInt32LE(infoStart + 28);
+        const suffixUni = buf.readUInt32LE(infoStart + 32);
+        if (localUni >= headerSize && localUni < infoSize) {
+          const base = readNullTerminatedUtf16LE(buf, infoStart + localUni, infoEnd);
+          const suffix = suffixUni >= headerSize && suffixUni < infoSize
+            ? readNullTerminatedUtf16LE(buf, infoStart + suffixUni, infoEnd)
+            : '';
+          targetPath = joinLinkInfoPath(base, suffix);
         }
-      } catch { continue }
-    }`;
+      }
+      if (!targetPath) {
+        const localAnsi = buf.readUInt32LE(infoStart + 16);
+        const suffixAnsi = buf.readUInt32LE(infoStart + 24);
+        if (localAnsi >= headerSize && localAnsi < infoSize) {
+          const base = readNullTerminatedAnsi(buf, infoStart + localAnsi, infoEnd);
+          const suffix = suffixAnsi >= headerSize && suffixAnsi < infoSize
+            ? readNullTerminatedAnsi(buf, infoStart + suffixAnsi, infoEnd)
+            : '';
+          targetPath = joinLinkInfoPath(base, suffix);
+        }
+      }
+    }
+    offset = infoEnd;
+  }
+
+  const isUnicode = (flags & 0x80) !== 0;
+  const readStringData = () => {
+    if (offset + 2 > buf.length) return null;
+    const count = buf.readUInt16LE(offset);
+    offset += 2;
+    const byteLen = isUnicode ? count * 2 : count;
+    if (offset + byteLen > buf.length) return null;
+    const value = buf.toString(isUnicode ? 'utf16le' : 'latin1', offset, offset + byteLen);
+    offset += byteLen;
+    return value;
+  };
+
+  let workingDirectory = '';
+  let argumentsStr = '';
+  if (flags & 0x04) { if (readStringData() === null) return null; } // HasName
+  if (flags & 0x08) { if (readStringData() === null) return null; } // HasRelativePath
+  if (flags & 0x10) { workingDirectory = readStringData(); if (workingDirectory === null) return null; }
+  if (flags & 0x20) { argumentsStr = readStringData(); if (argumentsStr === null) return null; }
+  if (flags & 0x40) { if (readStringData() === null) return null; } // HasIconLocation
+
+  let envTargetPath = '';
+  while (offset + 4 <= buf.length) {
+    const blockSize = buf.readUInt32LE(offset);
+    if (blockSize < 4 || offset + blockSize > buf.length) break;
+    if (blockSize >= 788 && buf.readUInt32LE(offset + 4) === 0xa0000001) {
+      envTargetPath = readNullTerminatedUtf16LE(buf, offset + 268, offset + 788)
+        || readNullTerminatedAnsi(buf, offset + 8, offset + 268);
+    }
+    offset += blockSize;
+  }
+
+  return { targetPath, envTargetPath, workingDirectory, arguments: argumentsStr };
+}
+
+function readWindowsShortcutRoot(filePath, env) {
+  let buf;
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size === 0 || stat.size > 65536) return null;
+    buf = fs.readFileSync(filePath);
+  } catch {
+    return null;
+  }
+  const parsed = parseWindowsShortcut(buf);
+  if (!parsed) return null;
+
+  const root = parsed.workingDirectory.trim();
+  if (!/^[a-z]:\\/i.test(root)) return null;
+
+  const systemRoot = (env.SystemRoot || (process.platform === 'win32' ? process.env.SystemRoot : '') || '').trim();
+  if (!systemRoot) return null;
+  const expectedPs = path.win32.normalize(
+    path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  ).toLowerCase();
+  const expandedEnvTarget = parsed.envTargetPath
+    ? parsed.envTargetPath.replace(/%(?:SystemRoot|WINDIR)%/gi, systemRoot)
+    : '';
+  const targets = [parsed.targetPath, expandedEnvTarget].filter(Boolean);
+  if (!targets.length || !targets.every(target => path.win32.normalize(target).toLowerCase() === expectedPs)) {
+    return null;
+  }
+
+  const launcher = path.win32.join(root, 'scripts', 'ses-windows.ps1');
+  const pattern = new RegExp('-File "' + escapeRegex(launcher) + '" start(?:\\s|$)', 'i');
+  return pattern.test(parsed.arguments) ? root : null;
+}
+
+function windowsRedirectedShortcutDirs(env) {
+  const systemRoot = (env.SystemRoot || process.env.SystemRoot || '').trim();
+  if (process.platform !== 'win32' || !systemRoot) return [];
+  const powershell = path.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  // Base64 UTF-8 keeps stdout pure ASCII so CREATE_NO_WINDOW never mangles Unicode paths.
+  const script = [
+    "foreach ($name in 'Programs', 'Desktop', 'Startup') {",
+    '  $dir = [Environment]::GetFolderPath($name)',
+    '  if ($dir) { [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dir))) }',
+    '}',
+  ].join('\n');
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
   // Avoid inheriting PowerShell 7 modules in the Windows PowerShell 5.1 process.
   const childEnv = { ...env };
   delete childEnv.PSModulePath;
-  const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+  const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
     encoding: 'utf8', env: childEnv, windowsHide: true, timeout: 3000,
   });
-  return result.status === 0 ? result.stdout.split(/\r?\n/).filter(Boolean) : [];
+  if (result.status !== 0) return [];
+  return result.stdout
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map(line => Buffer.from(line.trim(), 'base64').toString('utf8'))
+    .filter(Boolean);
+}
+
+// Only read shortcut metadata. Never launch a link or evaluate its arguments.
+function* windowsShortcuts(env, homeDir) {
+  const seen = new Set();
+  const tryDir = (dir) => {
+    if (typeof dir !== 'string' || !dir.trim()) return null;
+    const key = dir.trim().replace(/[\\/]+$/, '').toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+    return readWindowsShortcutRoot(path.join(dir.trim(), 'SES.lnk'), env);
+  };
+
+  const appData = env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
+  const standardDirs = [
+    env.SES_START_MENU_DIR || path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+    ...(env.SES_DESKTOP_DIR
+      ? [env.SES_DESKTOP_DIR]
+      : [
+          path.join(homeDir, 'Desktop'),
+          env.OneDrive ? path.join(env.OneDrive, 'Desktop') : '',
+          env.OneDriveConsumer ? path.join(env.OneDriveConsumer, 'Desktop') : '',
+          env.OneDriveCommercial ? path.join(env.OneDriveCommercial, 'Desktop') : '',
+        ]),
+    env.SES_STARTUP_DIR || path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup'),
+  ];
+  for (const dir of standardDirs) {
+    const root = tryDir(dir);
+    if (root) yield root;
+  }
+
+  const allOverridden = Boolean(env.SES_START_MENU_DIR && env.SES_DESKTOP_DIR && env.SES_STARTUP_DIR);
+  if (process.platform === 'win32' && !allOverridden && homeDir === os.homedir()) {
+    for (const dir of windowsRedirectedShortcutDirs(env)) {
+      const root = tryDir(dir);
+      if (root) yield root;
+    }
+  }
 }
 
 function* shortcutRoots(platform, env, homeDir) {
   if (platform === 'win32') {
-    yield* windowsShortcuts(env);
+    yield* windowsShortcuts(env, homeDir);
   } else if (platform === 'darwin') {
     const dirs = [
       env.SES_APPLICATIONS_DIR || path.join(homeDir, 'Applications'),

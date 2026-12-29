@@ -172,6 +172,145 @@ test('Windows: last successful launch follows a moved installation, manual paths
   assert.equal(locateSes(opts).status, 'missing');
 });
 
+function buildWindowsLnk({
+  targetPath = '',
+  envTargetPath = '',
+  name = '',
+  relativePath = '',
+  workingDirectory = '',
+  arguments: args = '',
+  iconLocation = '',
+  unicodeLinkInfo = false,
+  includeIdList = true,
+}) {
+  let flags = 0x80; // IsUnicode
+  const parts = [];
+  if (includeIdList) {
+    flags |= 0x01;
+    // Minimal IDList: 2-byte size (2) + 2-byte terminator (0x0000)
+    const idList = Buffer.alloc(4);
+    idList.writeUInt16LE(2, 0);
+    parts.push(idList);
+  }
+  if (targetPath) {
+    flags |= 0x02; // HasLinkInfo
+    const headerSize = unicodeLinkInfo ? 36 : 28;
+    const volumeId = Buffer.alloc(17);
+    volumeId.writeUInt32LE(17, 0);
+    volumeId.writeUInt32LE(3, 4); // DRIVE_FIXED
+    volumeId.writeUInt32LE(16, 12); // VolumeLabelOffset -> empty NUL
+    const localAnsi = Buffer.from(targetPath + '\0', 'latin1');
+    const suffixAnsi = Buffer.from('\0', 'latin1');
+    const localUni = unicodeLinkInfo ? Buffer.from(targetPath + '\0', 'utf16le') : Buffer.alloc(0);
+    const suffixUni = unicodeLinkInfo ? Buffer.from('\0', 'utf16le') : Buffer.alloc(0);
+    const totalSize = headerSize + volumeId.length + localAnsi.length + suffixAnsi.length + localUni.length + suffixUni.length;
+    const info = Buffer.alloc(headerSize);
+    info.writeUInt32LE(totalSize, 0);
+    info.writeUInt32LE(headerSize, 4);
+    info.writeUInt32LE(0x01, 8); // VolumeIDAndLocalBasePath
+    info.writeUInt32LE(headerSize, 12); // VolumeIDOffset
+    info.writeUInt32LE(headerSize + volumeId.length, 16); // LocalBasePathOffset
+    info.writeUInt32LE(0, 20); // CommonNetworkRelativeLinkOffset
+    info.writeUInt32LE(headerSize + volumeId.length + localAnsi.length, 24); // CommonPathSuffixOffset
+    if (unicodeLinkInfo) {
+      info.writeUInt32LE(headerSize + volumeId.length + localAnsi.length + suffixAnsi.length, 28);
+      info.writeUInt32LE(headerSize + volumeId.length + localAnsi.length + suffixAnsi.length + localUni.length, 32);
+    }
+    parts.push(info, volumeId, localAnsi, suffixAnsi, localUni, suffixUni);
+  }
+  const addString = (flag, value) => {
+    if (!value) return;
+    flags |= flag;
+    const data = Buffer.from(value, 'utf16le');
+    const len = Buffer.alloc(2);
+    len.writeUInt16LE(value.length, 0);
+    parts.push(len, data);
+  };
+  addString(0x04, name);
+  addString(0x08, relativePath);
+  addString(0x10, workingDirectory);
+  addString(0x20, args);
+  addString(0x40, iconLocation);
+  if (envTargetPath) {
+    flags |= 0x200; // HasExpString
+    const block = Buffer.alloc(788);
+    block.writeUInt32LE(788, 0);
+    block.writeUInt32LE(0xa0000001, 4);
+    Buffer.from(envTargetPath, 'latin1').copy(block, 8, 0, 259);
+    Buffer.from(envTargetPath, 'utf16le').copy(block, 268, 0, 518);
+    parts.push(block);
+  }
+  parts.push(Buffer.alloc(4)); // TerminalBlock
+
+  const header = Buffer.alloc(76);
+  header.writeUInt32LE(0x4c, 0);
+  Buffer.from('0114020000000000c000000000000046', 'hex').copy(header, 4);
+  header.writeUInt32LE(flags, 20);
+  return Buffer.concat([header, ...parts]);
+}
+
+test('Windows: SES.lnk reader handles Unicode paths, brackets, startup args and rejects untrusted shortcuts', (t) => {
+  const { defaultCandidates } = require(path.join(PLUGIN_ROOT, 'scripts/ses-locate.cjs'));
+  const tmp = makeTempDir('SES 插件 ');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const programs = path.join(tmp, 'Programs');
+  const desktop = path.join(tmp, 'Desktop');
+  const startup = path.join(tmp, 'Startup');
+  for (const dir of [programs, desktop, startup]) fs.mkdirSync(dir, { recursive: true });
+
+  const root = 'D:\\a\\_temp\\SES [preview] 中文 path\\SES';
+  const launcher = `${root}\\scripts\\ses-windows.ps1`;
+  const psExe = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const env = {
+    SystemRoot: 'C:\\Windows',
+    SES_START_MENU_DIR: programs,
+    SES_DESKTOP_DIR: desktop,
+    SES_STARTUP_DIR: startup,
+  };
+
+  // 1. Standard Start Menu shortcut (ANSI LinkInfo + UTF-16LE StringData with CJK & brackets)
+  fs.writeFileSync(path.join(programs, 'SES.lnk'), buildWindowsLnk({
+    targetPath: psExe,
+    name: 'SES 标准化文件编辑系统',
+    workingDirectory: root,
+    arguments: `-NoLogo -NoProfile -ExecutionPolicy Bypass -File "${launcher}" start -GuiError`,
+    iconLocation: `${root}\\scripts\\ses.ico`,
+  }));
+  assert.equal(defaultCandidates({ platform: 'win32', env, homeDir: tmp })[0], root);
+
+  // 2. Startup shortcut using EnvironmentVariableDataBlock (%SystemRoot%) without LinkInfo
+  fs.rmSync(path.join(programs, 'SES.lnk'));
+  fs.writeFileSync(path.join(startup, 'SES.lnk'), buildWindowsLnk({
+    envTargetPath: '%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    workingDirectory: root,
+    arguments: `-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${launcher}" start -NoOpen`,
+  }));
+  assert.equal(defaultCandidates({ platform: 'win32', env, homeDir: tmp })[0], root);
+
+  // 3. Unicode LinkInfo with different casing in SystemRoot
+  fs.rmSync(path.join(startup, 'SES.lnk'));
+  fs.writeFileSync(path.join(desktop, 'SES.lnk'), buildWindowsLnk({
+    targetPath: 'C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    unicodeLinkInfo: true,
+    workingDirectory: root,
+    arguments: `-File "${launcher}" start`,
+  }));
+  assert.equal(defaultCandidates({ platform: 'win32', env, homeDir: tmp })[0], root);
+
+  // 4. Reject untrusted/mismatched/malformed shortcuts
+  const badShortcuts = [
+    buildWindowsLnk({ targetPath: 'C:\\Windows\\System32\\cmd.exe', workingDirectory: root, arguments: `-File "${launcher}" start` }),
+    buildWindowsLnk({ targetPath: psExe, workingDirectory: root, arguments: `-File "D:\\other\\scripts\\ses-windows.ps1" start` }),
+    buildWindowsLnk({ targetPath: psExe, workingDirectory: root, arguments: `-File "${launcher}" stop` }),
+    buildWindowsLnk({ targetPath: psExe, workingDirectory: '\\\\server\\share\\SES', arguments: '-File "\\\\server\\share\\SES\\scripts\\ses-windows.ps1" start' }),
+    Buffer.from('not-a-valid-lnk-file'),
+  ];
+  for (const bad of badShortcuts) {
+    fs.writeFileSync(path.join(desktop, 'SES.lnk'), bad);
+    assert.ok(!defaultCandidates({ platform: 'win32', env, homeDir: tmp }).includes(root));
+  }
+});
+
 test('WorkBuddy: explicit configuration and tools/call from the root .mcp.json', (t) => {
   const tmp = makeTempDir('ses-workbuddy-');
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
