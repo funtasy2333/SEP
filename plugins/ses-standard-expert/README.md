@@ -56,13 +56,14 @@
 ### 1. 本地 SES 定位优先级（macOS / Windows）
 1. 环境变量 `SES_HOME`
 2. 配置文件 `~/.ses/plugin-config.json`（Windows：`%USERPROFILE%\.ses\plugin-config.json`）的 `sesHome`
-3. Windows 启动器最近一次成功启动的目录（`%USERPROFILE%\.ses\last-install.json`）。安装目录可在任意盘符或子目录。移动后，在新位置运行一次 `启动SES.cmd` 并重载插件。已失效的记录会跳过，手动指定的路径有误则直接报错。
-4. 若插件位于 SEP 源码仓内，自动探测仓库根目录
-5. 默认安装目录：
+3. macOS 和 Windows 启动器最近一次成功启动的目录，记录在 `~/.ses/last-install.json`。移动安装位置后，在新位置运行一次 `启动SES.command` 或 `启动SES.cmd` 并重载插件。
+4. SES 创建的快捷方式。macOS 依次读取 `~/Applications`、桌面、`/Applications` 下的 `SES.app/Contents/Resources/ses-root.txt`。Windows 从开始菜单、桌面和启动文件夹中读取 `SES.lnk` 的工作目录并核对启动参数。插件不会运行快捷方式。
+5. 插件所在的 SEP 源码仓库。仓库需有本地依赖、运行时或启动记录。自动定位跳过宿主市场缓存。
+6. 默认安装目录：
    - macOS：`~/Applications/SES`、`/Applications/SES`、`~/SES`
    - Windows：`%LOCALAPPDATA%\SES`、`%USERPROFILE%\SES`、`%ProgramFiles%\SES`
 
-首次使用请用支持路径记录的 Windows 启动器启动一次 SES。旧版启动器（包括 0.5.0-preview 原版）不会创建该记录。若使用旧版或需固定某个安装，可在解压后的插件目录运行下方命令，将示例路径换成自己信任的 SES 根目录。
+手动路径有误时会直接报错。失效的自动记录会跳过。原版 0.5.0-preview 启动器没有登记功能，已有快捷方式仍可使用。若快捷方式也失效，或想固定某个安装，请在插件目录运行下方命令，将示例路径换成自己信任的 SES 根目录。
 
 ```powershell
 node scripts/ses-locate.cjs --set-home "C:/应用/我的 SES"

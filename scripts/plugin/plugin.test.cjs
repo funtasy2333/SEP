@@ -79,10 +79,71 @@ test('ses-locate: supports spaces/CJK paths, config priority, missing & version 
   }
 });
 
+test('macOS: independent plugin reads SES.app, stale records, moved installs and explicit overrides', (t) => {
+  const tmp = fs.realpathSync(makeTempDir('ses-standalone-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const pluginRoot = path.join(tmp, 'plugins', 'standalone');
+  fs.cpSync(path.join(PLUGIN_ROOT, 'scripts'), path.join(pluginRoot, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(PLUGIN_ROOT, 'compatibility.json'), path.join(pluginRoot, 'compatibility.json'));
+  const locator = require(path.join(pluginRoot, 'scripts/ses-locate.cjs'));
+  const opts = { platform: 'darwin', homeDir: tmp, env: {} };
+  const locate = () => locator.locateSes(opts);
+  const original = makeFakeSes(path.join(tmp, 'PycharmProjects'), '0.5.0-preview');
+  const moved = makeFakeSes(path.join(tmp, 'moved'));
+  const record = path.join(tmp, '.ses/last-install.json');
+  const config = path.join(tmp, '.ses/plugin-config.json');
+  fs.mkdirSync(path.dirname(record));
+  fs.writeFileSync(record, JSON.stringify({ sesHome: path.join(tmp, 'missing') }));
+  const shortcut = folder => path.join(tmp, folder, 'SES.app/Contents/Resources/ses-root.txt');
+  for (const folder of ['Desktop', 'Applications']) fs.mkdirSync(path.dirname(shortcut(folder)), { recursive: true });
+  fs.writeFileSync(shortcut('Desktop'), moved);
+  fs.writeFileSync(shortcut('Applications'), '\uFEFF' + original + '\r\n');
+  assert.equal(locate().sesHome, original);
+  assert.equal(locate().source, 'SES.app');
+  fs.writeFileSync(shortcut('Applications'), '../relative');
+  assert.equal(locate().sesHome, moved);
+  fs.writeFileSync(shortcut('Applications'), original);
+  fs.writeFileSync(record, JSON.stringify({ sesHome: moved }));
+  assert.equal(locate().sesHome, moved);
+  assert.equal(locate().source, record);
+  fs.writeFileSync(config, JSON.stringify({ sesHome: original }));
+  assert.equal(locate().sesHome, original);
+  opts.env.SES_HOME = path.join(tmp, 'explicit-missing');
+  assert.equal(locate().status, 'missing');
+});
+
+test('marketplace copies never shadow the installed SES, even under a custom CODEX_HOME', (t) => {
+  const tmp = makeTempDir('ses-marketplace-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const env = { CODEX_HOME: path.join(tmp, 'custom codex') };
+  const real = makeFakeSes(tmp);
+  fs.renameSync(real, path.join(tmp, 'SES'));
+  const expected = path.join(tmp, 'SES');
+  const record = path.join(tmp, '.ses/last-install.json');
+  fs.mkdirSync(path.dirname(record));
+  for (const base of [path.join(tmp, '.codex/.tmp/marketplaces'), path.join(env.CODEX_HOME, 'marketplaces'),
+                      path.join(tmp, '.codex/plugins/cache'), path.join(tmp, '.workbuddy/plugins/marketplaces')]) {
+    const cached = makeFakeSes(base);
+    fs.mkdirSync(path.join(cached, 'packages/server/node_modules'), { recursive: true });
+    const opts = { env, homeDir: tmp, platform: 'darwin', pluginRoot: path.join(cached, 'plugins/ses-standard-expert-codex') };
+    fs.writeFileSync(record, JSON.stringify({ sesHome: cached }));
+    assert.equal(locateSes(opts).sesHome, expected);
+    assert.equal(locateSes({ ...opts, env: { SES_HOME: cached } }).sesHome, cached);
+  }
+  const checkout = makeFakeSes(path.join(tmp, 'fresh clone'));
+  const pluginRoot = path.join(checkout, 'plugins/ses-standard-expert');
+  const opts = { env, homeDir: tmp, platform: 'darwin', pluginRoot };
+  assert.equal(locateSes(opts).sesHome, expected);
+  fs.mkdirSync(path.join(checkout, '.ses-run'));
+  fs.writeFileSync(path.join(checkout, '.ses-run/mcp-instance'), 'test');
+  assert.equal(locateSes(opts).sesHome, checkout);
+});
+
 test('Windows: last successful launch follows a moved installation, manual paths take priority', (t) => {
   const tmp = makeTempDir('ses-move-');
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const old = makeFakeSes(tmp);
+  fs.mkdirSync(path.join(old, 'packages/server/node_modules'), { recursive: true });
   const moved = makeFakeSes(path.join(tmp, 'nested folder'), '0.5.0-preview');
   const profile = path.join(tmp, '.ses');
   fs.mkdirSync(profile);

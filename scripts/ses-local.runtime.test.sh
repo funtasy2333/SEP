@@ -158,3 +158,42 @@ if [ "$status" = 0 ] || [ "$status" = 94 ] ||
   exit 1
 fi
 printf 'PASS: persistent SQLite failure aborts before build\n'
+
+# Exercise the full registration path with only launchd, readiness and build steps stubbed.
+(
+  export HOME="$fixture/profile" SES_NO_SHORTCUT=1 SES_NO_OPEN=1 SES_TEST_PNPM_VERSION=10.33.0
+  mkdir -p "$HOME/.ses"
+  printf '%s' '{"sesHome":"manual"}' > "$HOME/.ses/plugin-config.json"
+  node() {
+    case "$1" in
+      --version) echo v24.24.0 ;;
+      -) command node "$@" ;;
+      scripts/check-sqlite.cjs|scripts/build-state.cjs|scripts/backup-db.cjs) return 0 ;;
+      *) return 91 ;;
+    esac
+  }
+  lsof() { return 0; }
+  launchctl() { [ "$1" != print ]; }
+  curl() { [[ "$*" != *5173/api/documents* || "$READY" = 1 ]]; }
+  export -f node lsof launchctl curl
+  app="$fixture/项目 [SES] 1"
+  mkdir -p "$app"
+  cp -R "$fixture/scripts" "$fixture/node_modules" "$fixture/packages" "$fixture/pnpm-lock.yaml" "$app/"
+  READY=1 /bin/bash "$app/scripts/ses-local.sh" start
+  record="$HOME/.ses/last-install.json"
+  check_record() {
+    command node -e 'const assert = require("node:assert/strict");
+      assert.equal(require(process.argv[1]).sesHome, process.argv[2]);
+      assert.equal(require(process.argv[3]).sesHome, "manual")' \
+      "$record" "$1" "$HOME/.ses/plugin-config.json"
+  }
+  before="$(cd "$app" && pwd -P)"
+  check_record "$before"
+  moved="$fixture/new SES"
+  mv "$app" "$moved"
+  if READY=0 /bin/bash "$moved/scripts/ses-local.sh" start; then exit 1; fi
+  check_record "$before"
+  READY=1 /bin/bash "$moved/scripts/ses-local.sh" start
+  check_record "$(cd "$moved" && pwd -P)"
+  echo 'PASS: only successful starts update the plugin location, manual configuration preserved'
+)

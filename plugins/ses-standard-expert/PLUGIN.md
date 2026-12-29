@@ -20,7 +20,7 @@
 ## 3. 本地 SES 连接与按需启动
 
 - 本插件通过单一 MCP 服务名 `ses` 桥接本地 SES 安装目录（`scripts/ses-plugin-mcp.cjs`）。
-- 定位顺序：`SES_HOME` → `~/.ses/plugin-config.json` (`sesHome`) → Windows 启动器最近一次成功启动的目录 → SEP 源码仓自动探测 → 平台默认安装目录。
+- 定位顺序：`SES_HOME` → `~/.ses/plugin-config.json` (`sesHome`) → macOS / Windows 最近一次成功启动的目录 → SES 快捷方式 → 本地安装过依赖或运行过的 SEP 源码仓 → 平台默认安装目录。
 - **工具发现与卡片预取不启动 SES**；仅在首次业务调用时按需启动。
 - 纯标准化知识问答不启动、不调用 SES；涉及 SES 文档操作时再按需调用 `ses-editor` 技能。
 - 本体缺失或版本不匹配时仍保留离线发现，业务调用返回结构化 503（`ses-not-found` / `ses-version-mismatch`）。

@@ -1,5 +1,6 @@
 'use strict';
 
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -68,34 +69,120 @@ function readSesVersion(sesHome) {
   return null;
 }
 
-function defaultCandidates({ platform = process.platform, env = process.env, homeDir = os.homedir(), pluginRoot = PLUGIN_ROOT } = {}) {
-  const candidates = [];
-  // Windows 启动器在就绪后记录路径。搬迁或卸载留下的旧记录不阻断后续探测。
+// Only read shortcut metadata. Never launch a link or evaluate its arguments.
+function windowsShortcuts(env) {
+  if (process.platform !== 'win32' || !process.env.SystemRoot) return [];
+  const powershell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const script = String.raw`
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $shell = New-Object -ComObject WScript.Shell
+    $dirs = @(
+      $(if ($env:SES_START_MENU_DIR) { $env:SES_START_MENU_DIR } else { [Environment]::GetFolderPath('Programs') })
+      $(if ($env:SES_DESKTOP_DIR) { $env:SES_DESKTOP_DIR } else { [Environment]::GetFolderPath('Desktop') })
+      $(if ($env:SES_STARTUP_DIR) { $env:SES_STARTUP_DIR } else { [Environment]::GetFolderPath('Startup') })
+    )
+    foreach ($dir in $dirs) {
+      if (!$dir) { continue }
+      try {
+        $file = Join-Path $dir 'SES.lnk'
+        if (![IO.File]::Exists($file)) { continue }
+        $link = $shell.CreateShortcut($file)
+        $root = $link.WorkingDirectory
+        if ($root -notmatch '^[a-z]:\\' -or $link.TargetPath -ne "$PSHOME\powershell.exe") { continue }
+        $launcher = [IO.Path]::Combine($root, 'scripts\ses-windows.ps1')
+        if ($link.Arguments -match ('-File "' + [regex]::Escape($launcher) + '" start(\s|$)')) {
+          [Console]::WriteLine($root)
+        }
+      } catch { continue }
+    }`;
+  // Avoid inheriting PowerShell 7 modules in the Windows PowerShell 5.1 process.
+  const childEnv = { ...env };
+  delete childEnv.PSModulePath;
+  const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8', env: childEnv, windowsHide: true, timeout: 3000,
+  });
+  return result.status === 0 ? result.stdout.split(/\r?\n/).filter(Boolean) : [];
+}
+
+function* shortcutRoots(platform, env, homeDir) {
   if (platform === 'win32') {
-    const lastHome = readJson(path.join(homeDir, '.ses', 'last-install.json'))?.sesHome;
-    if (typeof lastHome === 'string' && path.isAbsolute(lastHome)) candidates.push(lastHome);
+    yield* windowsShortcuts(env);
+  } else if (platform === 'darwin') {
+    const dirs = [
+      env.SES_APPLICATIONS_DIR || path.join(homeDir, 'Applications'),
+      env.SES_DESKTOP_DIR || path.join(homeDir, 'Desktop'),
+      '/Applications',
+    ];
+    for (const dir of dirs) {
+      const file = path.join(dir, 'SES.app/Contents/Resources/ses-root.txt');
+      try {
+        const stat = fs.statSync(file);
+        if (!stat.isFile() || stat.size > 16384) continue;
+        yield fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/[\r\n]+$/, '');
+      } catch {
+        // Shortcut may be missing, unreadable or left behind after a move.
+      }
+    }
   }
-  // 若插件位于 SEP 源码仓库内（plugins/ses-standard-expert），自动探测仓库根目录
-  const repoCandidate = path.resolve(pluginRoot, '../..');
-  if (fs.existsSync(path.join(repoCandidate, 'scripts', 'ses-mcp.cjs'))) {
-    candidates.push(repoCandidate);
+}
+
+function isMarketplaceCache(root, env, homeDir) {
+  const normalized = root.replace(/\\/g, '/').toLowerCase();
+  if (/\/(?:\.codex|\.claude|\.codebuddy|\.workbuddy)\/(?:\.tmp|marketplaces|plugins)(?:\/|$)/.test(normalized)) return true;
+  const codexHome = path.resolve(env.CODEX_HOME || path.join(homeDir, '.codex'));
+  return /^(?:\.tmp|marketplaces|plugins)(?:[\\/]|$)/i.test(path.relative(codexHome, root));
+}
+
+// Lazy enumeration avoids starting PowerShell when the launch record is valid.
+function* automaticCandidates({ platform = process.platform, env, homeDir, pluginRoot = PLUGIN_ROOT }) {
+  const record = path.join(homeDir, '.ses', 'last-install.json');
+  const lastHome = readJson(record)?.sesHome;
+  if (typeof lastHome === 'string') yield { sesHome: lastHome, source: record };
+  for (const sesHome of shortcutRoots(platform, env, homeDir)) {
+    yield { sesHome, source: platform === 'win32' ? 'SES.lnk' : 'SES.app' };
+  }
+
+  // A marketplace clone contains the entire repository but no local runtime state.
+  const repo = path.resolve(pluginRoot, '../..');
+  if (path.basename(path.dirname(pluginRoot)) === 'plugins' &&
+      fs.existsSync(path.join(repo, 'scripts/ses-mcp.cjs')) &&
+      ['.ses-run/mcp-instance', 'packages/server/node_modules', '.ses-runtime'].some(
+        rel => fs.existsSync(path.join(repo, rel)))) {
+    yield { sesHome: repo, source: 'repository' };
   }
   if (platform === 'win32') {
     const localAppData = env.LOCALAPPDATA || path.win32.join(homeDir, 'AppData', 'Local');
-    const programFiles = env.ProgramFiles || 'C:\\Program Files';
-    candidates.push(
-      path.win32.join(localAppData, 'SES'),
-      path.win32.join(homeDir, 'SES'),
-      path.win32.join(programFiles, 'SES'),
-    );
+    for (const dir of [localAppData, homeDir, env.ProgramFiles || 'C:\\Program Files']) {
+      yield { sesHome: path.win32.join(dir, 'SES'), source: 'auto' };
+    }
   } else {
-    candidates.push(
-      path.join(homeDir, 'Applications', 'SES'),
-      '/Applications/SES',
-      path.join(homeDir, 'SES'),
-    );
+    for (const dir of [path.join(homeDir, 'Applications'), '/Applications', homeDir]) {
+      yield { sesHome: path.join(dir, 'SES'), source: 'auto' };
+    }
   }
-  return candidates;
+}
+
+function* validCandidates(options) {
+  for (const candidate of automaticCandidates(options)) {
+    const root = candidate.sesHome;
+    const paths = options.platform === 'win32' ? path.win32 : path;
+    if (!paths.isAbsolute(root) || root.includes('\0')) continue;
+    if (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(root)) continue;
+    if (isMarketplaceCache(path.resolve(root), options.env, options.homeDir)) continue;
+    yield candidate;
+  }
+}
+
+function defaultCandidates({ env = process.env, homeDir = os.homedir(), ...options } = {}) {
+  return Array.from(validCandidates({ env, homeDir, ...options }), entry => entry.sesHome);
+}
+
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
 }
 
 function resolveNodeForSes(sesHome, platform = process.platform) {
@@ -104,7 +191,7 @@ function resolveNodeForSes(sesHome, platform = process.platform) {
     '.ses-runtime',
     platform === 'win32' ? 'node.exe' : 'node',
   );
-  if (fs.existsSync(bundled)) {
+  if (isFile(bundled)) {
     return { nodePath: bundled, mode: 'portable' };
   }
   return { nodePath: process.execPath, mode: 'source' };
@@ -116,7 +203,7 @@ function inspectCandidate(sesHome, compat, platform, source) {
     return { ok: false, status: 'missing', sesHome: resolved, source, message: `SES 目录不存在：${resolved}` };
   }
   const mcpScript = path.join(resolved, 'scripts', 'ses-mcp.cjs');
-  if (!fs.existsSync(mcpScript)) {
+  if (!isFile(mcpScript)) {
     return {
       ok: false,
       status: 'invalid',
@@ -161,7 +248,7 @@ function locateSes(options = {}) {
   const homeDir = options.homeDir || os.homedir();
   const pluginRoot = options.pluginRoot || PLUGIN_ROOT;
   const compat = options.compat || readJson(COMPAT_PATH) || {
-    pluginVersion: '1.0.1',
+    pluginVersion: '1.0.2',
     compatibleSes: { min: '0.4.2', maxExclusive: '0.6.0' },
   };
 
@@ -178,11 +265,19 @@ function locateSes(options = {}) {
   }
 
   // 3. 自动探测候选目录
-  const candidates = options.candidates || defaultCandidates({ platform, env, homeDir, pluginRoot });
+  const candidates = options.candidates
+    ? options.candidates.map(sesHome => ({ sesHome, source: 'auto' }))
+    : validCandidates({ platform, env, homeDir, pluginRoot });
   let firstProblem = null;
-  for (const candidate of candidates) {
-    if (!fs.existsSync(candidate)) continue;
-    const result = inspectCandidate(candidate, compat, platform, 'auto');
+  for (const { sesHome, source } of candidates) {
+    let real;
+    try {
+      real = fs.realpathSync(sesHome);
+    } catch {
+      continue;
+    }
+    if (isMarketplaceCache(real, env, homeDir)) continue;
+    const result = inspectCandidate(sesHome, compat, platform, source);
     if (result.ok) return result;
     firstProblem ??= result;
   }

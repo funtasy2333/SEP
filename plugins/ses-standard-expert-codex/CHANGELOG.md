@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2
+
+- macOS 与 Windows 启动器统一登记最近一次成功启动的安装位置。插件可从旧版 SES.app 或 SES.lnk 恢复路径。
+- 自动定位跳过宿主市场缓存和未经安装的源码副本，保留手动路径优先级。
+- 两个平台的发布检查从独立插件 ZIP 调用 `list_documents`，分别验证启动登记和快捷方式。
+
 ## 1.0.1
 
 - Codex 市场使用独立目录，保留通用包的 Open Agent Plugins 1.1.0 清单。新增 Codex `plugin/read` 回归测试。
