@@ -11,7 +11,7 @@ const snapshot = require('./snapshot.json');
 
 function fixture(t) {
   const root = fs.mkdtempSync(join(tmpdir(), 'ses 启动 & '));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   fs.mkdirSync(join(root, '.ses-run'));
   return root;
 }
