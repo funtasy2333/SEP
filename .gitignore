@@ -38,3 +38,6 @@ release/
 
 # Upgrade executor work area (staging, rollback, db backup, lock)
 .ses-update/
+
+# Copyrighted standard reference documents (local only)
+/rules/
