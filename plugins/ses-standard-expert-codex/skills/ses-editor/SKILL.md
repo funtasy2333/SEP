@@ -1,6 +1,6 @@
 ---
 name: ses-editor
-description: 通过 SES MCP 工具或批处理 CLI 操作标准化文件：打开、新建、结构浏览、按需局部修改、表格补丁、模板管理、校验与导出。仅在涉及 SES 文档操作时触发；纯标准化知识问答不触发、不启动 SES。
+description: 通过 SES MCP 工具或批处理 CLI 操作标准化文件：打开、新建、导入外部稿件（.docx/.pdf/.md 等）重建录入、结构浏览、按需局部修改、表格补丁、模板管理、校验与导出。仅在涉及 SES 文档操作时触发；纯标准化知识问答不触发、不启动 SES。
 ---
 
 # SES 文档编辑
@@ -14,6 +14,7 @@ description: 通过 SES MCP 工具或批处理 CLI 操作标准化文件：打�
 | 仅打开文档 | `list_documents`（或已知 id）→ `open_document_view` → 附上 `editorUrl` 链接 | 无需读参考或 `wiki/` |
 | 浏览文档 / 查找定位 | `get_outline(readOnly:true, maxDepth:1~2)`（按需 `include`）→ `get_node(readOnly:true, view:"summary")` | 无需读全文参考 |
 | 新建 / 起草 | `create_document` → `get_outline(maxDepth:1)` → 按需读节点规范 → `apply_operations` → `validate_document(summaryOnly:true)` → `open_document_view` | `references/authoring/index.md` 及目标主题 |
+| 导入 / 迁移外部稿件（`.docx`/`.pdf`/`.md` 等） | SES 无原生 `.docx`/`.pdf` 导入接口，**不得因此拒答**；先读取解析源文件内容与结构，再经 `create_document`（按需 `update_document_metadata`）→ `get_outline(maxDepth:1)` → 分批 `apply_operations` 写入 → `validate_document(summaryOnly:true)` → `open_document_view` 重建录入 | `references/authoring/index.md` 及目标主题 |
 | 修改单段 | `get_node`（直接读目标节点完整数据，默认 `view:"full"`）→ `apply_operations` → `validate_document(summaryOnly:true)` | `references/authoring/paragraph.md` |
 | 插入 / 修改表格 | `get_node`（完整数据含 `tableLayout`）→ `patch_table` 或 `insert` → `validate_document(summaryOnly:true)`（发现问题再取详情） | `references/authoring/table.md` / `patch-table.md` |
 | 审查→授权修改闭环 | 审查只读 → 筛选授权类型 → 核对 `documentId`/`uid`/`revision`/原文 → 写入 → 校验 → 回读复核 → 报告未改动项 | `references/review-to-edit-loop.md` |
