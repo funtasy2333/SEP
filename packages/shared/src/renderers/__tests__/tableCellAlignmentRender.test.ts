@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { irToPm } from '../../ir/irToPm'
 import { pmToIr, type PMJsonNode } from '../../ir/pmToIr'
 import { resolve } from '../../ir/resolve'
+import type { IRDoc } from '../../ir/types'
 import { parseXml46687 } from '../../xml46687/parse'
 import type { XmlElement } from '../../xml46687/tree'
 import { mapXml46687 } from '../../xml46687/import/facade'
@@ -319,5 +320,185 @@ describe('表格单元格对齐跨格式导出一致性', () => {
         { textAlign: null, verticalAlign: 'bottom' },
       ],
     ])
+  })
+
+  it('DOCX 将单元格水平对齐透传到列表（含续段与嵌套列表）与单元格内注，且不泄漏到嵌套表与表注', () => {
+    const doc: IRDoc = {
+      schemaVersion: 1,
+      meta: sharedMeta,
+      front: { foreword: [], introduction: [] },
+      body: [{
+        kind: 'chapter',
+        id: 'ch-nested',
+        secType: 'general',
+        title: [{ text: '技术要求' }],
+        children: [{
+          kind: 'table',
+          id: 't-nested',
+          caption: [{ text: '嵌套块对齐验证表' }],
+          orientation: 'portrait',
+          headerRowCount: 0,
+          notes: [{
+            kind: 'note',
+            id: 'outer-tbl-note',
+            content: [{ kind: 'paragraph', id: 'outer-tbl-note-p', content: [{ text: '外层表注' }] }],
+          }],
+          rows: [
+            {
+              id: 'nr0',
+              cells: [
+                {
+                  id: 'nc-list-right',
+                  colspan: 1,
+                  rowspan: 1,
+                  header: false,
+                  style: { textAlign: 'right', verticalAlign: 'top' },
+                  content: [{
+                    kind: 'list',
+                    id: 'nl-alpha',
+                    listType: 'alpha',
+                    items: [
+                      {
+                        id: 'nli-1',
+                        content: [
+                          { kind: 'paragraph', id: 'nli-1-p1', content: [{ text: '列表首段' }] },
+                          { kind: 'paragraph', id: 'nli-1-p2', content: [{ text: '列表续段' }] },
+                          {
+                            kind: 'list',
+                            id: 'nl-sub',
+                            listType: 'number',
+                            items: [{
+                              id: 'nli-sub-1',
+                              content: [{ kind: 'paragraph', id: 'nli-sub-1-p', content: [{ text: '二级列项' }] }],
+                            }],
+                          },
+                        ],
+                      },
+                      {
+                        id: 'nli-2',
+                        content: [{ kind: 'paragraph', id: 'nli-2-p', content: [{ text: '第二项' }] }],
+                      },
+                    ],
+                  }],
+                },
+                {
+                  id: 'nc-list-default',
+                  colspan: 1,
+                  rowspan: 1,
+                  header: false,
+                  content: [{
+                    kind: 'list',
+                    id: 'nl-dash',
+                    listType: 'dash',
+                    items: [{
+                      id: 'nli-dash-1',
+                      content: [{ kind: 'paragraph', id: 'nli-dash-1-p', content: [{ text: '默认列项' }] }],
+                    }],
+                  }],
+                },
+              ],
+            },
+            {
+              id: 'nr1',
+              cells: [
+                {
+                  id: 'nc-note-center',
+                  colspan: 1,
+                  rowspan: 1,
+                  header: false,
+                  style: { textAlign: 'center' },
+                  content: [{
+                    kind: 'note',
+                    id: 'cell-note',
+                    content: [
+                      { kind: 'paragraph', id: 'cell-note-p1', content: [{ text: '单元格内注首段' }] },
+                      { kind: 'paragraph', id: 'cell-note-p2', content: [{ text: '单元格内注续段' }] },
+                    ],
+                  }],
+                },
+                {
+                  id: 'nc-nested-table',
+                  colspan: 1,
+                  rowspan: 1,
+                  header: false,
+                  style: { textAlign: 'right' },
+                  content: [{
+                    kind: 'table',
+                    id: 'inner-tbl',
+                    caption: [{ text: '嵌套表' }],
+                    orientation: 'portrait',
+                    headerRowCount: 0,
+                    notes: [{
+                      kind: 'note',
+                      id: 'inner-tbl-note',
+                      content: [{ kind: 'paragraph', id: 'inner-tbl-note-p', content: [{ text: '嵌套表表注' }] }],
+                    }],
+                    rows: [{
+                      id: 'ir0',
+                      cells: [{
+                        id: 'ic-0',
+                        colspan: 1,
+                        rowspan: 1,
+                        header: false,
+                        content: [{
+                          kind: 'list',
+                          id: 'il-dash',
+                          listType: 'dash',
+                          items: [{
+                            id: 'ili-1',
+                            content: [{ kind: 'paragraph', id: 'ili-1-p', content: [{ text: '嵌套表未对齐列项' }] }],
+                          }],
+                        }],
+                      }],
+                    }],
+                  }],
+                },
+              ],
+            },
+          ],
+        }],
+      }],
+      appendices: [],
+      bibliography: [],
+    }
+
+    expect(getOutputSupportProblems(doc, 'DOCX')).toEqual([])
+    expect(getOutputSupportProblems(doc, 'HTML')).toEqual([])
+
+    const { labels: nestedLabels, problems } = resolve(doc)
+    expect(problems).toEqual([])
+
+    for (const variant of ['screen', 'print'] as const) {
+      const html = renderHtml(doc, nestedLabels, { variant })
+      expect(html).toMatch(/<td style="text-align:right;vertical-align:top"[^>]*>[\s\S]*?列表首段/)
+      expect(html).toMatch(/<td(?![^>]*style=)[^>]*>[\s\S]*?默认列项/)
+    }
+
+    const pkg = renderDocx(doc, nestedLabels, {
+      images: {},
+      formulaOmml: {},
+      stage: 'working_draft',
+      createdAt: '2026-12-30T00:00:00.000Z',
+    })
+    assertWellFormed(pkg)
+    assertChildOrder(pkg)
+
+    const xml = pkg.parts['word/document.xml']!
+    const paragraphs = [...xml.matchAll(/<w:p>[\s\S]*?<\/w:p>/g)].map(match => match[0])
+    const paragraphByText = (snippet: string): string => {
+      const found = paragraphs.find(item => item.includes(snippet))
+      if (!found) throw new Error(`未在 DOCX document.xml 中找到包含 "${snippet}" 的段落`)
+      return found
+    }
+
+    for (const snippet of ['列表首段', '列表续段', '二级列项', '第二项']) {
+      expect(paragraphByText(snippet), snippet).toContain('<w:jc w:val="right"/>')
+    }
+    for (const snippet of ['单元格内注首段', '单元格内注续段']) {
+      expect(paragraphByText(snippet), snippet).toContain('<w:jc w:val="center"/>')
+    }
+    for (const snippet of ['默认列项', '嵌套表未对齐列项', '嵌套表表注', '外层表注']) {
+      expect(paragraphByText(snippet), snippet).not.toContain('<w:jc ')
+    }
   })
 })
