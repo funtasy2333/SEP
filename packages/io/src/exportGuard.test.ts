@@ -337,3 +337,78 @@ describe('checkExportGuard 的结构化字段：summary 与 items（M-Z-c F-1）
     expect(failure.items[14]).toContain('【节点 m14，位置 ')
   })
 })
+
+describe('表格单元格对齐输出边界', () => {
+  function alignedTable(headerAttrs: Record<string, unknown>, cellAttrs: Record<string, unknown>): PMJsonNode {
+    return standardDoc({
+      type: 'stdTable',
+      attrs: { nodeId: 't-align', headerRowCount: 1 },
+      content: [
+        { type: 'tableCaption', content: [text('对齐表')] },
+        {
+          type: 'table',
+          content: [
+            {
+              type: 'tableRow',
+              content: [{
+                type: 'tableHeader',
+                attrs: { colspan: 1, rowspan: 1, nodeId: 'h0', ...headerAttrs },
+                content: [{ type: 'paragraph', content: [text('表头')] }],
+              }],
+            },
+            {
+              type: 'tableRow',
+              content: [{
+                type: 'tableCell',
+                attrs: { colspan: 1, rowspan: 1, nodeId: 'c0', ...cellAttrs },
+                content: [{ type: 'paragraph', content: [text('正文')] }],
+              }],
+            },
+          ],
+        },
+      ],
+    })
+  }
+
+  it('合法的 textAlign 与 verticalAlign 在全部导出格式下放行', () => {
+    const pairs: Array<[string, string]> = [
+      ['left', 'top'],
+      ['center', 'middle'],
+      ['right', 'bottom'],
+      ['justify', 'top'],
+    ]
+    for (const [textAlign, verticalAlign] of pairs) {
+      const doc = alignedTable({ textAlign, verticalAlign }, { textAlign, verticalAlign })
+      for (const format of ALL_FORMATS) {
+        expect(checkExportGuard(doc, format), `${textAlign}/${verticalAlign}/${format}`).toBeNull()
+      }
+    }
+  })
+
+  it('非法对齐取值在 html / pdf / docx 下被阻断并定位到对应字段路径', () => {
+    const doc = alignedTable({ textAlign: 'char' }, { verticalAlign: 'baseline' })
+    for (const format of ['html', 'pdf', 'docx'] as const) {
+      const failure = checkExportGuard(doc, format)
+      expect(failure?.source, format).toBe('output-boundary')
+      expect(failure?.problems.map(problem => problem.path), format).toEqual([
+        expect.stringContaining('.style.textAlign'),
+        expect.stringContaining('.style.verticalAlign'),
+      ])
+    }
+  })
+
+  it('合法对齐与未支持单元格样式共存时，仅阻断未支持样式字段', () => {
+    const doc = alignedTable(
+      { textAlign: 'center', verticalAlign: 'middle' },
+      { textAlign: 'right', verticalAlign: 'bottom', backgroundColor: '#eeeeee', borderLeftStyle: 'none' },
+    )
+    for (const format of ['html', 'pdf', 'docx'] as const) {
+      const failure = checkExportGuard(doc, format)
+      expect(failure?.source, format).toBe('output-boundary')
+      expect(failure?.problems.map(problem => problem.path), format).toEqual([
+        expect.stringContaining('.style.backgroundColor'),
+        expect.stringContaining('.style.borderLeftStyle'),
+      ])
+    }
+  })
+})

@@ -16,6 +16,9 @@ function mountPanel(initialProps: {
   canMergeCells?: boolean
   canSplitCell?: boolean
   canDeleteFootnoteRef?: boolean
+  canAlignCells?: boolean
+  cellTextAlign?: 'left' | 'center' | 'right' | 'justify' | null
+  cellVerticalAlign?: 'top' | 'middle' | 'bottom' | null
   autoCollapse?: boolean
 } = {}) {
   const root = document.createElement('div')
@@ -28,6 +31,9 @@ function mountPanel(initialProps: {
     canMergeCells: initialProps.canMergeCells ?? false,
     canSplitCell: initialProps.canSplitCell ?? false,
     canDeleteFootnoteRef: initialProps.canDeleteFootnoteRef ?? false,
+    canAlignCells: initialProps.canAlignCells,
+    cellTextAlign: initialProps.cellTextAlign ?? null,
+    cellVerticalAlign: initialProps.cellVerticalAlign ?? null,
     autoCollapse: initialProps.autoCollapse ?? false,
   })
   const commands: TablePanelCommand[] = []
@@ -64,11 +70,11 @@ describe('TableFloatingPanel', () => {
       expect(panel.classList.contains('tbar-context')).toBe(false)
 
       const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('button'))
-      expect(buttons.length).toBeGreaterThanOrEqual(17)
+      expect(buttons.length).toBeGreaterThanOrEqual(24)
       for (const btn of buttons) {
         const mousedownEvent = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
         btn.dispatchEvent(mousedownEvent)
-        expect(mousedownEvent.defaultPrevented, `按钮 ${btn.textContent} 必须阻止 mousedown 默认行为`).toBe(true)
+        expect(mousedownEvent.defaultPrevented, `按钮 ${btn.getAttribute('aria-label') || btn.textContent} 必须阻止 mousedown 默认行为`).toBe(true)
       }
 
       const expected: Array<[string, TablePanelCommand]> = [
@@ -82,6 +88,13 @@ describe('TableFloatingPanel', () => {
         ['table-panel-delete-col', 'deleteCol'],
         ['table-panel-merge-cells', 'mergeCells'],
         ['table-panel-split-cell', 'splitCell'],
+        ['table-align-h-left', 'alignTextLeft'],
+        ['table-align-h-center', 'alignTextCenter'],
+        ['table-align-h-right', 'alignTextRight'],
+        ['table-align-h-justify', 'alignTextJustify'],
+        ['table-align-v-top', 'alignVerticalTop'],
+        ['table-align-v-middle', 'alignVerticalMiddle'],
+        ['table-align-v-bottom', 'alignVerticalBottom'],
         ['table-panel-add-note', 'addTableNote'],
         ['table-panel-add-footnote', 'addTableFootnote'],
         ['table-panel-ref-footnote', 'referenceTableFootnote'],
@@ -98,6 +111,54 @@ describe('TableFloatingPanel', () => {
         expect(mounted.commands[mounted.commands.length - 1]).toBe(command)
       }
       expect(mounted.commands).toHaveLength(expected.length)
+    } finally {
+      mounted.unmount()
+    }
+  })
+
+  it('单元格区对齐按钮正确反映中文无障碍名称、aria-pressed 高亮/混合状态及 canAlignCells 禁用态', async () => {
+    const mounted = mountPanel({
+      inCell: true,
+      canAlignCells: false,
+      cellTextAlign: 'center',
+      cellVerticalAlign: 'bottom',
+    })
+    try {
+      const cellSection = mounted.root.querySelector<HTMLElement>('section[aria-label="单元格"]')!
+      expect(cellSection.querySelector('[role="group"][aria-label="水平对齐"]')).not.toBeNull()
+      expect(cellSection.querySelector('[role="group"][aria-label="垂直对齐"]')).not.toBeNull()
+
+      const alignIds = [
+        ['table-align-h-left', '水平左对齐'],
+        ['table-align-h-center', '水平居中'],
+        ['table-align-h-right', '水平右对齐'],
+        ['table-align-h-justify', '两端对齐'],
+        ['table-align-v-top', '垂直居上'],
+        ['table-align-v-middle', '垂直居中'],
+        ['table-align-v-bottom', '垂直居下'],
+      ] as const
+      for (const [id, label] of alignIds) {
+        const el = cellSection.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!
+        expect(el.disabled).toBe(true)
+        expect(el.getAttribute('aria-label')).toBe(label)
+        expect(el.title).toContain(label)
+      }
+
+      mounted.state.canAlignCells = true
+      await nextTick()
+      expect(cellSection.querySelector('[data-testid="table-align-h-center"]')?.getAttribute('aria-pressed')).toBe('true')
+      expect(cellSection.querySelector('[data-testid="table-align-h-center"]')?.getAttribute('title')).toContain('再次点击恢复默认')
+      expect(cellSection.querySelector('[data-testid="table-align-h-left"]')?.getAttribute('aria-pressed')).toBe('false')
+      expect(cellSection.querySelector('[data-testid="table-align-v-bottom"]')?.getAttribute('aria-pressed')).toBe('true')
+      expect(cellSection.querySelector('[data-testid="table-align-v-top"]')?.getAttribute('aria-pressed')).toBe('false')
+
+      // 混合/未设置状态无按钮高亮
+      mounted.state.cellTextAlign = null
+      mounted.state.cellVerticalAlign = null
+      await nextTick()
+      for (const [id] of alignIds) {
+        expect(cellSection.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed')).toBe('false')
+      }
     } finally {
       mounted.unmount()
     }
@@ -126,6 +187,8 @@ describe('TableFloatingPanel', () => {
       expect(btn('table-panel-add-col-after').disabled).toBe(true)
       expect(btn('table-panel-merge-cells').disabled).toBe(true)
       expect(btn('table-panel-split-cell').disabled).toBe(true)
+      expect(btn('table-align-h-left').disabled).toBe(true)
+      expect(btn('table-align-v-top').disabled).toBe(true)
       expect(btn('table-panel-add-note').disabled).toBe(true)
       expect(btn('table-panel-del-footnote-ref').disabled).toBe(true)
 

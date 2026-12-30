@@ -1314,6 +1314,10 @@
 }
 .std-table-wrapper .ses-image-only-cell .std-table-cell-content > p,
 .std-table-wrapper .ses-image-only-cell > p { text-align: center; }
+.std-table-wrapper td.ses-image-only-cell[style*="text-align"] .std-table-cell-content > p,
+.std-table-wrapper th.ses-image-only-cell[style*="text-align"] .std-table-cell-content > p {
+  text-align: inherit;
+}
 .std-table-wrapper .ses-image-only-cell .std-inline-image:not([data-size]):not([src=''])[src] {
   max-width: 80%; max-height: 50mm; width: auto; height: auto;
 }

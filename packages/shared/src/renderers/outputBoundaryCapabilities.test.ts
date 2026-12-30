@@ -68,6 +68,8 @@ describe('outputBoundary 按格式声明能力（R5）', () => {
     expect([...table.DOCX.figureMeasureUnits!].sort()).toEqual(['cm', 'in', 'mm', 'pt', 'px'])
     expect(table.DOCX.crossRefRunProjectionCheck).toBe(true)
     expect(table.DOCX.footnoteResolverCheck).toBe(false)
+    expect([...table.DOCX.cellTextAligns!].sort()).toEqual(['center', 'justify', 'left', 'right'])
+    expect([...table.DOCX.cellVerticalAligns!].sort()).toEqual(['bottom', 'middle', 'top'])
     expect(table.DOCX.shapeRules).toEqual([])
     expect([...table.DOCX.plainKindShapes]).toEqual(['mark'])
 
@@ -87,6 +89,8 @@ describe('outputBoundary 按格式声明能力（R5）', () => {
     expect([...table.HTML.figureMeasureUnits!].sort()).toEqual(['cm', 'in', 'mm', 'pt', 'px'])
     expect(table.HTML.crossRefRunProjectionCheck).toBe(true)
     expect(table.HTML.footnoteResolverCheck).toBe(false)
+    expect([...table.HTML.cellTextAligns!].sort()).toEqual(['center', 'justify', 'left', 'right'])
+    expect([...table.HTML.cellVerticalAligns!].sort()).toEqual(['bottom', 'middle', 'top'])
     expect(table.HTML.shapeRules).toEqual([])
     expect([...table.HTML.plainKindShapes]).toEqual(['mark'])
 
@@ -105,6 +109,8 @@ describe('outputBoundary 按格式声明能力（R5）', () => {
     expect(table.XML46687.figureMeasureUnits).toBeNull()
     expect(table.XML46687.crossRefRunProjectionCheck).toBe(false)
     expect(table.XML46687.footnoteResolverCheck).toBe(true)
+    expect(table.XML46687.cellTextAligns).toBeNull()
+    expect(table.XML46687.cellVerticalAligns).toBeNull()
     expect(table.XML46687.shapeRules.length).toBeGreaterThan(0)
     expect([...table.XML46687.plainKindShapes]).toEqual(
       expect.arrayContaining(['mark', 'identifierPart', 'termDescriptor']),
@@ -221,5 +227,57 @@ describe('outputBoundary 按格式声明能力（R5）', () => {
     }))
     expect(getOutputSupportProblems(docxOrderDoc, 'DOCX').some(problem => problem.path === 'doc.body[0].children[0].tailOrder')).toBe(false)
     expect(getOutputSupportProblems(docxOrderDoc, 'XML46687')).toEqual([])
+  })
+
+  it('cellTextAligns / cellVerticalAligns：DOCX/HTML 仅放行合法对齐字段和取值，XML46687 保留自身边界规则', () => {
+    const tableWithStyle = (style: Record<string, unknown>): IRDoc => {
+      const doc = base()
+      doc.body[0]!.children.push({
+        kind: 'table', id: 'align-tbl', caption: [], orientation: 'portrait', headerRowCount: 0, notes: [],
+        rows: [{
+          id: 'r0',
+          cells: [{ id: 'c0', colspan: 1, rowspan: 1, header: false, content: [{ kind: 'paragraph', id: 'c0.p0', content: [{ text: '文本' }] }], style: style as never }],
+        }],
+      })
+      return doc
+    }
+
+    for (const textAlign of ['left', 'center', 'right', 'justify']) {
+      for (const verticalAlign of ['top', 'middle', 'bottom']) {
+        const valid = tableWithStyle({ textAlign, verticalAlign })
+        expect(getOutputSupportProblems(valid, 'DOCX')).toEqual([])
+        expect(getOutputSupportProblems(valid, 'HTML')).toEqual([])
+        expect(getOutputSupportProblems(valid, 'XML46687')).toEqual([])
+      }
+    }
+
+    for (const invalidTextAlign of ['char', 123]) {
+      const doc = tableWithStyle({ textAlign: invalidTextAlign, verticalAlign: 'middle' })
+      for (const format of ['DOCX', 'HTML'] as const) {
+        expect(getOutputSupportProblems(doc, format).map(problem => problem.path)).toEqual([
+          'doc.body[0].children[1].rows[0].cells[0].style.textAlign',
+        ])
+      }
+      expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
+    }
+
+    for (const invalidVerticalAlign of ['baseline', 'center', true]) {
+      const doc = tableWithStyle({ textAlign: 'left', verticalAlign: invalidVerticalAlign })
+      for (const format of ['DOCX', 'HTML'] as const) {
+        expect(getOutputSupportProblems(doc, format).map(problem => problem.path)).toEqual([
+          'doc.body[0].children[1].rows[0].cells[0].style.verticalAlign',
+        ])
+      }
+      expect(getOutputSupportProblems(doc, 'XML46687')).toEqual([])
+    }
+
+    const withUnsupported = tableWithStyle({ textAlign: 'right', verticalAlign: 'top', backgroundColor: '#EFEFEF', borderTopStyle: 'dashed' })
+    for (const format of ['DOCX', 'HTML'] as const) {
+      expect(getOutputSupportProblems(withUnsupported, format).map(problem => problem.path)).toEqual([
+        'doc.body[0].children[1].rows[0].cells[0].style.backgroundColor',
+        'doc.body[0].children[1].rows[0].cells[0].style.borderTopStyle',
+      ])
+    }
+    expect(getOutputSupportProblems(withUnsupported, 'XML46687')).toEqual([])
   })
 })

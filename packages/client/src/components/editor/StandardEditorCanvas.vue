@@ -122,6 +122,9 @@
           :can-merge-cells="canMergeCells"
           :can-split-cell="canSplitCell"
           :can-delete-footnote-ref="canDeleteTableFootnoteRef"
+          :can-align-cells="!disabled && cellAlignmentState.enabled"
+          :cell-text-align="cellAlignmentState.textAlign"
+          :cell-vertical-align="cellAlignmentState.verticalAlign"
           :auto-collapse="tablePanelAutoCollapse"
           @command="core.handleTableCommand"
         />
@@ -251,6 +254,7 @@ const {
   canMergeCells,
   canSplitCell,
   canDeleteTableFootnoteRef,
+  cellAlignmentState,
   hasContextRow,
   hasContextShelf,
   showMathDialog,

@@ -9,8 +9,12 @@ export const CELL_BORDER_STYLES = ['solid', 'dashed', 'dotted', 'none'] as const
 export type CellBorderStyle = typeof CELL_BORDER_STYLES[number]
 
 /** 6.3.2 的 `align` 取值（附录 D 另有 `char`：IR 无对应值，由导入侧映射最近值并告警）。 */
-export const COLUMN_TEXT_ALIGNS = ['left', 'center', 'right', 'justify'] as const
+export const CELL_TEXT_ALIGNS = ['left', 'center', 'right', 'justify'] as const
+export type CellTextAlign = typeof CELL_TEXT_ALIGNS[number]
+export const COLUMN_TEXT_ALIGNS = CELL_TEXT_ALIGNS
 /** 6.3.2 的 `valign` 取值（`valign="center"` 不在取值内，导入侧当作 `middle` 并告警）。 */
+export const CELL_VERTICAL_ALIGNS = ['top', 'middle', 'bottom'] as const
+export type CellVerticalAlign = typeof CELL_VERTICAL_ALIGNS[number]
 export const COLUMN_VERTICAL_ALIGNS = ['top', 'middle', 'bottom', 'baseline'] as const
 
 /** 单元格四边的样式键，顺序即 6.3.3.1 规定的「左、上、右、下」之外的内部顺序（上、右、下、左，与 IR 其余字段一致）。 */
@@ -18,6 +22,14 @@ export const CELL_BORDER_STYLE_KEYS = ['borderTopStyle', 'borderRightStyle', 'bo
 
 export function isCellBorderStyle(value: unknown): value is CellBorderStyle {
   return typeof value === 'string' && (CELL_BORDER_STYLES as readonly string[]).includes(value)
+}
+
+export function isCellTextAlign(value: unknown): value is CellTextAlign {
+  return typeof value === 'string' && (CELL_TEXT_ALIGNS as readonly string[]).includes(value)
+}
+
+export function isCellVerticalAlign(value: unknown): value is CellVerticalAlign {
+  return typeof value === 'string' && (CELL_VERTICAL_ALIGNS as readonly string[]).includes(value)
 }
 
 /** 列宽单位：纯字母或 `%` 的短记号（`%`、`px`、`mm`…）。拒绝任何能在 CSS / XML 里夹带语法的字符。 */

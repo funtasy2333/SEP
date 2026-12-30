@@ -114,6 +114,17 @@
 
       <span class="tbar-sep" />
 
+      <TableCellAlignmentControls
+        layout="toolbar"
+        :disabled="!cellAlignmentState.enabled"
+        :text-align="cellAlignmentState.textAlign"
+        :vertical-align="cellAlignmentState.verticalAlign"
+        @align-text="handleAlignText"
+        @align-vertical="handleAlignVertical"
+      />
+
+      <span class="tbar-sep" />
+
       <div class="tbar-group lt-width-actions" aria-label="快速调整列宽">
         <button
           type="button"
@@ -159,10 +170,12 @@ import type { SelectionBookmark } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshLeft, RefreshRight } from '@element-plus/icons-vue'
-import type { PMJsonNode } from '@ses/shared'
+import type { CellTextAlign, CellVerticalAlign, PMJsonNode } from '@ses/shared'
 import TableMenu from '@/components/editor/TableMenu.vue'
+import TableCellAlignmentControls from '@/components/editor/TableCellAlignmentControls.vue'
 import { createLandscapeTableModalExtensions } from '@/extensions/editorExtensions'
 import { canInsertInlineFormula } from '@/extensions/plugins/inlineFormulaEditing'
+import { getTableCellAlignmentState } from '@/utils/tableCellAlignment'
 import {
   captureImageTarget,
   applyImageTarget,
@@ -227,6 +240,13 @@ const inCell = computed(() => {
   void revision.value
   const ed = modalEditor.value
   return Boolean(ed && (ed.isActive('tableCell') || ed.isActive('tableHeader')))
+})
+
+const cellAlignmentState = computed(() => {
+  void revision.value
+  const ed = modalEditor.value
+  if (!ed) return { enabled: false, textAlign: null, verticalAlign: null }
+  return getTableCellAlignmentState(ed.state, ed.isEditable)
 })
 
 const isDirty = computed(() => {
@@ -385,6 +405,20 @@ function handleTableCommand(command: string): void {
       if (!chain.deleteSelectedTableFootnoteRef().run()) ElMessage.warning('请先选中要删除的表脚注上标')
       break
   }
+}
+
+function handleAlignText(align: CellTextAlign): void {
+  const ed = modalEditor.value
+  if (!ed || !ed.isEditable) return
+  ed.commands.toggleCellTextAlign(align)
+  ed.view.focus()
+}
+
+function handleAlignVertical(align: CellVerticalAlign): void {
+  const ed = modalEditor.value
+  if (!ed || !ed.isEditable) return
+  ed.commands.toggleCellVerticalAlign(align)
+  ed.view.focus()
 }
 
 function handleInlineFormula(): void {

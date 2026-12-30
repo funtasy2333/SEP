@@ -1,3 +1,4 @@
+import type { CellTextAlign, CellVerticalAlign } from '@ses/shared'
 import { Table, type TableOptions } from '@tiptap/extension-table'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
@@ -12,10 +13,25 @@ import {
   isEffectiveLandscapeStdTable,
 } from '../../utils/landscapeTable'
 import {
+  buildTableCellAlignmentTransaction,
+  buildToggleTableCellAlignmentTransaction,
+} from '../../utils/tableCellAlignment'
+import {
   computeAdjacentColumnResize,
   measureTableDomColumnWidths,
   resolveInitialResizeWidths,
 } from '../../utils/tableColumnResize'
+
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    editorTable: {
+      setCellTextAlign: (value: CellTextAlign | null) => ReturnType
+      toggleCellTextAlign: (value: CellTextAlign) => ReturnType
+      setCellVerticalAlign: (value: CellVerticalAlign | null) => ReturnType
+      toggleCellVerticalAlign: (value: CellVerticalAlign) => ReturnType
+    }
+  }
+}
 
 export interface EditorTableOptions extends TableOptions {
   forceLandscapeTargetWidth: boolean
@@ -291,6 +307,34 @@ export const EditorTable = Table.extend<EditorTableOptions>({
           if (rect.right - rect.left === rect.map.width) return props.commands.deleteTable()
         }
         return base.deleteColumn!()(props)
+      },
+      setCellTextAlign: value => props => {
+        if (!props.editor.isEditable) return false
+        const tr = buildTableCellAlignmentTransaction(props.state, 'textAlign', value)
+        if (!tr) return false
+        if (props.dispatch) props.dispatch(tr)
+        return true
+      },
+      toggleCellTextAlign: value => props => {
+        if (!props.editor.isEditable) return false
+        const tr = buildToggleTableCellAlignmentTransaction(props.state, 'textAlign', value)
+        if (!tr) return false
+        if (props.dispatch) props.dispatch(tr)
+        return true
+      },
+      setCellVerticalAlign: value => props => {
+        if (!props.editor.isEditable) return false
+        const tr = buildTableCellAlignmentTransaction(props.state, 'verticalAlign', value)
+        if (!tr) return false
+        if (props.dispatch) props.dispatch(tr)
+        return true
+      },
+      toggleCellVerticalAlign: value => props => {
+        if (!props.editor.isEditable) return false
+        const tr = buildToggleTableCellAlignmentTransaction(props.state, 'verticalAlign', value)
+        if (!tr) return false
+        if (props.dispatch) props.dispatch(tr)
+        return true
       },
     }
   },

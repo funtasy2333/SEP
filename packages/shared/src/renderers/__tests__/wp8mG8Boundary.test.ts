@@ -90,16 +90,32 @@ describe('[M-6.1-03] 输出边界：table.columns 在 HTML、DOCX 下均阻断�
   })
 })
 
-describe('[M-6.3.3.1-01] 输出边界：单元格 style（含 border*Style）在 HTML、DOCX 下均阻断，XML46687 放行', () => {
+describe('[M-6.3.3.1-01] 输出边界：单元格 style 中未支持字段（含 border*Style）在 HTML、DOCX 下仍阻断，对齐字段放行，XML46687 放行', () => {
   for (const format of BLOCKING_FORMATS) {
-    it(`${format}：每个带样式的单元格报一条 unsupported-output，路径落在 cells[i].style`, () => {
-      const problems = problemsAt(g8IrDoc([g8TwoColumnTable({ columns: null })]), format, '.style')
-      // 两个数据单元格带边框样式（p24 示例与 dotted）；表头单元格没有样式。
-      expect(problems.map(problem => problem.path)).toEqual([
-        'doc.body[0].children[1].rows[1].cells[0].style',
-        'doc.body[0].children[1].rows[1].cells[1].style',
+    it(`${format}：每个带未支持样式字段的单元格报 unsupported-output，路径落在 cells[i].style.<field>`, () => {
+      const problems = getOutputSupportProblems(g8IrDoc([g8TwoColumnTable({ columns: null })]), format)
+        .filter(problem => problem.path.includes('.style.'))
+      // 第 1 格为 G8_P24_STYLE（borderLeft/borderLeftStyle/borderTop/borderTopStyle/borderRightStyle/borderBottom/borderBottomStyle）
+      // 第 2 格为 G8_DOTTED_STYLE（4 边 width + style 共 8 个字段）
+      expect(problems.filter(problem => problem.nodeId === 'g8-tbl-2col.r1c0').map(problem => problem.path)).toEqual([
+        'doc.body[0].children[1].rows[1].cells[0].style.borderLeft',
+        'doc.body[0].children[1].rows[1].cells[0].style.borderLeftStyle',
+        'doc.body[0].children[1].rows[1].cells[0].style.borderTop',
+        'doc.body[0].children[1].rows[1].cells[0].style.borderTopStyle',
+        'doc.body[0].children[1].rows[1].cells[0].style.borderRightStyle',
+        'doc.body[0].children[1].rows[1].cells[0].style.borderBottom',
+        'doc.body[0].children[1].rows[1].cells[0].style.borderBottomStyle',
       ])
-      expect(problems.map(problem => problem.nodeId)).toEqual(['g8-tbl-2col.r1c0', 'g8-tbl-2col.r1c1'])
+      expect(problems.filter(problem => problem.nodeId === 'g8-tbl-2col.r1c1').map(problem => problem.path)).toEqual([
+        'doc.body[0].children[1].rows[1].cells[1].style.borderTop',
+        'doc.body[0].children[1].rows[1].cells[1].style.borderTopStyle',
+        'doc.body[0].children[1].rows[1].cells[1].style.borderRight',
+        'doc.body[0].children[1].rows[1].cells[1].style.borderRightStyle',
+        'doc.body[0].children[1].rows[1].cells[1].style.borderBottom',
+        'doc.body[0].children[1].rows[1].cells[1].style.borderBottomStyle',
+        'doc.body[0].children[1].rows[1].cells[1].style.borderLeft',
+        'doc.body[0].children[1].rows[1].cells[1].style.borderLeftStyle',
+      ])
       for (const problem of problems) {
         expect(problem.code).toBe('unsupported-output')
         expect(problem.message).toContain(format)
@@ -108,16 +124,21 @@ describe('[M-6.3.3.1-01] 输出边界：单元格 style（含 border*Style）在
     })
 
     it(`${format}：去掉单元格样式后不再有 .style 问题`, () => {
-      expect(problemsAt(withoutCellStyles(g8IrDoc([g8TwoColumnTable({ columns: null })])), format, '.style')).toEqual([])
+      const problems = getOutputSupportProblems(withoutCellStyles(g8IrDoc([g8TwoColumnTable({ columns: null })])), format)
+        .filter(problem => problem.path.includes('.style'))
+      expect(problems).toEqual([])
     })
   }
 
-  it('仅有一个边框样式字段的单元格同样被阻断（不会因为样式对象“只有新字段”而漏过）', () => {
+  it('仅有一个边框样式字段的单元格同样被阻断（不会因为样式对象“只有新字段”而漏过）；合法对齐字段共存时仅报未支持字段', () => {
     const table = g8LegacyTable()
-    table.rows[1]!.cells[0]!.style = { borderLeftStyle: 'none' }
+    table.rows[1]!.cells[0]!.style = { textAlign: 'right', verticalAlign: 'bottom', borderLeftStyle: 'none' }
     const doc = g8IrDoc([table])
     for (const format of BLOCKING_FORMATS) {
-      expect(problemsAt(doc, format, '.style').map(problem => problem.nodeId), format).toEqual(['g8-tbl-legacy.r1c0'])
+      const problems = getOutputSupportProblems(doc, format)
+      expect(problems.map(problem => ({ nodeId: problem.nodeId, path: problem.path })), format).toEqual([
+        { nodeId: 'g8-tbl-legacy.r1c0', path: 'doc.body[0].children[1].rows[1].cells[0].style.borderLeftStyle' },
+      ])
     }
     expect(problemsAt(doc, 'XML46687', '.style')).toEqual([])
   })
@@ -175,7 +196,7 @@ describe('[M-6.1-03][M-6.3.3.1-01] 渲染入口：阻断发生在渲染之前，
     } catch (error) {
       const problems = (error as UnsupportedOutputError).problems
       expect(problems.some(problem => problem.path.endsWith('.columns'))).toBe(true)
-      expect(problems.some(problem => problem.path.endsWith('.style'))).toBe(true)
+      expect(problems.some(problem => problem.path.includes('.style.'))).toBe(true)
     }
   })
 
@@ -192,10 +213,12 @@ describe('[M-6.1-03][M-6.3.3.1-01] 来自生产 PM 文档的路径一致', () =>
     const { doc } = pmToIr(g8PmDoc())
     for (const format of BLOCKING_FORMATS) {
       expect(problemsAt(doc, format, '.columns').map(problem => problem.nodeId), format).toEqual(['g8-tbl-2col', 'g8-tbl-merged'])
-      expect(problemsAt(doc, format, '.style').length, format).toBe(2)
+      const styleProblems = getOutputSupportProblems(doc, format).filter(problem => problem.path.includes('.style.'))
+      expect([...new Set(styleProblems.map(problem => problem.nodeId))], format).toEqual(['g8-tbl-2col.r1c0', 'g8-tbl-2col.r1c1'])
+      expect(styleProblems.length, format).toBe(15)
     }
     expect(problemsAt(doc, 'XML46687', '.columns')).toEqual([])
-    expect(problemsAt(doc, 'XML46687', '.style')).toEqual([])
+    expect(getOutputSupportProblems(doc, 'XML46687').filter(problem => problem.path.includes('.style'))).toEqual([])
     expect(tableOf(doc, 'g8-tbl-2col').columns).toBeDefined()
   })
 

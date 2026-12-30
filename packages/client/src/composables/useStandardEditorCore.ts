@@ -31,6 +31,10 @@ import {
   type ExpandLandscapeTableDetail,
 } from '@/utils/landscapeTable'
 import {
+  getTableCellAlignmentState,
+  type TableCellAlignmentState,
+} from '@/utils/tableCellAlignment'
+import {
   applyImageTarget,
   captureImageTarget,
   handleEmptyImageClick,
@@ -71,6 +75,7 @@ export interface StandardEditorCore {
   canMergeCells: ComputedRef<boolean>
   canSplitCell: ComputedRef<boolean>
   canDeleteTableFootnoteRef: ComputedRef<boolean>
+  cellAlignmentState: ComputedRef<TableCellAlignmentState>
   hasContextRow: ComputedRef<boolean>
   hasContextShelf: ComputedRef<boolean>
   showMathDialog: Ref<boolean>
@@ -533,6 +538,13 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     return Boolean(editor.value?.can().deleteSelectedTableFootnoteRef())
   })
 
+  const cellAlignmentState = computed<TableCellAlignmentState>(() => {
+    void docRevision.value
+    const ed = editor.value
+    if (!ed) return { enabled: false, textAlign: null, verticalAlign: null }
+    return getTableCellAlignmentState(ed.state, ed.isEditable && !isUnavailable())
+  })
+
   const showMathDialog = ref(false)
   const mathDialogLatex = ref('')
   const mathDialogRequest = ref<InlineFormulaRequest | BlockFormulaRequest | null>(null)
@@ -778,6 +790,34 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
         break
       case 'splitCell':
         chain.splitCell().run()
+        break
+      case 'alignTextLeft':
+        editor.value.commands.toggleCellTextAlign('left')
+        editor.value.view.focus()
+        break
+      case 'alignTextCenter':
+        editor.value.commands.toggleCellTextAlign('center')
+        editor.value.view.focus()
+        break
+      case 'alignTextRight':
+        editor.value.commands.toggleCellTextAlign('right')
+        editor.value.view.focus()
+        break
+      case 'alignTextJustify':
+        editor.value.commands.toggleCellTextAlign('justify')
+        editor.value.view.focus()
+        break
+      case 'alignVerticalTop':
+        editor.value.commands.toggleCellVerticalAlign('top')
+        editor.value.view.focus()
+        break
+      case 'alignVerticalMiddle':
+        editor.value.commands.toggleCellVerticalAlign('middle')
+        editor.value.view.focus()
+        break
+      case 'alignVerticalBottom':
+        editor.value.commands.toggleCellVerticalAlign('bottom')
+        editor.value.view.focus()
         break
       case 'deleteTable':
         if (!chain.deleteTable().run()) ElMessage.warning('请将光标置于表格内或选中整张表格')
@@ -1413,6 +1453,7 @@ export function useStandardEditorCore(options: StandardEditorCoreOptions = {}): 
     canMergeCells,
     canSplitCell,
     canDeleteTableFootnoteRef,
+    cellAlignmentState,
     hasContextRow,
     hasContextShelf,
     showMathDialog,

@@ -1,4 +1,5 @@
 import { tableColumnWidthIssues } from './docx/body/tableColumnWidths'
+import { CELL_TEXT_ALIGNS, CELL_VERTICAL_ALIGNS } from '../ir/tableColumns'
 import type { IRTable } from '../ir/types'
 import type { IRDoc } from '../ir/types'
 import { resolve, termTailOrderProblemMessage, unsupportedContentProblemMessage } from '../ir/resolve'
@@ -57,6 +58,10 @@ export interface FormatCapabilities {
   readonly crossRefRunProjectionCheck: boolean
   /** 是否将 Resolver 产生的脚注错误（dangling/unreferenced/invalid-footnote）阻断为不支持输出。 */
   readonly footnoteResolverCheck: boolean
+  /** 单元格 style.textAlign 允许值集合；为 null 时不在此处校验枚举。 */
+  readonly cellTextAligns: ReadonlySet<string> | null
+  /** 单元格 style.verticalAlign 允许值集合；为 null 时不在此处校验枚举。 */
+  readonly cellVerticalAligns: ReadonlySet<string> | null
 }
 
 /** Shared field contract of every format. New authoring fields must not vanish silently. */
@@ -128,7 +133,8 @@ const APPENDIX_PRINT_FIELDS = ['orientation'] as const
 // - inline.image / inlineImage（M-8.3-02，G3）：段落内行内图（含表格单元格、列项、注、示例内的段落），HTML/PDF 与 DOCX 排版输出。
 const PRINT_EXTRA_FIELDS: Readonly<Record<string, readonly string[]>> = {
   meta: PRINT_META_FIELDS,
-  cell: ['columnWidths'],
+  cell: ['columnWidths', 'style'],
+  cellStyle: ['textAlign', 'verticalAlign'],
   appendix: APPENDIX_PRINT_FIELDS,
   termEntry: ['subjectField'],
   front: ['introductionClauses'],
@@ -168,6 +174,8 @@ const XML46687_ALL_PLAIN_KIND_SHAPES: ReadonlySet<string> = new Set(['mark', ...
 const PRINT_INLINE_FORMULA_MARKS: ReadonlySet<string> = new Set(['bold', 'italic'])
 const PRINT_INLINE_IMAGE_SIZES: ReadonlySet<string> = new Set(['S', 'M', 'L'])
 const PRINT_FIGURE_MEASURE_UNITS: ReadonlySet<string> = new Set(['px', 'mm', 'cm', 'in', 'pt'])
+const PRINT_CELL_TEXT_ALIGNS: ReadonlySet<string> = new Set(CELL_TEXT_ALIGNS)
+const PRINT_CELL_VERTICAL_ALIGNS: ReadonlySet<string> = new Set(CELL_VERTICAL_ALIGNS)
 
 const PRINT_BASE_CAPABILITIES: Omit<FormatCapabilities, 'allowSimultaneousSubSup' | 'termTailOrder'> = {
   fields: PRINT_FIELDS,
@@ -184,6 +192,8 @@ const PRINT_BASE_CAPABILITIES: Omit<FormatCapabilities, 'allowSimultaneousSubSup
   figureMeasureUnits: PRINT_FIGURE_MEASURE_UNITS,
   crossRefRunProjectionCheck: true,
   footnoteResolverCheck: false,
+  cellTextAligns: PRINT_CELL_TEXT_ALIGNS,
+  cellVerticalAligns: PRINT_CELL_VERTICAL_ALIGNS,
 }
 
 export const CAPABILITIES: Readonly<Record<OutputBoundaryFormat, FormatCapabilities>> = {
@@ -214,6 +224,8 @@ export const CAPABILITIES: Readonly<Record<OutputBoundaryFormat, FormatCapabilit
     figureMeasureUnits: null,
     crossRefRunProjectionCheck: false,
     footnoteResolverCheck: true,
+    cellTextAligns: null,
+    cellVerticalAligns: null,
   },
 }
 
@@ -367,11 +379,18 @@ export function getOutputSupportProblems(doc: IRDoc, format: OutputBoundaryForma
         if (typeof measure.value !== 'number' || !Number.isFinite(measure.value) || measure.value <= 0 ||
           typeof measure.unit !== 'string' || !capabilities.figureMeasureUnits.has(measure.unit)) report(key)
       }
+      if (kind === 'cellStyle' && key === 'textAlign' && capabilities.cellTextAligns && present(child)) {
+        if (typeof child !== 'string' || !capabilities.cellTextAligns.has(child)) { report(key); continue }
+      }
+      if (kind === 'cellStyle' && key === 'verticalAlign' && capabilities.cellVerticalAligns && present(child)) {
+        if (typeof child !== 'string' || !capabilities.cellVerticalAligns.has(child)) { report(key); continue }
+      }
       if (key === 'unsupportedContent') continue
       if (key === 'tailOrder') continue
       const defaultShape = key === 'meta' ? 'meta' : key === 'front' ? 'front'
         : key === 'marks' ? 'mark' : key === 'footnote' || key === 'footnotes' ? 'footnote'
         : key === 'rows' ? 'row' : key === 'cells' ? 'cell' : key === 'items' ? (kind === 'defList' ? 'where' : 'item')
+        : key === 'style' && kind === 'cell' ? 'cellStyle'
         : key === 'whereList' ? 'where' : key === 'unmappedFootnotes' ? 'unmappedFootnote'
         : key === 'formula' && shape === 'inline' ? 'inlineFormula'
         : (key === 'imageWidth' || key === 'imageHeight') && kind === 'figure' ? 'measure'

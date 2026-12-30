@@ -4,7 +4,7 @@ import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
 import { TableRow } from '@tiptap/extension-table-row'
 import katex from 'katex'
-import { isCellBorderStyle, formulaLatexWithMarks } from '@ses/shared'
+import { isCellBorderStyle, isCellTextAlign, isCellVerticalAlign, formulaLatexWithMarks } from '@ses/shared'
 import { dispatchInlineFormulaRequest } from '../plugins/inlineFormulaEditing'
 
 function safeExternalHref(value: unknown): string | null {
@@ -636,9 +636,6 @@ export function cellBorderCss(attrs: Record<string, unknown>): string {
   return declarations.join('; ')
 }
 
-const VALID_VERTICAL_ALIGNS = new Set(['top', 'middle', 'bottom'])
-const VALID_TEXT_ALIGNS = new Set(['left', 'center', 'right', 'justify'])
-
 function renderCell(node: { attrs: Record<string, unknown> }, tag: 'td' | 'th', HTMLAttributes: Record<string, unknown>): DOMOutputSpec {
   const attributes = { ...HTMLAttributes }
   delete attributes.unit
@@ -646,10 +643,10 @@ function renderCell(node: { attrs: Record<string, unknown> }, tag: 'td' | 'th', 
   if (typeof attributes.style === 'string' && attributes.style.trim()) styleParts.push(attributes.style.trim())
   const borderCss = cellBorderCss(node.attrs)
   if (borderCss) styleParts.push(borderCss)
-  if (typeof node.attrs.verticalAlign === 'string' && VALID_VERTICAL_ALIGNS.has(node.attrs.verticalAlign)) {
+  if (isCellVerticalAlign(node.attrs.verticalAlign)) {
     styleParts.push(`vertical-align: ${node.attrs.verticalAlign}`)
   }
-  if (typeof node.attrs.textAlign === 'string' && VALID_TEXT_ALIGNS.has(node.attrs.textAlign)) {
+  if (isCellTextAlign(node.attrs.textAlign)) {
     styleParts.push(`text-align: ${node.attrs.textAlign}`)
   }
   if (styleParts.length > 0) attributes.style = styleParts.join('; ')

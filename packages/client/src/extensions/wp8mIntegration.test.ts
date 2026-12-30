@@ -370,8 +370,21 @@ describe('[M-Z] 输出边界：全要素文档的 getOutputSupportProblems 与�
     '- resources',
   ]
   const G8_BLOCKED = [
-    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style',
+    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderBottom',
+    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderBottomStyle',
+    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderLeft',
+    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderLeftStyle',
+    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderRightStyle',
+    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderTop',
+    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderTopStyle',
+    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderBottom',
+    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderBottomStyle',
+    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderLeft',
+    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderLeftStyle',
+    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderRight',
+    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderRightStyle',
+    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderTop',
+    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderTopStyle',
     'g8-tbl-2col body[8].children[1].columns',
     'g8-tbl-merged body[8].children[2].columns',
   ]

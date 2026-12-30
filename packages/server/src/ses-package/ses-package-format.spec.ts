@@ -443,4 +443,76 @@ describe('SES package format', () => {
       legacy.versions[0],
     );
   });
+
+  it('preserves tableHeader and tableCell textAlign and verticalAlign across build and parse', () => {
+    const content = structuredClone(canonical(sampleDocument()));
+    const alignments = new Map<
+      string,
+      { textAlign: string | null; verticalAlign: string | null }
+    >([
+      ['tbl-1-r1c1', { textAlign: 'center', verticalAlign: 'middle' }],
+      ['tbl-1-r1c2', { textAlign: 'right', verticalAlign: 'bottom' }],
+      ['tbl-1-r2c1', { textAlign: 'justify', verticalAlign: 'top' }],
+      ['tbl-1-r2c2', { textAlign: 'left', verticalAlign: null }],
+    ]);
+    const applyAlign = (value: unknown): void => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+      const node = value as Record<string, unknown>;
+      const attrs = node.attrs as Record<string, unknown> | undefined;
+      if (
+        (node.type === 'tableHeader' || node.type === 'tableCell') &&
+        attrs &&
+        typeof attrs.nodeId === 'string' &&
+        alignments.has(attrs.nodeId)
+      ) {
+        Object.assign(attrs, alignments.get(attrs.nodeId));
+      }
+      if (Array.isArray(node.content)) node.content.forEach(applyAlign);
+    };
+    applyAlign(content);
+
+    const document = {
+      uid: DOCUMENT_UID,
+      title: '测试标准',
+      meta: { titleCn: '测试标准' },
+      stage: 'working_draft',
+      content,
+      createdAt: new Date('2026-10-01T09:30:00.000Z'),
+      updatedAt: new Date('2026-10-30T07:59:00.000Z'),
+    } as unknown as DocumentEntity;
+
+    const pkg = buildSesPackage(
+      document,
+      [],
+      new Date('2026-10-30T08:00:00.000Z'),
+      'latest',
+    );
+    const parsed = parseSesPackage(JSON.stringify(pkg));
+
+    const found = new Map<
+      string,
+      { textAlign: unknown; verticalAlign: unknown }
+    >();
+    const collect = (value: unknown): void => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+      const node = value as Record<string, unknown>;
+      const attrs = node.attrs as Record<string, unknown> | undefined;
+      if (
+        (node.type === 'tableHeader' || node.type === 'tableCell') &&
+        attrs &&
+        typeof attrs.nodeId === 'string'
+      ) {
+        found.set(attrs.nodeId, {
+          textAlign: attrs.textAlign ?? null,
+          verticalAlign: attrs.verticalAlign ?? null,
+        });
+      }
+      if (Array.isArray(node.content)) node.content.forEach(collect);
+    };
+    collect(parsed.document.content);
+
+    for (const [id, expected] of alignments) {
+      expect(found.get(id)).toEqual(expected);
+    }
+  });
 });

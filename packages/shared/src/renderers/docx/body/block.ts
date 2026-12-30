@@ -12,7 +12,7 @@ import { ABSTRACT_NUM_ID, listAbstractNumId, RPR_SONG } from '../numbering'
 import { emitParagraph, formulaSink, warn, type RenderContext } from './context'
 import { plainRun, renderInlines, renderRun, superscriptRun, tabRun } from './inline'
 import { renderFigureImage } from './figure'
-import { renderTableGrid, separateAdjacentTables, type TableGridRenderOptions } from './table'
+import { mapCellTextAlignToDocxJc, renderTableGrid, separateAdjacentTables, type TableGridRenderOptions } from './table'
 import { resolveTableColumnWidths, TABLE_CELL_SIDE_MARGIN_TWIPS } from './tableColumnWidths'
 import type { TableFlowBudget } from './pageFlow'
 import { indentedWidthMm, listContentWidthMm } from './listWidth'
@@ -314,6 +314,7 @@ function tableGridContent(
       const cellWidthTwips = columnLayout.cellWidths.get(cell.id) ?? (columnLayout.pageWidthTwips / Math.max(1, columnLayout.widths.length))
       const cellMaxWidthMm = Math.max(5, ((cellWidthTwips - 2 * TABLE_CELL_SIDE_MARGIN_TWIPS) * 25.4) / 1440)
       const imageOnly = isImageOnlyCell(cell)
+      const explicitJc = mapCellTextAlignToDocxJc(cell.style?.textAlign)
       const cellBctx: BlockCtx = { ...tableBctx, maxWidthMm: cellMaxWidthMm, mixedTableCell: !imageOnly }
       return separateAdjacentTables(cell.content.map((block) => {
         if (block.kind !== 'paragraph') return renderBlock(ctx, block, cellBctx)
@@ -321,7 +322,10 @@ function tableGridContent(
         const content = meta.header ? block.content.map(run => ({
           ...run, marks: run.marks?.filter(mark => mark.type !== 'bold'),
         })) : block.content
-        return emitParagraph(ctx, imageOnly ? 'SesTableCenter' : styleId, { runsXml: renderInlines(content, ctx.labels, formulaSink(ctx, block.id, cellMaxWidthMm, imageOnly, !imageOnly)) })
+        return emitParagraph(ctx, imageOnly ? 'SesTableCenter' : styleId, {
+          runsXml: renderInlines(content, ctx.labels, formulaSink(ctx, block.id, cellMaxWidthMm, imageOnly, !imageOnly)),
+          ...(explicitJc ? { jc: explicitJc } : {}),
+        })
       }).join(''))
     },
   }
