@@ -459,7 +459,9 @@ export async function mountShell(): Promise<void> {
     open.disabled = !urlInput.value || !serverChannel() || !app.getHostCapabilities()?.openLinks
     previewButton.hidden = !currentView || !serverChannel() || !!editorPort
     previewButton.textContent = state.mode === 'preview' ? '刷新预览' : '查看只读预览'
-    previewButton.disabled = nextButton.disabled = retry.disabled = busy
+    // 鼠标按下时 iframe 获得焦点会触发预览刷新。此时禁用重试会吞掉随后的 click。
+    // 重试会切换 attempt，旧预览请求返回时已失效。
+    previewButton.disabled = nextButton.disabled = busy
     retry.hidden = state.mode !== 'preview' || !currentView || !embedTarget(currentView)
   }
 

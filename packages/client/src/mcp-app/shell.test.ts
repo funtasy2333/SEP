@@ -441,6 +441,32 @@ describe('授权内嵌工作台', () => {
     expect(instruction.value).toBe('改成应')
   })
 
+  it('keeps retry clickable while focus refreshes the preview and ignores the late response', async () => {
+    await mountShell()
+    await flush()
+    host.readServerResource.mockImplementationOnce(({ uri }) => ({
+      contents: [{ uri, text: JSON.stringify({ ...current, blocks: [{ text: '预览正文', nodeId: 'p1' }] }) }],
+    }))
+    await vi.advanceTimersByTimeAsync(5000)
+    let finish!: () => void
+    host.readServerResource.mockImplementationOnce(({ uri }) => new Promise(resolve => {
+      finish = () => resolve({ contents: [{ uri, text: JSON.stringify({ ...current, uid: 'stale' }) }] })
+    }))
+    const retry = button('retry-editor')
+    retry.dispatchEvent(new MouseEvent('mousedown'))
+    window.dispatchEvent(new Event('focus'))
+    expect(button('preview').disabled).toBe(true)
+    expect(retry.disabled).toBe(false)
+    retry.click()
+    await flush()
+    const newFrame = frame()
+    expect(newFrame).not.toBeNull()
+    finish()
+    await flush()
+    expect(frame()).toBe(newFrame)
+    expect(button('retry-editor').hidden).toBe(true)
+  })
+
   it('checks only visible preview versions after sending and stops polling after one minute', async () => {
     host.capabilities.message = { text: {} }
     host.sendMessage.mockResolvedValue({})
