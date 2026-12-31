@@ -2,7 +2,8 @@ import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { TLSSocket } from 'node:tls';
-import type { RequestHandler } from 'express';
+import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
+import type { RequestHandler, Response } from 'express';
 import { isLoopbackAddress } from '../mcp/mcp-access';
 
 type Role = 'reader' | 'editor';
@@ -48,6 +49,13 @@ export function loadLanAccess(env: NodeJS.ProcessEnv) {
 
 export type LanAccess = ReturnType<typeof loadLanAccess>;
 
+/** 只从当前请求的授权结果取值，未明确授予写权限时禁止读操作回写。 */
+export const CanWriteDocuments = createParamDecorator(
+  (_data: unknown, context: ExecutionContext): boolean =>
+    context.switchToHttp().getResponse<Response>().locals.canWriteDocuments ===
+    true,
+);
+
 /** 两个端口共用，先于正文解析、静态资源和 SSE。只信任实际套接字。 */
 export function accessMiddleware(lan?: LanAccess): RequestHandler {
   return (req, res, next) => {
@@ -58,6 +66,7 @@ export function accessMiddleware(lan?: LanAccess): RequestHandler {
     if (!lan) {
       if (!isLoopbackAddress(socket.remoteAddress))
         return deny('只接受来自本机的连接');
+      res.locals.canWriteDocuments = true;
       return next();
     }
     res.setHeader('Cache-Control', 'private, no-store');
@@ -77,7 +86,9 @@ export function accessMiddleware(lan?: LanAccess): RequestHandler {
       return deny();
 
     const read = method === 'GET' || method === 'HEAD';
-    if (!read && role !== 'editor') return deny();
+    const canWrite = role === 'editor';
+    if (!read && !canWrite) return deny();
+    res.locals.canWriteDocuments = canWrite;
     // 仅向共享客户端开放文档工作流。系统管理、MCP 和新 API 默认关闭。
     if (/^\/api\/(documents|templates|versions|convert)(?:\/|$)/i.test(path))
       return next();

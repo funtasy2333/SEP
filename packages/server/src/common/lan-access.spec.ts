@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { chapter, doc, foreword, para } from '../test-support/sample-documents';
 import { createTestApp, type TestApp } from '../test-support/test-app';
 import { loadLanAccess } from './lan-access';
 
@@ -158,6 +159,52 @@ describe('共享模式', () => {
       }
       expect(await status('reader', path, 'DELETE')).toBe(403);
     });
+
+    it.each(['outline', 'nodes/ch-1', 'containers/foreword'])(
+      '读取 %s 时仅编辑者可以持久化节点 ID 修复',
+      async (route) => {
+        const content = {
+          ...doc(
+            foreword('fw', para('intro', '前言')),
+            chapter(
+              'ch-1',
+              '范围',
+              para(null, '甲'),
+              para('dup', '乙'),
+              para('dup', '丙'),
+            ),
+          ),
+        };
+        const { id, revision } = await t.documents.create({
+          title: '结构读取',
+          meta: { titleCn: '结构读取', standardType: 'group' },
+          content,
+        });
+        const path = docs + '/' + id + '/' + route;
+        const changed = jest.fn();
+        const subscription = t.events.events(id).subscribe(changed);
+        try {
+          for (const method of ['GET', 'HEAD']) {
+            expect(await status('reader', path, method)).toBe(200);
+            const stored = await t.documents.findOne(id);
+            expect(stored.revision).toBe(revision);
+            expect(stored.content).toEqual(content);
+            expect(changed).not.toHaveBeenCalled();
+          }
+          expect(await status('editor', path)).toBe(200);
+          expect((await t.documents.findOne(id)).revision).toBe(revision + 1);
+          expect(changed).toHaveBeenCalledTimes(1);
+          expect(changed).toHaveBeenCalledWith(
+            expect.objectContaining({
+              source: 'system',
+              revision: revision + 1,
+            }),
+          );
+        } finally {
+          subscription.unsubscribe();
+        }
+      },
+    );
 
     it('共享证书不授权跨站请求、系统管理和 MCP', async () => {
       expect(
