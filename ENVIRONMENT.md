@@ -192,7 +192,70 @@ macOS 启动脚本以及手动执行的 `npm`、`pnpm` 命令沿用各自已有�
 
 文件位置均相对于 SES 目录。关闭启动脚本窗口后，后台服务仍会运行；使用对应的退出脚本停止服务，文档数据会保留。端口 `3000`、`5173` 被其他程序占用时，请先停止占用程序。
 
-后端默认只监听本机 `127.0.0.1`。需要从局域网访问时，可设置 `SES_LISTEN_HOST`（例如 `0.0.0.0`）；REST 接口没有鉴权，此时局域网设备可以读写文档。服务端还会检查请求的 Host 头（防 DNS 重绑定），只接受 `localhost`、`127.0.0.1`、`[::1]`；用局域网地址访问时，请用 `SES_ALLOWED_HOSTS`（逗号分隔，如 `192.168.1.20,my-pc.local:3000`）加入访问地址，`SES_LISTEN_HOST` 设为具体地址时会自动放行该地址。配置方式及 MCP 接入见 [本地接入 MCP](docs/wp9-mcp-local-setup.md)。
+默认使用回环 HTTP，信任同一台机器上的进程。请勿通过反向代理、端口转发或隧道把外部流量转给回环服务。Vite 开发服务仅供本机使用。单机桌面启动器和 MCP 请继续使用回环模式。详见 [本地接入 MCP](docs/wp9-mcp-local-setup.md)。
+
+### 局域网访问
+
+将 `SES_LISTEN_HOST` 设为局域网 IP 或其他非回环地址时，SES 在启动时强制启用双向 HTTPS（mTLS）。后端的 `PORT`（默认 `3000`）和构建版编辑器的 `5173` 使用相同的证书与权限配置。配置缺失或无效时，服务拒绝启动。
+
+1. 准备服务端证书及私钥，以及签发客户端证书的 CA 证书。服务端证书的使用者可选名称（SAN）应包含浏览器将要访问的 DNS 名称或 IP 地址。为每位使用者分别签发客户端证书，以便独立撤销授权。私钥须保存在有访问权限限制的目录中，避开仓库和前端静态目录。
+2. 从每位使用者的客户端叶证书读取 SHA-256 指纹，例如运行 `openssl x509 -in client.pem -noout -fingerprint -sha256`，将输出中等号后面的指纹填入角色列表。多个指纹用逗号分隔，十六进制字母大小写均可，冒号可保留。至少为一个角色配置指纹，每个指纹只能出现一次。SES 先验证客户端证书的 CA 信任链，再按叶证书指纹授权。
+3. 在 SES 根目录的 `.env` 中设置以下变量，或在启动服务的终端中设置同名环境变量。把示例地址、证书绝对路径和指纹替换为实际值。
+
+   ```dotenv
+   SES_LISTEN_HOST=192.168.1.20
+   SES_ALLOWED_HOSTS=ses-pc.local
+   PORT=3000
+   SES_LAN_SERVER_CERT=/srv/ses-tls/server.pem
+   SES_LAN_SERVER_KEY=/srv/ses-tls/server-key.pem
+   SES_LAN_CLIENT_CA=/srv/ses-tls/client-ca.pem
+   SES_LAN_READERS=1111111111111111111111111111111111111111111111111111111111111111
+   SES_LAN_EDITORS=2222222222222222222222222222222222222222222222222222222222222222
+   ```
+
+   三个 `SES_LAN_*` 证书路径都须指向可读的 PEM 文件，并使用绝对路径（Windows 示例 `C:\SES-TLS\server.pem`）。`SES_ALLOWED_HOSTS` 用逗号分隔浏览器使用的主机名或 IP，可带端口。监听地址是具体、非通配地址时会自动加入 Host 允许列表。如果同一主机名用于两个端口，可以像示例一样省略端口。
+
+4. 停止旧实例，按下文手动启动构建后的服务。客户端将签发服务端证书的 CA 导入系统或浏览器的受信任证书库，并导入自己的客户端证书及对应私钥（浏览器通常支持 `.p12` 或 `.pfx`）。访问 `https://ses-pc.local:5173/` 或 `https://ses-pc.local:3000/`，并在浏览器提示时选用自己的证书。编辑器和 API 通过同一个 HTTPS 来源通信。示例主机名应解析到 SES 主机，并与服务端证书匹配。
+
+| 角色 | 可访问的数据 |
+| ---- | ----------- |
+| `SES_LAN_READERS` | 整库只读，共享数据接口仅允许 `GET` 和 `HEAD`，包括 SSE 变更订阅 |
+| `SES_LAN_EDITORS` | 整库读写，覆盖以上共享数据接口 |
+
+共享数据接口包括 `/api/documents`、`/api/templates`、`/api/versions` 和 `/api/convert`。两个角色均无法使用系统接口、MCP 或会话票据。局域网模式与本机 HTTP 工具不兼容。
+
+#### 手动启动局域网服务
+
+从源码部署时，在 SES 根目录执行 `pnpm build` 并将 `SES_CLIENT_DIST` 指向已构建的 `packages/client/dist`。例如在 Bash 中运行：
+
+```bash
+pnpm build
+SES_CLIENT_DIST="$PWD/packages/client/dist" pnpm --filter @ses/server start:prod
+```
+
+使用自包含包时，在 SES 根目录执行对应命令。服务以 `packages/server` 为工作目录，以便加载同一份 `.env` 和文档数据库。
+
+```bash
+# macOS arm64
+mkdir -p packages/server
+cd packages/server
+SES_CLIENT_DIST="$PWD/../../.ses-runtime/client" ../../.ses-runtime/node ../../.ses-runtime/server/dist/main.js
+```
+
+```powershell
+# Windows x64
+$sesRoot = (Get-Location).Path
+New-Item -ItemType Directory -Force -Path "$sesRoot\packages\server" | Out-Null
+Set-Location "$sesRoot\packages\server"
+$env:SES_CLIENT_DIST = "$sesRoot\.ses-runtime\client"
+& "$sesRoot\.ses-runtime\node.exe" "$sesRoot\.ses-runtime\server\dist\main.js"
+```
+
+#### 迁移、撤销与回退
+
+- **迁移局域网实例**。先保存或导出未提交的草稿，停止旧实例并备份 `packages/server/data/`。将原来访问局域网 HTTP 地址的书签和集成更新为 HTTPS，并为访问者配置客户端证书。仍需桌面启动器、MCP 或本机 HTTP 工具时，请继续在回环模式使用。
+- **撤销或更换使用者证书**。从角色列表中删除旧证书指纹或换入新指纹，然后重启服务，让新的授权配置作用于后续连接。若已不需要任何局域网访问，可直接切回回环模式。
+- **切回本机模式**。保存草稿并停止局域网服务。从 `.env` 和启动环境中移除非回环的 `SES_LISTEN_HOST` 设置，或将其设为 `127.0.0.1`。清理仅用于局域网的 `SES_LAN_*` 和 `SES_ALLOWED_HOSTS` 项，以及为手动启动设置的 `SES_CLIENT_DIST`，关闭为局域网配置的入站规则。使用原 SES 安装目录重新启动后，在本机访问 HTTP 编辑器和 MCP 地址。切换监听模式无需迁移数据库或降级程序。
 
 ## 7. 应用内升级与退出
 

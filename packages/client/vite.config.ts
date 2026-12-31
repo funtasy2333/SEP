@@ -1,13 +1,26 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type PreviewServer, type ViteDevServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'path'
+
+// 开发和预览代理只能代表本机调用后端。
+function restrictToLocal(server: ViteDevServer | PreviewServer) {
+  server.middlewares.use((req, res, next) => {
+    const ip = req.socket.remoteAddress
+    if (ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') return next()
+    res.writeHead(403).end()
+  })
+}
 
 export default defineConfig({
   plugins: [vue({
     // MathLive 的 <math-field> 是 Web Component（式中符号输入弹窗），不按 Vue 组件解析。
     template: { compilerOptions: { isCustomElement: tag => tag === 'math-field' } },
-  })],
+  }), {
+    name: 'ses-local-development',
+    configureServer: restrictToLocal,
+    configurePreviewServer: restrictToLocal,
+  }],
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
