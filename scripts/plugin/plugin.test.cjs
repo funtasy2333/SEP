@@ -521,6 +521,122 @@ rl.on('close', () => process.exit(0));
   }
 });
 
+test('ses-plugin-mcp: spawns delegated ses-mcp with windowsHide: true in direct and promoted modes', async (t) => {
+  const tmp = makeTempDir('ses-winhide-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const spyScript = path.join(tmp, 'spawn-spy.cjs');
+  fs.writeFileSync(
+    spyScript,
+    `'use strict';
+const fs = require('node:fs');
+const cp = require('node:child_process');
+const orig = cp.spawn;
+cp.spawn = function (command, args, options) {
+  fs.appendFileSync(
+    process.env.SES_TEST_SPAWN_LOG,
+    JSON.stringify({
+      command,
+      args,
+      shell: options?.shell,
+      windowsHide: options?.windowsHide,
+    }) + '\\n',
+  );
+  return orig.call(this, command, args, options);
+};
+`,
+    'utf8',
+  );
+
+  // 1. Direct delegation mode (initial.ok === true)
+  const directSes = makeFakeSes(path.join(tmp, 'direct'), '0.4.2-preview');
+  const directLog = path.join(tmp, 'direct-spawns.jsonl');
+  const directReplies = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--require', spyScript, MCP_BRIDGE_SCRIPT], {
+      env: { ...process.env, SES_HOME: directSes, SES_TEST_SPAWN_LOG: directLog },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let out = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (c) => { out += c; });
+    child.on('error', reject);
+    child.on('close', () => resolve(out.trim().split('\n').map((l) => JSON.parse(l))));
+    const msgs = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-client', version: '1.0' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_documents', arguments: {} } },
+    ];
+    child.stdin.end(msgs.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  });
+  assert.equal(directReplies.length, 2);
+  assert.deepEqual(JSON.parse(directReplies[1].result.content[0].text), { ok: true, from: 'fake-ses' });
+  const directSpawns = fs.readFileSync(directLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(directSpawns.length, 1);
+  assert.equal(directSpawns[0].shell, false);
+  assert.equal(directSpawns[0].windowsHide, true);
+
+  // 2. Promoted delegation mode (initial.ok === false, SES installed before tools/call)
+  const lateParent = path.join(tmp, 'late');
+  const lateSes = path.join(lateParent, 'My SES 安装 [测试]');
+  const promotedLog = path.join(tmp, 'promoted-spawns.jsonl');
+  const promotedReplies = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--require', spyScript, MCP_BRIDGE_SCRIPT], {
+      env: {
+        ...process.env,
+        SES_HOME: lateSes,
+        SES_PLUGIN_CONFIG: path.join(tmp, 'none.json'),
+        SES_TEST_SPAWN_LOG: promotedLog,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('promoted windowsHide test timed out'));
+    }, 5000);
+    const replies = [];
+    let buf = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      buf += chunk;
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        replies.push(msg);
+        if (msg.id === 1) {
+          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+          makeFakeSes(lateParent, '0.4.2-preview');
+          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_documents', arguments: {} } }) + '\n');
+        } else if (msg.id === 2) {
+          child.stdin.end();
+        }
+      }
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      resolve(replies);
+    });
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-client', version: '1.0' } },
+      }) + '\n',
+    );
+  });
+  assert.equal(promotedReplies.length, 2);
+  assert.deepEqual(JSON.parse(promotedReplies[1].result.content[0].text), { ok: true, from: 'fake-ses' });
+  const promotedSpawns = fs.readFileSync(promotedLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(promotedSpawns.length, 1);
+  assert.equal(promotedSpawns[0].shell, false);
+  assert.equal(promotedSpawns[0].windowsHide, true);
+});
+
 test('ses-knowledge: offline concept lookup, external raw dir, and persistent user knowledge across upgrade', () => {
   const tmp = makeTempDir('ses-know-');
   try {

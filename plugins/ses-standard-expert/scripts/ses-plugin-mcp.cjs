@@ -25,6 +25,7 @@ if (initial.ok) {
     cwd: initial.sesHome,
     stdio: 'inherit',
     shell: false,
+    windowsHide: true,
     env: process.env,
   });
   const forward = (sig) => {
@@ -80,6 +81,7 @@ function runFallbackMode(lastDiagnosis) {
       cwd: diag.sesHome,
       stdio: ['pipe', 'pipe', 'inherit'],
       shell: false,
+      windowsHide: true,
       env: process.env,
     });
     delegatedChild.stdin.on('error', () => {
