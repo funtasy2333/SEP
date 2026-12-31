@@ -5,7 +5,7 @@ import {
   type CellVerticalAlign,
 } from '@ses/shared'
 import type { Node as PMNode, ResolvedPos } from '@tiptap/pm/model'
-import { NodeSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
+import { NodeSelection, type EditorState } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 
 export type TableCellAlignAttr = 'textAlign' | 'verticalAlign'
@@ -72,6 +72,8 @@ export function collectSelectedEditableTableCells(state: EditorState): LocatedCe
   }
 
   if (selection instanceof NodeSelection) {
+    // 整选嵌套表时，$from 位于外层单元格内，不能据此向上查找。
+    if (selection.node.type.name === 'stdTable' || selection.node.type.name === 'table') return []
     if (isTableCellNode(selection.node)) {
       push(selection.node, selection.from)
       return cells
@@ -134,68 +136,23 @@ export function getTableCellAlignmentState(state: EditorState, isEditable = true
 }
 
 /**
- * 构建批量设置或清除单元格对齐属性的单一事务。
- * 显式遍历全部选中格而非依赖基准格（避免 prosemirror-tables setCellAttr 在基准格已等于目标值时提前返回 false）。
+ * 检查整个选区，避免基准格已是目标值时漏掉其他格。
+ * 只计算需要修改的位置，供命令执行和 can() 共用。
  */
-export function buildTableCellAlignmentTransaction(
-  state: EditorState,
-  attr: 'textAlign',
-  value: CellTextAlign | null,
-): Transaction | null
-export function buildTableCellAlignmentTransaction(
-  state: EditorState,
-  attr: 'verticalAlign',
-  value: CellVerticalAlign | null,
-): Transaction | null
-export function buildTableCellAlignmentTransaction(
+export function getTableCellAlignmentChange(
   state: EditorState,
   attr: TableCellAlignAttr,
   value: CellTextAlign | CellVerticalAlign | null,
-): Transaction | null
-export function buildTableCellAlignmentTransaction(
-  state: EditorState,
-  attr: TableCellAlignAttr,
-  value: CellTextAlign | CellVerticalAlign | null,
-): Transaction | null {
+  mode: 'set' | 'toggle',
+) {
+  if (mode === 'toggle' && value === null) return null
   if (value !== null && !isValidAlignValue(attr, value)) return null
   const cells = collectSelectedEditableTableCells(state)
-  if (cells.length === 0) return null
-  const tr = state.tr
+  const clear = mode === 'toggle' && cells.every(({ node }) => node.attrs[attr] === value)
+  const target = clear ? null : value
+  const positions: number[] = []
   for (const { node, pos } of cells) {
-    const current = node.attrs[attr] ?? null
-    if (current !== value) {
-      tr.setNodeAttribute(pos, attr, value)
-    }
+    if ((node.attrs[attr] ?? null) !== target) positions.push(pos)
   }
-  return tr.docChanged ? tr : null
-}
-
-/**
- * 构建对齐切换事务（方案 B）：若选区内全部单元格都已显式设为目标值则统一清除为 null，否则统一设为目标值。
- */
-export function buildToggleTableCellAlignmentTransaction(
-  state: EditorState,
-  attr: 'textAlign',
-  value: CellTextAlign,
-): Transaction | null
-export function buildToggleTableCellAlignmentTransaction(
-  state: EditorState,
-  attr: 'verticalAlign',
-  value: CellVerticalAlign,
-): Transaction | null
-export function buildToggleTableCellAlignmentTransaction(
-  state: EditorState,
-  attr: TableCellAlignAttr,
-  value: CellTextAlign | CellVerticalAlign,
-): Transaction | null
-export function buildToggleTableCellAlignmentTransaction(
-  state: EditorState,
-  attr: TableCellAlignAttr,
-  value: CellTextAlign | CellVerticalAlign,
-): Transaction | null {
-  if (!isValidAlignValue(attr, value)) return null
-  const cells = collectSelectedEditableTableCells(state)
-  if (cells.length === 0) return null
-  const allMatch = cells.every(({ node }) => node.attrs[attr] === value)
-  return buildTableCellAlignmentTransaction(state, attr, allMatch ? null : value)
+  return positions.length ? { positions, value: target } : null
 }

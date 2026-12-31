@@ -329,6 +329,48 @@ describe('tableCellAlignment selection and commands', () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
+  it.each(['stdTable', 'table'])('整选嵌套 %s 时不修改外层单元格，进入内表后只修改内格', (type) => {
+    const inner = makeRichTableDoc().content!.find(node => node.type === 'stdTable')!
+    const nested = type === 'stdTable' ? inner : inner.content!.find(node => node.type === 'table')!
+    const { editor } = createEditor({
+      type: 'doc',
+      content: [{
+        type: 'table',
+        content: [{
+          type: 'tableRow',
+          content: [{ type: 'tableCell', attrs: { nodeId: 'outer' }, content: [nested] }],
+        }],
+      }],
+    })
+    const innerPos = findCellByNodeId(editor, 'outer').pos + 1
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, innerPos)))
+    expect(getTableCellAlignmentState(editor.state).enabled).toBe(false)
+    expect(editor.commands.toggleCellTextAlign('right')).toBe(false)
+    selectTextInside(editor, '左格')
+    expect(editor.commands.toggleCellTextAlign('right')).toBe(true)
+    expect(findCellByNodeId(editor, 'c11').attrs.textAlign).toBe('right')
+    expect(findCellByNodeId(editor, 'outer').attrs.textAlign).toBeNull()
+  })
+
+  it('组合命令内的 can() 检查不向共享事务写入对齐步骤', () => {
+    const { editor } = createEditor(makeRichTableDoc())
+    selectCellRange(editor, 'c11', 'c12')
+    const before = editor.state.doc
+    editor.commands.command(({ can, tr }) => {
+      expect(can().setCellTextAlign('right')).toBe(true)
+      expect(can().toggleCellTextAlign('center')).toBe(true)
+      expect(can().setCellVerticalAlign('bottom')).toBe(true)
+      expect(can().toggleCellVerticalAlign('top')).toBe(true)
+      expect(tr.steps).toHaveLength(0)
+      return true
+    })
+    expect(editor.state.doc.eq(before)).toBe(true)
+    expect(editor.chain().setCellTextAlign('right').command(({ can }) =>
+      !can().setCellTextAlign('right') && can().toggleCellTextAlign('right'),
+    ).run()).toBe(true)
+    expect(getTableCellAlignmentState(editor.state).textAlign).toBe('right')
+  })
+
   it('在表题、表注、表脚注、正文、整表选中或只读态下禁用，且兼容无显式对齐属性的旧表格', () => {
     const { editor } = createEditor(makeRichTableDoc())
 

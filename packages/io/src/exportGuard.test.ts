@@ -385,6 +385,22 @@ describe('表格单元格对齐输出边界', () => {
     }
   })
 
+  it('PM 中的非字符串对齐值不能在转换时丢失，即使另一方向合法', () => {
+    const doc = alignedTable(
+      { textAlign: 123, verticalAlign: 'bottom' },
+      { textAlign: 'right', verticalAlign: false },
+    )
+    for (const format of ['html', 'pdf', 'docx', 'xml'] as const) {
+      const failure = checkExportGuard(doc, format)
+      expect(failure?.source, format).toBe('output-boundary')
+      expect(failure?.problems, format).toMatchObject([
+        { nodeId: 'h0', path: expect.stringContaining('textAlign') },
+        { nodeId: 'c0', path: expect.stringContaining('verticalAlign') },
+      ])
+    }
+    expect(checkExportGuard(doc, 'json')).toBeNull()
+  })
+
   it('非法对齐取值在 html / pdf / docx 下被阻断并定位到对应字段路径', () => {
     const doc = alignedTable({ textAlign: 'char' }, { verticalAlign: 'baseline' })
     for (const format of ['html', 'pdf', 'docx'] as const) {
