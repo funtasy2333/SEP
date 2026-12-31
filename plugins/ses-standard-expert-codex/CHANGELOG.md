@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4
+
+- 修复 Windows 宿主后台拉起插件 MCP 桥接（`ses-plugin-mcp.cjs`）时委托启动本地 `ses-mcp.cjs` 缺少 `windowsHide: true` 导致反复弹出终端黑窗的问题（覆盖直接委托与延迟升级委托两条路径）。
+
 ## 1.0.3
 
 - Antigravity 从 `rules/AGENTS.md` 加载专家规则，其他宿主发行包保留根级入口。

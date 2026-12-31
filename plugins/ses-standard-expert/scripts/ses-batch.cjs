@@ -18,7 +18,7 @@ const { locateSes } = require('./ses-locate.cjs');
 
 const DEFAULT_URL = 'http://127.0.0.1:3000/mcp';
 const DEFAULT_INLINE_LIMIT = 16384;
-const CLIENT_INFO = { name: 'ses-batch-cli', version: '1.0.3' };
+const CLIENT_INFO = { name: 'ses-batch-cli', version: '1.0.4' };
 
 const COMMAND_OPTIONS = {
   read: ['read-only', 'out-dir', 'inline-limit'],
