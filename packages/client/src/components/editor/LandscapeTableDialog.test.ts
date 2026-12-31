@@ -642,3 +642,72 @@ it('撤销至初始内容和明确放弃才清理草稿，停止监听后不再�
     expect(drafts).toHaveLength(4)
   } finally { app.unmount() }
 })
+
+it('横页表格弹窗工具栏支持单格与多格水平/垂直对齐、混合态不高亮、一次撤销及应用回主文档后保留设置', async () => {
+  const { CellSelection } = await import('@tiptap/pm/tables')
+  const sourceTable = makeSampleStdTable()
+  const { applied, dialogRef, app } = await mountLandscapeDialog(sourceTable, '表 3')
+  try {
+    const modal = dialogRef.value!.getEditor()!
+    const btn = (testId: string) => document.querySelector<HTMLButtonElement>(`.lt-toolbar [data-testid="${testId}"]`)!
+
+    // 定位前两个单元格
+    const cellPositions: number[] = []
+    modal.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'tableCell' && cellPositions.length < 2) {
+        cellPositions.push(pos)
+      }
+      return true
+    })
+    expect(cellPositions).toHaveLength(2)
+
+    // 单格设置水平右对齐和垂直居下
+    modal.chain().setTextSelection(cellPositions[0]! + 2).run()
+    await settle()
+    expect(btn('table-align-h-right').disabled).toBe(false)
+    btn('table-align-h-right').click()
+    btn('table-align-v-bottom').click()
+    await settle()
+    expect(btn('table-align-h-right').getAttribute('aria-pressed')).toBe('true')
+    expect(btn('table-align-v-bottom').getAttribute('aria-pressed')).toBe('true')
+
+    // 框选混合单元格（右对齐 vs 默认）时水平组不高亮，点击居中统一设置并可一次撤销
+    modal.view.dispatch(modal.state.tr.setSelection(CellSelection.create(modal.state.doc, cellPositions[0]!, cellPositions[1]!)))
+    await settle()
+    expect(btn('table-align-h-right').getAttribute('aria-pressed')).toBe('false')
+    expect(btn('table-align-h-center').getAttribute('aria-pressed')).toBe('false')
+    btn('table-align-h-center').click()
+    await settle()
+    expect(modal.state.doc.nodeAt(cellPositions[0]!)?.attrs.textAlign).toBe('center')
+    expect(modal.state.doc.nodeAt(cellPositions[1]!)?.attrs.textAlign).toBe('center')
+    expect(modal.state.doc.nodeAt(cellPositions[0]!)?.attrs.verticalAlign).toBe('bottom')
+    expect(btn('table-align-h-center').getAttribute('aria-pressed')).toBe('true')
+
+    // 一次撤销恢复前状态
+    modal.commands.undo()
+    await settle()
+    expect(modal.state.doc.nodeAt(cellPositions[0]!)?.attrs.textAlign).toBe('right')
+    expect(modal.state.doc.nodeAt(cellPositions[1]!)?.attrs.textAlign).toBeNull()
+
+    // 应用回主编辑器后保留对齐设置
+    document.querySelector<HTMLButtonElement>('[data-testid="lt-apply-btn"]')!.click()
+    await settle()
+    expect(applied).toHaveLength(1)
+    const mainEditor = new Editor({
+      extensions: createEditorExtensions({ landscapeTablePreview: false }),
+      content: { type: 'doc', content: [sourceTable] },
+    })
+    extraEditors.push(mainEditor)
+    const merged = buildMergedStdTableNode(mainEditor.state.doc.firstChild!, applied[0]!)
+    const mergedCells: Array<Record<string, unknown>> = []
+    merged.descendants((node) => {
+      if (node.type.name === 'tableCell') mergedCells.push({ ...node.attrs })
+      return true
+    })
+    expect(mergedCells[0]).toMatchObject({ textAlign: 'right', verticalAlign: 'bottom' })
+    expect(mergedCells[1]?.textAlign).toBeNull()
+  } finally {
+    app.unmount()
+  }
+})
+

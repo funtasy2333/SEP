@@ -6,6 +6,7 @@ import { assertOutputSupported } from './outputBoundary'
 import { fullWidthFormulaLabel } from './formulaLabel'
 import { sourceWithLabel } from './sourceLabel'
 import { escapeAttr, escapeHtml } from '../utils/escape'
+import { isCellTextAlign, isCellVerticalAlign } from '../ir/tableColumns'
 /**
  * HTML 渲染器（Phase 5.5 / WP4）。
  *
@@ -318,8 +319,14 @@ function renderTableRows(rows: IRTableRow[], section: 'thead' | 'tbody', ctx: Re
       // 表头单元格补 scope 提升可访问性：thead 内为列表头，tbody 内的表头单元格为行表头
       if (isImageOnlyCell(cell)) attrs.push('class="ses-image-only-cell"')
       if (cell.header) attrs.push(`scope="${section === 'thead' ? 'col' : 'row'}"`)
+      const styleDecls: string[] = []
+      if (isCellTextAlign(cell.style?.textAlign)) styleDecls.push(`text-align:${cell.style.textAlign}`)
+      if (isCellVerticalAlign(cell.style?.verticalAlign)) styleDecls.push(`vertical-align:${cell.style.verticalAlign}`)
+      if (styleDecls.length > 0) attrs.push(`style="${styleDecls.join(';')}"`)
       const attrStr = attrs.length > 0 ? ' ' + attrs.join(' ') : ''
-      const content = renderBlocksInline(cell.content, ctx)
+      const content = isMultiBlockContent(cell.content)
+        ? renderBlocksAsBlocks(cell.content, ctx)
+        : renderBlocksInline(cell.content, ctx)
       ctx.push('<' + tag + attrStr + anchorAttr(ctx, cell.id) + '>' + content + '</' + tag + '>')
     }
     ctx.push('</tr>')

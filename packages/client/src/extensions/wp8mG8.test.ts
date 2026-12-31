@@ -541,7 +541,7 @@ describe('[M-6.1-03][M-6.3.3.1-01] 导出链路：HTML/PDF/DOCX 阻断；XML4668
       expect(failure?.source, format).toBe('output-boundary')
       const paths = failure!.problems.map(problem => problem.path ?? '')
       expect(paths.filter(path => path.endsWith('.columns')), format).toHaveLength(3)
-      expect(paths.some(path => /\.cells\[\d+\]\.style$/.test(path)), format).toBe(true)
+      expect(paths.some(path => /\.cells\[\d+\]\.style\./.test(path)), format).toBe(true)
     }
   })
 

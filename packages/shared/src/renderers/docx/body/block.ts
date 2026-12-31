@@ -12,7 +12,7 @@ import { ABSTRACT_NUM_ID, listAbstractNumId, RPR_SONG } from '../numbering'
 import { emitParagraph, formulaSink, warn, type RenderContext } from './context'
 import { plainRun, renderInlines, renderRun, superscriptRun, tabRun } from './inline'
 import { renderFigureImage } from './figure'
-import { renderTableGrid, separateAdjacentTables, type TableGridRenderOptions } from './table'
+import { mapCellTextAlignToDocxJc, renderTableGrid, separateAdjacentTables, type DocxParagraphJc, type TableGridRenderOptions } from './table'
 import { resolveTableColumnWidths, TABLE_CELL_SIDE_MARGIN_TWIPS } from './tableColumnWidths'
 import type { TableFlowBudget } from './pageFlow'
 import { indentedWidthMm, listContentWidthMm } from './listWidth'
@@ -44,6 +44,8 @@ export interface BlockCtx {
   maxWidthMm?: number
   /** 位于非单图表格单元格或表注/表脚注内：无明确 size 的行内图按行高（1.2em）缩放。 */
   mixedTableCell?: boolean
+  /** 所在表格单元格显式指定的水平对齐，向单元格内的列表、注、示例等块级段落透传。 */
+  cellJc?: DocxParagraphJc
 }
 
 function withScope(bctx: BlockCtx, scopeKey: NodeId): BlockCtx {
@@ -123,9 +125,13 @@ function planForList(ctx: RenderContext, list: IRList, depth: number, parent: Pa
 
 function renderListItemRest(ctx: RenderContext, blocks: (IRParagraph | IRList)[], bctx: BlockCtx, depth: number, list: IRList, plan: ListLevelPlan): string {
   let out = ''
+  const jcOpt = bctx.cellJc ? { jc: bctx.cellJc } : {}
   for (const block of blocks) {
     if (block.kind === 'paragraph') {
-      out += emitParagraph(ctx, plan.contStyleId, { runsXml: renderInlines(block.content, ctx.labels, formulaSink(ctx, block.id, listContentWidthMm(list, depth, bctx.maxWidthMm ?? 165), false, bctx.mixedTableCell ?? false)) })
+      out += emitParagraph(ctx, plan.contStyleId, {
+        runsXml: renderInlines(block.content, ctx.labels, formulaSink(ctx, block.id, listContentWidthMm(list, depth, bctx.maxWidthMm ?? 165), false, bctx.mixedTableCell ?? false)),
+        ...jcOpt,
+      })
     } else {
       out += renderListLevel(ctx, block, bctx, depth + 1, { type: list.listType, numId: plan.firstNumPr?.numId })
     }
@@ -135,6 +141,7 @@ function renderListItemRest(ctx: RenderContext, blocks: (IRParagraph | IRList)[]
 
 function renderListLevel(ctx: RenderContext, list: IRList, bctx: BlockCtx, depth: number, parent: ParentListInfo | undefined): string {
   const plan = planForList(ctx, list, depth, parent)
+  const jcOpt = bctx.cellJc ? { jc: bctx.cellJc } : {}
   let out = ''
   list.items.forEach((item: ListItem) => {
     const first = item.content[0]
@@ -147,10 +154,11 @@ function renderListLevel(ctx: RenderContext, list: IRList, bctx: BlockCtx, depth
         indent: plan.firstIndent,
         runsXml: renderInlines((first as IRParagraph).content, ctx.labels, formulaSink(ctx, (first as IRParagraph).id, listContentWidthMm(list, depth, bctx.maxWidthMm ?? 165), false, bctx.mixedTableCell ?? false)),
         numbered,
+        ...jcOpt,
       })
       out += renderListItemRest(ctx, item.content.slice(1), bctx, depth, list, plan)
     } else {
-      out += emitParagraph(ctx, plan.firstStyleId, { numPr: plan.firstNumPr, indent: plan.firstIndent, numbered })
+      out += emitParagraph(ctx, plan.firstStyleId, { numPr: plan.firstNumPr, indent: plan.firstIndent, numbered, ...jcOpt })
       out += renderListItemRest(ctx, item.content, bctx, depth, list, plan)
     }
   })
@@ -170,11 +178,12 @@ function renderList(ctx: RenderContext, list: IRList, bctx: BlockCtx): string {
  */
 function renderDefList(ctx: RenderContext, list: IRDefList, bctx: BlockCtx): string {
   let out = ''
+  const jcOpt = bctx.cellJc ? { jc: bctx.cellJc } : {}
   for (const item of list.items) {
     const sink = formulaSink(ctx, item.id, bctx.maxWidthMm, false, bctx.mixedTableCell ?? false)
     const runs = renderInlines(item.term, ctx.labels, sink) + plainRun('：')
       + renderInlines(item.definition, ctx.labels, sink)
-    out += emitParagraph(ctx, 'SesPara', { runsXml: runs })
+    out += emitParagraph(ctx, 'SesPara', { runsXml: runs, ...jcOpt })
   }
   return out
 }
@@ -199,9 +208,13 @@ function resolveGroupLabel(
 
 function renderContentBlocks(ctx: RenderContext, blocks: IRBlock[], bctx: BlockCtx, contStyleId: string, paragraphMaxWidthMm = bctx.maxWidthMm): string {
   let out = ''
+  const jcOpt = bctx.cellJc ? { jc: bctx.cellJc } : {}
   for (const block of blocks) {
     if (block.kind === 'paragraph') {
-      out += emitParagraph(ctx, contStyleId, { runsXml: renderInlines(block.content, ctx.labels, formulaSink(ctx, block.id, paragraphMaxWidthMm, false, bctx.mixedTableCell ?? false)) })
+      out += emitParagraph(ctx, contStyleId, {
+        runsXml: renderInlines(block.content, ctx.labels, formulaSink(ctx, block.id, paragraphMaxWidthMm, false, bctx.mixedTableCell ?? false)),
+        ...jcOpt,
+      })
     } else {
       out += renderBlock(ctx, block, bctx)
     }
@@ -220,14 +233,15 @@ function renderNote(ctx: RenderContext, note: IRNote, bctx: BlockCtx, inTable = 
   const innerBctx = withScope(bctx, note.id) // §5.7：注内容中的块，作用域 = 该注的 id
   const firstWidthMm = indentedWidthMm(bctx.maxWidthMm ?? 165, isSingle ? 780 : 870)
   const restWidthMm = inTable ? bctx.maxWidthMm : firstWidthMm
+  const jcOpt = bctx.cellJc ? { jc: bctx.cellJc } : {}
 
   const [first, ...rest] = note.content
   if (first && first.kind === 'paragraph') {
-    let out = emitParagraph(ctx, firstStyleId, { numPr: firstNumPr, runsXml: renderInlines(first.content, ctx.labels, formulaSink(ctx, first.id, firstWidthMm, false, bctx.mixedTableCell ?? false)), numbered })
+    let out = emitParagraph(ctx, firstStyleId, { numPr: firstNumPr, runsXml: renderInlines(first.content, ctx.labels, formulaSink(ctx, first.id, firstWidthMm, false, bctx.mixedTableCell ?? false)), numbered, ...jcOpt })
     out += renderContentBlocks(ctx, rest, innerBctx, contStyleId, restWidthMm)
     return out
   }
-  let out = emitParagraph(ctx, firstStyleId, { numPr: firstNumPr, numbered })
+  let out = emitParagraph(ctx, firstStyleId, { numPr: firstNumPr, numbered, ...jcOpt })
   out += renderContentBlocks(ctx, note.content, innerBctx, contStyleId, restWidthMm)
   return out
 }
@@ -236,8 +250,9 @@ function renderExample(ctx: RenderContext, example: IRExample, bctx: BlockCtx): 
   const { isSingle, ordinal } = resolveGroupLabel(ctx, example.id, '示例')
   const firstStyleId = isSingle ? 'SesExLabel' : 'SesExLabelN'
   const firstNumPr = isSingle ? undefined : { numId: ctx.numbering.allocExampleInstance(bctx.scopeKey, ordinal!), ilvl: 0 }
+  const jcOpt = bctx.cellJc ? { jc: bctx.cellJc } : {}
   // 示例标识单独一段、段落内无文字（与注不同：注的首段可以和内容文字同段）
-  let out = emitParagraph(ctx, firstStyleId, { numPr: firstNumPr, numbered: { nodeId: example.id, kind: 'example' } })
+  let out = emitParagraph(ctx, firstStyleId, { numPr: firstNumPr, numbered: { nodeId: example.id, kind: 'example' }, ...jcOpt })
   out += renderContentBlocks(ctx, example.content, withScope(bctx, example.id), 'SesExText')
   return out
 }
@@ -253,7 +268,7 @@ function renderFigure(ctx: RenderContext, figure: IRFigure, bctx: BlockCtx): str
   })
   if (rendered.relatedPart) ctx.relatedParts.push(rendered.relatedPart)
   let out = rendered.xml
-  const noteBctx = { ...withScope(bctx, figure.id), suppressLandscape: true } // 图注与图同节
+  const noteBctx: BlockCtx = { ...withScope(bctx, figure.id), suppressLandscape: true, cellJc: undefined } // 图注与图同节，不继承外层单元格对齐
   for (const note of figure.notes) out += renderNote(ctx, note, noteBctx)
 
   const captionRuns = renderInlines(figure.caption, ctx.labels)
@@ -314,14 +329,23 @@ function tableGridContent(
       const cellWidthTwips = columnLayout.cellWidths.get(cell.id) ?? (columnLayout.pageWidthTwips / Math.max(1, columnLayout.widths.length))
       const cellMaxWidthMm = Math.max(5, ((cellWidthTwips - 2 * TABLE_CELL_SIDE_MARGIN_TWIPS) * 25.4) / 1440)
       const imageOnly = isImageOnlyCell(cell)
-      const cellBctx: BlockCtx = { ...tableBctx, maxWidthMm: cellMaxWidthMm, mixedTableCell: !imageOnly }
+      const explicitJc = mapCellTextAlignToDocxJc(cell.style?.textAlign)
+      const cellBctx: BlockCtx = {
+        ...tableBctx,
+        maxWidthMm: cellMaxWidthMm,
+        mixedTableCell: !imageOnly,
+        ...(explicitJc ? { cellJc: explicitJc } : {}),
+      }
       return separateAdjacentTables(cell.content.map((block) => {
         if (block.kind !== 'paragraph') return renderBlock(ctx, block, cellBctx)
         // 表头统一使用常规字重；源稿导入的直接粗体也要清除，但不能改写编辑器/IR 数据。
         const content = meta.header ? block.content.map(run => ({
           ...run, marks: run.marks?.filter(mark => mark.type !== 'bold'),
         })) : block.content
-        return emitParagraph(ctx, imageOnly ? 'SesTableCenter' : styleId, { runsXml: renderInlines(content, ctx.labels, formulaSink(ctx, block.id, cellMaxWidthMm, imageOnly, !imageOnly)) })
+        return emitParagraph(ctx, imageOnly ? 'SesTableCenter' : styleId, {
+          runsXml: renderInlines(content, ctx.labels, formulaSink(ctx, block.id, cellMaxWidthMm, imageOnly, !imageOnly)),
+          ...(explicitJc ? { jc: explicitJc } : {}),
+        })
       }).join(''))
     },
   }
@@ -361,7 +385,7 @@ function renderSplitTable(ctx: RenderContext, table: IRTable, bctx: BlockCtx, bu
       `${ref} 的末段余量不足以同时容纳最后数据组和表注/表脚注，可能需要人工分页调整`, table.id, label)
   }
   const captionXml = emitTableCaption(ctx, table, bctx, captionRuns)
-  const tableBctx = { ...withScope(bctx, table.id), suppressLandscape: true }
+  const tableBctx: BlockCtx = { ...withScope(bctx, table.id), suppressLandscape: true, cellJc: undefined }
   const headerRowCount = Math.max(0, Math.min(Math.floor(table.headerRowCount), table.rows.length))
   const headerRows = table.rows.slice(0, headerRowCount)
   // paginateTable already groups all header/body rowspan dependencies. Emit that exact
@@ -437,7 +461,7 @@ function renderNaturalTable(ctx: RenderContext, table: IRTable, bctx: BlockCtx, 
       table.id, label)
   }
   const captionXml = emitTableCaption(ctx, table, bctx, renderInlines(table.caption, ctx.labels))
-  const tableBctx = { ...withScope(bctx, table.id), suppressLandscape: true }
+  const tableBctx: BlockCtx = { ...withScope(bctx, table.id), suppressLandscape: true, cellJc: undefined }
   const content = tableGridContent(ctx, table, tableBctx, resolveTableColumnWidths(table))
   const out = captionXml + renderTableGrid(ctx, table, {
     ...content,
@@ -464,7 +488,10 @@ function renderBlockContent(ctx: RenderContext, block: IRBlock, bctx: BlockCtx):
   }
   switch (block.kind) {
     case 'paragraph':
-      return emitParagraph(ctx, 'SesPara', { runsXml: renderInlines(block.content, ctx.labels, formulaSink(ctx, block.id, bctx.maxWidthMm, false, bctx.mixedTableCell ?? false)) })
+      return emitParagraph(ctx, 'SesPara', {
+        runsXml: renderInlines(block.content, ctx.labels, formulaSink(ctx, block.id, bctx.maxWidthMm, false, bctx.mixedTableCell ?? false)),
+        ...(bctx.cellJc ? { jc: bctx.cellJc } : {}),
+      })
     case 'list':
       return renderList(ctx, block, bctx)
     case 'table':

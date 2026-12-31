@@ -909,6 +909,17 @@ function convertStdTable(node: PMJsonNode, ctx: Ctx): IRTable {
       if (rawColwidth !== undefined && rawColwidth !== null && !columnWidths) {
         ctx.unsupportedContent.push({ nodeId: cellId, path: '表格/单元格', nodeType: cellNode.type, reason: '列宽colwidth必须为有限数值数组' })
       }
+      // scalarStyle 只复制非空字符串。先记录类型错误，字符串枚举仍由各输出格式校验。
+      for (const key of ['textAlign', 'verticalAlign']) {
+        const value = cellNode.attrs?.[key]
+        if (value != null && typeof value !== 'string') {
+          ctx.unsupportedContent.push({
+            nodeId: cellId, nodeType: cellNode.type,
+            path: `${ctx.path(cellNode, '表格/单元格')}.attrs.${key}`,
+            reason: `单元格对齐属性「${key}」必须为字符串或 null`,
+          })
+        }
+      }
       const cellWidth = measure(cellNode.attrs, 'width', 'widthUnit', ctx, cellNode)
       const style = cellStyle(cellNode.attrs, ctx, cellNode)
       const cell = {

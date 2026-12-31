@@ -1,3 +1,5 @@
+import type { CellTextAlign, CellVerticalAlign } from '@ses/shared'
+import type { Command } from '@tiptap/core'
 import { Table, type TableOptions } from '@tiptap/extension-table'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
@@ -12,13 +14,45 @@ import {
   isEffectiveLandscapeStdTable,
 } from '../../utils/landscapeTable'
 import {
+  getTableCellAlignmentChange,
+  type TableCellAlignAttr,
+} from '../../utils/tableCellAlignment'
+import {
   computeAdjacentColumnResize,
   measureTableDomColumnWidths,
   resolveInitialResizeWidths,
 } from '../../utils/tableColumnResize'
 
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    editorTable: {
+      setCellTextAlign: (value: CellTextAlign | null) => ReturnType
+      toggleCellTextAlign: (value: CellTextAlign) => ReturnType
+      setCellVerticalAlign: (value: CellVerticalAlign | null) => ReturnType
+      toggleCellVerticalAlign: (value: CellVerticalAlign) => ReturnType
+    }
+  }
+}
+
 export interface EditorTableOptions extends TableOptions {
   forceLandscapeTargetWidth: boolean
+}
+
+function cellAlignmentCommand(
+  attr: TableCellAlignAttr,
+  value: CellTextAlign | CellVerticalAlign | null,
+  mode: 'set' | 'toggle',
+): Command {
+  return ({ editor, state, tr, dispatch }) => {
+    if (!editor.isEditable) return false
+    const change = getTableCellAlignmentChange(state, attr, value, mode)
+    if (!change) return false
+    // Tiptap 的 can() 可能与外层命令共享 tr，仅在实际执行时写入。
+    if (dispatch) {
+      for (const pos of change.positions) tr.setNodeAttribute(pos, attr, change.value)
+    }
+    return true
+  }
 }
 
 function standardTableRange(state: EditorState): { from: number; to: number } | null {
@@ -292,6 +326,10 @@ export const EditorTable = Table.extend<EditorTableOptions>({
         }
         return base.deleteColumn!()(props)
       },
+      setCellTextAlign: value => cellAlignmentCommand('textAlign', value, 'set'),
+      toggleCellTextAlign: value => cellAlignmentCommand('textAlign', value, 'toggle'),
+      setCellVerticalAlign: value => cellAlignmentCommand('verticalAlign', value, 'set'),
+      toggleCellVerticalAlign: value => cellAlignmentCommand('verticalAlign', value, 'toggle'),
     }
   },
 })

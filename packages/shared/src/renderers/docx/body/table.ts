@@ -66,6 +66,14 @@ export function isNumericTableCellText(text: string): boolean {
   return text.trim() !== '' && NUMERIC_CELL_TEXT.test(text)
 }
 
+export type DocxParagraphJc = 'left' | 'center' | 'right' | 'both'
+
+export function mapCellTextAlignToDocxJc(value: string | undefined): DocxParagraphJc | undefined {
+  if (value === 'left' || value === 'center' || value === 'right') return value
+  if (value === 'justify') return 'both'
+  return undefined
+}
+
 function mapVerticalAlign(value: string | undefined): 'top' | 'center' | 'bottom' | undefined {
   if (value === 'top' || value === 'bottom') return value
   if (value === 'middle' || value === 'center') return 'center'
@@ -159,7 +167,8 @@ function cellXml(
       header: isHeader,
     })
     if (contentXml.trim() === '') {
-      contentXml = emitParagraph(ctx, isHeader ? 'SesTableHeader' : 'SesTableCenter')
+      const explicitJc = mapCellTextAlignToDocxJc(origin.cell.style?.textAlign)
+      contentXml = emitParagraph(ctx, isHeader ? 'SesTableHeader' : 'SesTableCenter', explicitJc ? { jc: explicitJc } : {})
     } else {
       contentXml = ensureCellEndsWithParagraph(contentXml)
     }

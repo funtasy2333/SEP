@@ -115,6 +115,14 @@
             @click="emit('command', 'splitCell')"
           >拆分单元格</button>
         </div>
+        <TableCellAlignmentControls
+          layout="panel"
+          :disabled="alignDisabled"
+          :text-align="cellTextAlign"
+          :vertical-align="cellVerticalAlign"
+          @align-text="emitTextAlign"
+          @align-vertical="emitVerticalAlign"
+        />
       </section>
 
       <section class="tfp-section" aria-label="表注与脚注">
@@ -191,6 +199,13 @@ export type TablePanelCommand =
   | 'deleteCol'
   | 'mergeCells'
   | 'splitCell'
+  | 'alignTextLeft'
+  | 'alignTextCenter'
+  | 'alignTextRight'
+  | 'alignTextJustify'
+  | 'alignVerticalTop'
+  | 'alignVerticalMiddle'
+  | 'alignVerticalBottom'
   | 'addTableNote'
   | 'addTableFootnote'
   | 'referenceTableFootnote'
@@ -200,7 +215,22 @@ export type TablePanelCommand =
 </script>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import type { CellTextAlign, CellVerticalAlign } from '@ses/shared'
+import TableCellAlignmentControls from './TableCellAlignmentControls.vue'
+
+const TEXT_ALIGN_COMMANDS: Readonly<Record<CellTextAlign, TablePanelCommand>> = {
+  left: 'alignTextLeft',
+  center: 'alignTextCenter',
+  right: 'alignTextRight',
+  justify: 'alignTextJustify',
+}
+
+const VERTICAL_ALIGN_COMMANDS: Readonly<Record<CellVerticalAlign, TablePanelCommand>> = {
+  top: 'alignVerticalTop',
+  middle: 'alignVerticalMiddle',
+  bottom: 'alignVerticalBottom',
+}
 
 const props = withDefaults(defineProps<{
   inCell: boolean
@@ -208,14 +238,30 @@ const props = withDefaults(defineProps<{
   canMergeCells: boolean
   canSplitCell: boolean
   canDeleteFootnoteRef: boolean
+  canAlignCells?: boolean
+  cellTextAlign?: CellTextAlign | null
+  cellVerticalAlign?: CellVerticalAlign | null
   autoCollapse?: boolean
 }>(), {
+  canAlignCells: undefined,
+  cellTextAlign: null,
+  cellVerticalAlign: null,
   autoCollapse: false,
 })
 
 const emit = defineEmits<{
   command: [command: TablePanelCommand]
 }>()
+
+const alignDisabled = computed(() => !(props.canAlignCells ?? props.inCell))
+
+function emitTextAlign(align: CellTextAlign) {
+  emit('command', TEXT_ALIGN_COMMANDS[align])
+}
+
+function emitVerticalAlign(align: CellVerticalAlign) {
+  emit('command', VERTICAL_ALIGN_COMMANDS[align])
+}
 
 const userCollapsedWhenWide = ref(false)
 const collapsed = ref(props.autoCollapse)
