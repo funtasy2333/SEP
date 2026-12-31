@@ -62,7 +62,7 @@ export function parseDocumentMeta(value: unknown): DocumentEntity['meta'] {
       'meta.coverLayout',
     );
     if (!validation.valid) {
-      throw new BadRequestException(validation.errors[0]!.message);
+      throw new BadRequestException(validation.errors[0].message);
     }
   }
   return value as unknown as DocumentEntity['meta'];
@@ -117,7 +117,7 @@ export function parseDocumentUpdateRequest(
     if (body.content !== null && !isPlainObject(body.content)) {
       throw new BadRequestException('content 必须是 JSON 对象');
     }
-    fields.content = body.content as DocumentEntity['content'];
+    fields.content = body.content;
   }
   return { baseRevision, fields };
 }

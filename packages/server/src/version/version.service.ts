@@ -5,7 +5,11 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { detectLegacyXml46687, parseXml46687, validateXml46687 } from '@ses/shared';
+import {
+  detectLegacyXml46687,
+  parseXml46687,
+  validateXml46687,
+} from '@ses/shared';
 import { EntityManager, IsNull, Repository } from 'typeorm';
 import { WriteCoordinator } from '../common/write-coordinator';
 import { DocumentEntity } from '../document/document.entity';
@@ -63,7 +67,10 @@ export class VersionService {
    * （读与写因此串行，对单连接的 SQLite 可以接受）。不可在 `DocumentService.transaction` 的回调里调用
    * （锁不可重入，会死锁）：事务内要读请用事务传入的 manager。
    */
-  async findByDocument(documentId: number, expectedUid?: string): Promise<VersionEntity[]> {
+  async findByDocument(
+    documentId: number,
+    expectedUid?: string,
+  ): Promise<VersionEntity[]> {
     return this.writes.run(async () => {
       const active = await this.documentRepo.exist({
         where: {
@@ -90,7 +97,8 @@ export class VersionService {
         .addSelect('version.baseContent')
         .where('version.id = :id', { id })
         .andWhere('document.deletedAt IS NULL');
-      if (expectedUid !== undefined) query.andWhere('document.uid = :expectedUid', { expectedUid });
+      if (expectedUid !== undefined)
+        query.andWhere('document.uid = :expectedUid', { expectedUid });
       return query.getOne();
     });
     if (!version) throw new NotFoundException(`Version #${id} not found`);
@@ -144,12 +152,21 @@ export class VersionService {
       }
       const parsed = parseXml46687(data.xml);
       if (!parsed.tree) {
-        throw new BadRequestException(`XML 快照无效：${parsed.problems[0]?.message}`);
+        throw new BadRequestException(
+          `XML 快照无效：${parsed.problems[0]?.message}`,
+        );
       }
-      const legacy = detectLegacyXml46687(parsed.tree).find(problem => problem.severity === 'error');
+      const legacy = detectLegacyXml46687(parsed.tree).find(
+        (problem) => problem.severity === 'error',
+      );
       if (legacy) throw new BadRequestException(legacy.message);
-      const invalid = validateXml46687(parsed.tree).problems.find(problem => problem.severity === 'error');
-      if (invalid) throw new BadRequestException(`XML 快照不符合 GB/T 46687.2—2026：${invalid.message}`);
+      const invalid = validateXml46687(parsed.tree).problems.find(
+        (problem) => problem.severity === 'error',
+      );
+      if (invalid)
+        throw new BadRequestException(
+          `XML 快照不符合 GB/T 46687.2—2026：${invalid.message}`,
+        );
     }
     // 仅复制 API 允许的字段，尤其忽略 id/createdAt/document，避免客户端显式 id 触发 upsert。
     const version = this.versionRepo.create({

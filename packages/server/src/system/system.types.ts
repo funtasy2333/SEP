@@ -26,12 +26,7 @@ export interface UpgradeStatusFile {
 }
 
 export type DownloadPhase =
-  | 'idle'
-  | 'downloading'
-  | 'verifying'
-  | 'handing-off'
-  | 'handed-off'
-  | 'error';
+  'idle' | 'downloading' | 'verifying' | 'handing-off' | 'handed-off' | 'error';
 
 export interface DownloadStatus {
   phase: DownloadPhase;

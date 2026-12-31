@@ -114,10 +114,7 @@ export function listViewResources(): Resource[] {
 }
 
 /** 静态外壳可预取。动态资源由 ViewResourcesService 按活动会话读取。 */
-export async function readViewResource(
-  uri: string,
-  _sessionId: string,
-): Promise<ReadResourceResult> {
+export function readViewResource(uri: string): ReadResourceResult {
   if (uri !== VIEW_RESOURCE_URI)
     throw new McpError(RESOURCE_NOT_FOUND, 'Resource not found');
   return {
@@ -245,7 +242,7 @@ export class ViewResourcesService {
     active: () => boolean,
   ): Promise<ReadResourceResult> {
     if (!viewKinds.some((kind) => uri.startsWith(`ses://${kind}/`)))
-      return readViewResource(uri, sessionId);
+      return readViewResource(uri);
     if (!active())
       throw new McpError(ErrorCode.InvalidRequest, 'MCP 会话尚未就绪');
     const request = parseViewUri(uri);

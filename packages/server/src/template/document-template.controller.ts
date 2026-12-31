@@ -33,8 +33,12 @@ export class DocumentTemplateController {
     @Body() body: unknown,
   ): Promise<ApplyTemplateToDocumentResult> {
     const request = parseApplyTemplateRequest(body);
-    return this.templates.applyTemplateToDocument(requirePositiveId(id), request, {
-      source: 'human',
-    });
+    return this.templates.applyTemplateToDocument(
+      requirePositiveId(id),
+      request,
+      {
+        source: 'human',
+      },
+    );
   }
 }

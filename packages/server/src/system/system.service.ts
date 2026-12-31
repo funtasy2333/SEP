@@ -222,8 +222,10 @@ export class SystemService {
     const paths = systemPaths(root);
     const build = this.checker.currentBuild();
     let node = this.config.nodePath;
-    if (launcher === 'windows' &&
-        relative(join(root, '.ses-runtime', 'node.exe'), node) === '') {
+    if (
+      launcher === 'windows' &&
+      relative(join(root, '.ses-runtime', 'node.exe'), node) === ''
+    ) {
       // The relay stays alive until PowerShell finishes. Keep its executable outside the runtime being replaced.
       const relay = join(paths.updateDir, 'relay-node.exe');
       copyFileSync(node, relay);

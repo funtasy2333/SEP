@@ -59,9 +59,7 @@ export function isAllowedOrigin(origin: string | undefined): boolean {
 }
 
 export type McpAccessDenial =
-  | 'non-loopback-address'
-  | 'invalid-host'
-  | 'invalid-origin';
+  'non-loopback-address' | 'invalid-host' | 'invalid-origin';
 
 const DENIAL_MESSAGES: Record<McpAccessDenial, string> = {
   'non-loopback-address': 'MCP 端点只接受来自本机的连接',
