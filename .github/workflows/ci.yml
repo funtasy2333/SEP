@@ -1,6 +1,6 @@
 name: CI
 
-# 每次推送和 PR 都跑类型检查与单元测试（不含 lint：server 仍有历史遗留的 lint 问题，另行处理）。
+# 推送和 PR 都运行类型检查、只读 lint、单元测试及隔离验收。
 on:
   push:
   pull_request:
@@ -54,6 +54,8 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_package_plugin.py'
       - name: Read the repository marketplace with Codex (Agent Plugins 1.0.0)
         run: npm exec --yes --package=@openai/codex@0.159.2 -- node --test scripts/plugin/codex-read.cjs
+      - name: Lint server sources without rewriting files
+        run: pnpm --filter @ses/server lint:check
       - name: Typecheck shared
         run: pnpm --filter @ses/shared exec tsc --noEmit -p .
       - name: Typecheck io
@@ -74,11 +76,31 @@ jobs:
         env:
           REQUIRE_XML_VALIDATION: '1'
         run: pnpm --filter @ses/io exec vitest run
+      - name: Verify Jing 20241231 for independent XML validation
+        run: |
+          java -version
+          curl --fail --silent --show-error --retry 3 --output "$RUNNER_TEMP/jing.jar" \
+            https://repo.maven.apache.org/maven2/org/relaxng/jing/20241231/jing-20241231.jar
+          echo "ea5e9026244d977e607d8b52212d6871498ece51939f9c49d0e7a77aad91133a  $RUNNER_TEMP/jing.jar" | sha256sum --check
       - name: Test client
         env:
+          JING_JAR: ${{ runner.temp }}/jing.jar
+          REQUIRE_JING_VALIDATION: '1'
           REQUIRE_XML_VALIDATION: '1'
         run: pnpm --filter @ses/client exec vitest run
       - name: Test server including live HTTP vs offline MCP snapshot
         env:
           REQUIRE_XML_VALIDATION: '1'
         run: pnpm --filter @ses/server test
+
+      - name: Build disposable acceptance targets
+        run: |
+          pnpm --filter @ses/server build
+          pnpm --filter @ses/client exec vite build
+      - name: Check WP6 and WP8M across server restarts
+        run: pnpm run test:persistence
+      - name: Check embedded editing, read-only fallback and recovery in Chrome
+        run: |
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          "$CHROMIUM_PATH" --version
+          pnpm --filter @ses/client test:mcp-app
