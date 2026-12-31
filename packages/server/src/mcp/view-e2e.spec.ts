@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { get, type ClientRequest } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ViewResult } from '@ses/shared';
 import type { DocumentChangeEvent } from '../document/document-events.service';
@@ -11,13 +13,13 @@ it('one user action yields one AI version and a recoverable document', async () 
   const t = await createTestApp();
   const content = (sentence: string) =>
     doc(chapter('ch1', '范围', para('p1', sentence)));
-  const streams: Response[] = [];
+  const streams: ClientRequest[] = [];
   let close: (() => Promise<void>) | undefined;
   try {
     const mcp = await connectMcp(t, undefined, {
       extensions: { [UI_EXTENSION]: { mimeTypes: [VIEW_MIME_TYPE] } },
     });
-    close = mcp.close;
+    close = () => mcp.close();
     const initial = await t.documents.create({
       title: '验收稿',
       meta: { titleCn: '验收稿', standardType: 'group' },
@@ -41,10 +43,13 @@ it('one user action yields one AI version and a recoverable document', async () 
         revision: initial.revision,
         nodeId: 'p1',
       });
-      streams.push(await fetch(t.url + path + '/events'));
+      // 直接管理 SSE 连接，避免 fetch 取消流后补建空闲连接，拖慢 app.close()。
+      const stream = get(t.url + path + '/events', { agent: false });
+      streams.push(stream);
+      await once(stream, 'response');
     }
     expect(t.events.subscriberCount(documentId)).toBe(baseline + 2);
-    await streams[0].body!.cancel();
+    streams[0].destroy();
     const changes: DocumentChangeEvent[] = [];
     const monitor = t.events
       .events(documentId)
@@ -87,7 +92,7 @@ it('one user action yields one AI version and a recoverable document', async () 
     } finally {
       monitor.unsubscribe();
     }
-    await streams[1].body!.cancel();
+    streams[1].destroy();
     for (
       let i = 0;
       i < 100 && t.events.subscriberCount(documentId) !== baseline;
@@ -97,10 +102,8 @@ it('one user action yields one AI version and a recoverable document', async () 
     expect(t.events.subscriberCount(documentId)).toBe(baseline);
   } finally {
     try {
-      await Promise.all([
-        close?.(),
-        ...streams.map((stream) => stream.body?.cancel()),
-      ]);
+      for (const stream of streams) stream.destroy();
+      await close?.();
     } finally {
       jest.restoreAllMocks();
       await t.app.close();

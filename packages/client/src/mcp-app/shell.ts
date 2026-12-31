@@ -373,7 +373,7 @@ export async function mountShell(): Promise<void> {
       failed: reason => {
         if (reason === 'identity') return invalidateView()
         const messages = {
-          'no-hello': '编辑器未响应',
+          'no-hello': '编辑器未响应。请确认 SES 已启动且宿主允许访问本机，或从工作台链接编辑。',
           opaque: '编辑器来源无法验证',
           csp: '宿主策略阻止嵌入编辑器，请从对话中的工作台链接编辑。',
           ticket: '获取编辑授权超时',
