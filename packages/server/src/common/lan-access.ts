@@ -52,11 +52,12 @@ export type LanAccess = ReturnType<typeof loadLanAccess>;
 export function accessMiddleware(lan?: LanAccess): RequestHandler {
   return (req, res, next) => {
     const { socket, headers, method, path } = req;
-    const deny = () => {
-      res.status(403).json({ statusCode: 403, message: '没有访问权限' });
+    const deny = (message = '没有访问权限') => {
+      res.status(403).json({ statusCode: 403, message });
     };
     if (!lan) {
-      if (!isLoopbackAddress(socket.remoteAddress)) return deny();
+      if (!isLoopbackAddress(socket.remoteAddress))
+        return deny('只接受来自本机的连接');
       return next();
     }
     res.setHeader('Cache-Control', 'private, no-store');

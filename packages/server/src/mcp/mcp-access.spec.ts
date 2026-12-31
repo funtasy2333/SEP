@@ -442,9 +442,12 @@ describe('MCP 访问控制：端到端', () => {
       await postInitialize().expect(200);
     });
 
-    it('只限制 /mcp：其余接口不受影响', async () => {
+    it('单机模式也限制非回环对端的 REST 读写和事件订阅', async () => {
       spoofRemoteAddress('192.168.1.20');
-      await t.http.get('/api/documents').expect(200);
+      await t.http.get('/api/documents').expect(403);
+      await t.http.post('/api/documents').send({}).expect(403);
+      await t.http.get('/api/documents/1/events').expect(403);
+      expect(await t.documents.findAll()).toHaveLength(0);
     });
   });
 
