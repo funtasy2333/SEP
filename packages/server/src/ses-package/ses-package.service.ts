@@ -284,16 +284,16 @@ export class SesPackageService {
         localOnlyVersions,
         contentDiffers:
           stableStringify(match.content) !==
-            stableStringify(pkg.document.content),
+          stableStringify(pkg.document.content),
         coverLayoutDiffers:
           stableStringify(
             (match.meta as Record<string, unknown> | undefined)?.coverLayout ??
               null,
           ) !==
-            stableStringify(
-              (pkg.document.meta as Record<string, unknown> | undefined)
-                ?.coverLayout ?? null,
-            ),
+          stableStringify(
+            (pkg.document.meta as Record<string, unknown> | undefined)
+              ?.coverLayout ?? null,
+          ),
         versionNoCollisions,
       };
     });
@@ -370,7 +370,9 @@ export class SesPackageService {
         throw new ConflictException('文档在回收站中，请先恢复后再导入更新');
       }
       if (current.archivedAt !== null) {
-        throw new ConflictException('文档已归档，请先取消归档后再导入更新，或另存为新文档');
+        throw new ConflictException(
+          '文档已归档，请先取消归档后再导入更新，或另存为新文档',
+        );
       }
       if (
         current.uid === null ||

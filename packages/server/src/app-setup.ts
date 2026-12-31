@@ -1,6 +1,7 @@
 import { RequestMethod } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
+import { accessMiddleware, type LanAccess } from './common/lan-access';
 import { hostCheckMiddleware } from './common/host-check';
 import { MCP_PATH } from './mcp/mcp.constants';
 import {
@@ -21,8 +22,12 @@ export const JSON_BODY_LIMIT = '25mb';
  * - JSON 请求体上限 {@link JSON_BODY_LIMIT}；
  * - 全局前缀 `api`，但 MCP 端点 `/mcp` 不带前缀（MCP 客户端配置的是 `http://127.0.0.1:3000/mcp`）。
  */
-export function configureApp(app: NestExpressApplication): void {
+export function configureApp(
+  app: NestExpressApplication,
+  lan?: LanAccess,
+): void {
   app.use(hostCheckMiddleware);
+  app.use(accessMiddleware(lan));
   // 在 JSON 解析和守卫之前设置，让无效输入的握手响应也不可缓存。
   app.use(
     '/api/mcp-view/consume',

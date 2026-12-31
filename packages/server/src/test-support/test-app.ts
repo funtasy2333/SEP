@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import type { LanAccess } from '../common/lan-access';
 import { configureApp } from '../app-setup';
 import { DOCUMENT_EVENTS_HEARTBEAT_MS } from '../document/document-events.controller';
 import { DocumentEventsService } from '../document/document-events.service';
@@ -24,7 +25,10 @@ import { VersionEntity } from '../version/version.entity';
 import { VersionModule } from '../version/version.module';
 import { VersionService } from '../version/version.service';
 import { SesPackageModule } from '../ses-package/ses-package.module';
-import { TemplateEventsService, TEMPLATE_EVENTS_HEARTBEAT_MS } from '../template/template-events.service';
+import {
+  TemplateEventsService,
+  TEMPLATE_EVENTS_HEARTBEAT_MS,
+} from '../template/template-events.service';
 import { TemplateEntity } from '../template/template.entity';
 import { TemplateModule } from '../template/template.module';
 import { TemplateService } from '../template/template.service';
@@ -52,6 +56,7 @@ export async function createTestApp(
   options: {
     database?: string;
     heartbeatMs?: number;
+    lan?: LanAccess;
     /** 覆盖 MCP 会话管理的参数（空闲超时、会话上限、时钟）。 */
     mcp?: Partial<McpSessionOptions>;
   } = {},
@@ -86,8 +91,10 @@ export async function createTestApp(
       .useValue({ ...DEFAULT_MCP_SESSION_OPTIONS, ...options.mcp });
   }
   const moduleRef = await builder.compile();
-  const app = moduleRef.createNestApplication<NestExpressApplication>();
-  configureApp(app);
+  const app = moduleRef.createNestApplication<NestExpressApplication>({
+    httpsOptions: options.lan?.httpsOptions,
+  });
+  configureApp(app, options.lan);
   await app.listen(0, '127.0.0.1');
   const url = await app.getUrl();
   return {

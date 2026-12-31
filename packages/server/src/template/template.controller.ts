@@ -21,7 +21,10 @@ import {
 import type { Request, Response } from 'express';
 import { DOCX_MIME_TYPE } from '@ses/io';
 import { parseDocumentOperationsRequest } from '../document-ops/operations-request';
-import { attachmentDisposition, buildWarningHeaders } from '../export/export-http';
+import {
+  attachmentDisposition,
+  buildWarningHeaders,
+} from '../export/export-http';
 import {
   TEMPLATE_CHANGED_EVENT,
   TEMPLATE_EVENTS_HEARTBEAT_MS,

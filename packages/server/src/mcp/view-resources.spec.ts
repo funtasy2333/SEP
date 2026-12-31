@@ -14,7 +14,7 @@ const uiCapabilities = {
 };
 
 describe('MCP App resources', () => {
-  it('only the view tool attaches a local shell', async () => {
+  it('only the view tool attaches a local shell', () => {
     const tools = toolsForClient(uiCapabilities, true);
     const uiTools = tools.filter((tool) => {
       const ui = tool._meta?.ui;
@@ -35,7 +35,7 @@ describe('MCP App resources', () => {
       });
     }
 
-    const { contents } = await readViewResource(VIEW_RESOURCE_URI, 'test');
+    const { contents } = readViewResource(VIEW_RESOURCE_URI);
     expect(contents).toHaveLength(1);
     const [shell] = contents;
     expect(shell).toMatchObject({
@@ -85,9 +85,9 @@ describe('MCP App resources', () => {
     `${VIEW_RESOURCE_URI}?extra=1`,
     'ses://view-session/1',
     'ses://document-preview/1',
-  ])('returns resource not found for %s', async (uri) => {
-    await expect(readViewResource(uri, 'test')).rejects.toMatchObject({
-      code: -32002,
-    });
+  ])('returns resource not found for %s', (uri) => {
+    expect(() => readViewResource(uri)).toThrow(
+      expect.objectContaining({ code: -32002 }),
+    );
   });
 });

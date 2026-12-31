@@ -39,7 +39,6 @@ import {
   validateCoverLayout,
   type CoverLayoutConfig,
   type DocumentMeta,
-  type PMJsonNode,
   type StandardTemplate,
   type TemplateDefaultMeta,
   type TemplateSource,
@@ -51,7 +50,11 @@ import type { DocumentOperationsRequest } from '../document-ops/operations-reque
 import { DocumentEntity } from '../document/document.entity';
 import type { DocumentChangeOrigin } from '../document/document-events.service';
 import { parseBaseRevision } from '../document/document-update';
-import { DocumentService, archivedConflict, revisionConflict } from '../document/document.service';
+import {
+  DocumentService,
+  archivedConflict,
+  revisionConflict,
+} from '../document/document.service';
 import { EditorContentError } from '../editor-schema/editor-content-error';
 import {
   editorContentValidator,
@@ -144,7 +147,9 @@ export function parseTemplateIdentifier(raw: unknown): string | number {
   throw new BadRequestException('templateId 必须是正整数或非空字符串');
 }
 
-export function parseApplyTemplateMetaMode(raw: unknown): ApplyTemplateMetaMode {
+export function parseApplyTemplateMetaMode(
+  raw: unknown,
+): ApplyTemplateMetaMode {
   if (raw === undefined) return ApplyTemplateMetaMode.FILL_EMPTY;
   if (
     typeof raw !== 'string' ||
@@ -200,7 +205,8 @@ function toStandardTemplate(entity: TemplateEntity): StandardTemplate {
     source: entity.source,
     readonly: false,
     revision: entity.revision,
-    hasPreviousContent: entity.previousContent !== null && entity.previousContent !== undefined,
+    hasPreviousContent:
+      entity.previousContent !== null && entity.previousContent !== undefined,
     createdAt: entity.createdAt.toISOString(),
     updatedAt: entity.updatedAt.toISOString(),
   };
@@ -213,7 +219,9 @@ function deriveStdPrefix(stdNo: string | undefined): string | undefined {
   return idx > 0 ? trimmed.slice(0, idx) : undefined;
 }
 
-function extractTemplateMetaFromDocMeta(meta: DocumentMeta): TemplateDefaultMeta {
+function extractTemplateMetaFromDocMeta(
+  meta: DocumentMeta,
+): TemplateDefaultMeta {
   const out: TemplateDefaultMeta = {};
   const keys = [
     'standardType',
@@ -265,17 +273,25 @@ export class TemplateService {
 
   async findOne(idParam: string | number): Promise<StandardTemplate> {
     const builtin = getBuiltinTemplate(String(idParam));
-    if (builtin && (typeof idParam === 'string' && (idParam.startsWith('builtin:') || idParam.includes('-')))) {
+    if (
+      builtin &&
+      typeof idParam === 'string' &&
+      (idParam.startsWith('builtin:') || idParam.includes('-'))
+    ) {
       return structuredClone(builtin);
     }
     const id = parseNumericTemplateId(idParam);
-    const entity = await this.writes.run(() => this.repo.findOne({ where: { id } }));
+    const entity = await this.writes.run(() =>
+      this.repo.findOne({ where: { id } }),
+    );
     if (!entity) throw new NotFoundException(`Template #${idParam} not found`);
     return toStandardTemplate(entity);
   }
 
   /** undefined 表示模板不存在或为内置模板，null 表示模板当前没有自定义版式。 */
-  async readExportCoverLayout(uid: string): Promise<CoverLayoutConfig | null | undefined> {
+  async readExportCoverLayout(
+    uid: string,
+  ): Promise<CoverLayoutConfig | null | undefined> {
     const key = uid.trim();
     if (!key || getBuiltinTemplate(key)) return undefined;
     const template = await this.writes.run(() =>
@@ -311,8 +327,12 @@ export class TemplateService {
   }
 
   /** 支持按数字 ID、内置 ID（builtin:group）或 UUID 解析模板，供新建文档与派生使用。 */
-  async resolveByIdentifier(identifier: string | number): Promise<StandardTemplate> {
-    return this.writes.run(() => this.resolveByIdentifierIn(this.repo, identifier));
+  async resolveByIdentifier(
+    identifier: string | number,
+  ): Promise<StandardTemplate> {
+    return this.writes.run(() =>
+      this.resolveByIdentifierIn(this.repo, identifier),
+    );
   }
 
   async create(
@@ -363,12 +383,15 @@ export class TemplateService {
 
     const rawBaseType =
       dto.baseType ?? sourceDocMeta?.standardType ?? baseTemplate?.baseType;
-    if (typeof rawBaseType !== 'string' || !STANDARD_TYPE_SET.has(rawBaseType)) {
+    if (
+      typeof rawBaseType !== 'string' ||
+      !STANDARD_TYPE_SET.has(rawBaseType)
+    ) {
       throw new BadRequestException(
         `baseType 必须是 ${[...STANDARD_TYPE_SET].join(' / ')} 之一`,
       );
     }
-    const baseType = rawBaseType as StandardType;
+    const baseType = rawBaseType;
 
     const rawStage =
       dto.defaultStage ??
@@ -380,7 +403,7 @@ export class TemplateService {
         `defaultStage 必须是 ${[...DOCUMENT_STAGE_SET].join(' / ')} 之一`,
       );
     }
-    const defaultStage = rawStage as DocumentStage;
+    const defaultStage = rawStage;
 
     const inheritedMeta: TemplateDefaultMeta = sourceDocMeta
       ? extractTemplateMetaFromDocMeta(sourceDocMeta)
@@ -404,9 +427,13 @@ export class TemplateService {
 
     let coverLayout: CoverLayoutConfig | null = null;
     if (rawCoverLayout !== undefined && rawCoverLayout !== null) {
-      const check = validateCoverLayout(rawCoverLayout, baseType, 'coverLayout');
+      const check = validateCoverLayout(
+        rawCoverLayout,
+        baseType,
+        'coverLayout',
+      );
       if (!check.valid) {
-        throw new BadRequestException(check.errors[0]!.message);
+        throw new BadRequestException(check.errors[0].message);
       }
       coverLayout = check.value ?? null;
     }
@@ -425,9 +452,10 @@ export class TemplateService {
               });
 
     validateTemplateContent(rawContent, 'content');
-    const normalizedContent = normalizeContent(
-      rawContent,
-    ) as unknown as Record<string, unknown>;
+    const normalizedContent = normalizeContent(rawContent) as unknown as Record<
+      string,
+      unknown
+    >;
 
     const saved = await this.writes.run(async () => {
       const entity = this.repo.create({
@@ -451,7 +479,8 @@ export class TemplateService {
       uid: saved.uid,
       revision: saved.revision,
       action: 'created',
-      source: source === 'agent' ? 'agent' : source === 'import' ? 'import' : 'human',
+      source:
+        source === 'agent' ? 'agent' : source === 'import' ? 'import' : 'human',
       at: new Date().toISOString(),
     });
     return toStandardTemplate(saved);
@@ -472,8 +501,13 @@ export class TemplateService {
     rawBody: unknown,
     source: 'human' | 'agent' = 'human',
   ): Promise<StandardTemplate> {
-    if (getBuiltinTemplate(String(idParam)) && String(idParam).startsWith('builtin:')) {
-      throw new BadRequestException('内置只读模板不允许修改，请基于它派生新模板');
+    if (
+      getBuiltinTemplate(String(idParam)) &&
+      String(idParam).startsWith('builtin:')
+    ) {
+      throw new BadRequestException(
+        '内置只读模板不允许修改，请基于它派生新模板',
+      );
     }
     if (!isPlainObject(rawBody)) {
       throw new BadRequestException('请求体必须是 JSON 对象');
@@ -481,15 +515,22 @@ export class TemplateService {
     const baseRevision = parseBaseRevision(rawBody.baseRevision);
     const id = parseNumericTemplateId(idParam);
 
-    if (rawBody.name !== undefined && (typeof rawBody.name !== 'string' || rawBody.name.trim().length === 0)) {
+    if (
+      rawBody.name !== undefined &&
+      (typeof rawBody.name !== 'string' || rawBody.name.trim().length === 0)
+    ) {
       throw new BadRequestException('name 必须是非空字符串');
     }
-    if (rawBody.description !== undefined && typeof rawBody.description !== 'string') {
+    if (
+      rawBody.description !== undefined &&
+      typeof rawBody.description !== 'string'
+    ) {
       throw new BadRequestException('description 必须是字符串');
     }
     if (
       rawBody.baseType !== undefined &&
-      (typeof rawBody.baseType !== 'string' || !STANDARD_TYPE_SET.has(rawBody.baseType))
+      (typeof rawBody.baseType !== 'string' ||
+        !STANDARD_TYPE_SET.has(rawBody.baseType))
     ) {
       throw new BadRequestException(
         `baseType 必须是 ${[...STANDARD_TYPE_SET].join(' / ')} 之一`,
@@ -497,7 +538,8 @@ export class TemplateService {
     }
     if (
       rawBody.defaultStage !== undefined &&
-      (typeof rawBody.defaultStage !== 'string' || !DOCUMENT_STAGE_SET.has(rawBody.defaultStage))
+      (typeof rawBody.defaultStage !== 'string' ||
+        !DOCUMENT_STAGE_SET.has(rawBody.defaultStage))
     ) {
       throw new BadRequestException(
         `defaultStage 必须是 ${[...DOCUMENT_STAGE_SET].join(' / ')} 之一`,
@@ -526,10 +568,7 @@ export class TemplateService {
 
       const effectiveBaseType =
         (rawBody.baseType as StandardType | undefined) ?? current.baseType;
-      const hasCoverLayoutKey = Object.prototype.hasOwnProperty.call(
-        rawBody,
-        'coverLayout',
-      );
+      const hasCoverLayoutKey = Object.hasOwn(rawBody, 'coverLayout');
       const effectiveCoverLayout = hasCoverLayoutKey
         ? rawBody.coverLayout
         : current.coverLayout;
@@ -544,13 +583,14 @@ export class TemplateService {
           'coverLayout',
         );
         if (!check.valid) {
-          throw new BadRequestException(check.errors[0]!.message);
+          throw new BadRequestException(check.errors[0].message);
         }
         validatedCoverLayout = check.value ?? null;
       }
 
       if (typeof rawBody.name === 'string') current.name = rawBody.name.trim();
-      if (typeof rawBody.description === 'string') current.description = rawBody.description;
+      if (typeof rawBody.description === 'string')
+        current.description = rawBody.description;
       current.baseType = effectiveBaseType;
       if (rawBody.defaultStage !== undefined) {
         current.defaultStage = rawBody.defaultStage as DocumentStage;
@@ -584,8 +624,13 @@ export class TemplateService {
     idParam: string | number,
     request: DocumentOperationsRequest,
   ): Promise<TemplateOperationsResult> {
-    if (getBuiltinTemplate(String(idParam)) && String(idParam).startsWith('builtin:')) {
-      throw new BadRequestException('内置只读模板不允许修改，请基于它派生新模板');
+    if (
+      getBuiltinTemplate(String(idParam)) &&
+      String(idParam).startsWith('builtin:')
+    ) {
+      throw new BadRequestException(
+        '内置只读模板不允许修改，请基于它派生新模板',
+      );
     }
     const id = parseNumericTemplateId(idParam);
 
@@ -597,9 +642,13 @@ export class TemplateService {
       }
 
       const normalizedBefore = normalizeContent(current.content);
-      const exec = applyDocumentOperations(normalizedBefore, request.operations, {
-        validateContent: editorContentValidator,
-      });
+      const exec = applyDocumentOperations(
+        normalizedBefore,
+        request.operations,
+        {
+          validateContent: editorContentValidator,
+        },
+      );
       if (!exec.ok) {
         const first = exec.issues[0];
         throw unprocessable(
@@ -638,7 +687,10 @@ export class TemplateService {
     idParam: string | number,
     rawBaseRevision: unknown,
   ): Promise<StandardTemplate> {
-    if (getBuiltinTemplate(String(idParam)) && String(idParam).startsWith('builtin:')) {
+    if (
+      getBuiltinTemplate(String(idParam)) &&
+      String(idParam).startsWith('builtin:')
+    ) {
       throw new BadRequestException('内置只读模板不支持回退');
     }
     const baseRevision = parseBaseRevision(rawBaseRevision);
@@ -677,7 +729,10 @@ export class TemplateService {
   }
 
   async remove(idParam: string | number): Promise<void> {
-    if (getBuiltinTemplate(String(idParam)) && String(idParam).startsWith('builtin:')) {
+    if (
+      getBuiltinTemplate(String(idParam)) &&
+      String(idParam).startsWith('builtin:')
+    ) {
       throw new BadRequestException('内置只读模板不允许删除');
     }
     const id = parseNumericTemplateId(idParam);
@@ -776,7 +831,9 @@ export class TemplateService {
     }
     const baseRevision = parseBaseRevision(options.baseRevision);
     const saved = await this.writes.run(async () => {
-      const current = await this.repo.findOne({ where: { id: options.targetId } });
+      const current = await this.repo.findOne({
+        where: { id: options.targetId },
+      });
       if (!current) {
         throw new NotFoundException(`Template #${options.targetId} not found`);
       }
@@ -835,9 +892,14 @@ export class TemplateService {
         pmDoc,
         documentMeta: draft.meta,
         stage: draft.stage,
-        imageResources: { fetcher: () => Promise.reject(new Error('禁止访问外部资源')) },
+        imageResources: {
+          fetcher: () => Promise.reject(new Error('禁止访问外部资源')),
+        },
       });
-      const safeName = (tpl.name || '模板样稿').replace(/[\\/:*?"<>|\r\n]+/g, '_');
+      const safeName = (tpl.name || '模板样稿').replace(
+        /[\\/:*?"<>|\r\n]+/g,
+        '_',
+      );
       return { bytes, warnings, filename: `${safeName}-样稿.docx` };
     } catch (error) {
       throw new InternalServerErrorException(
@@ -874,7 +936,7 @@ export class TemplateService {
     const draft = instantiateTemplateDocument(tpl, {
       titleCn: tpl.name || '模板样稿',
     });
-    const pmDoc = normalizeContent(draft.content) as PMJsonNode;
+    const pmDoc = normalizeContent(draft.content);
     const guard = checkExportGuard(pmDoc, 'pdf');
     if (guard) {
       throw unprocessable(guard.message, {
@@ -884,16 +946,23 @@ export class TemplateService {
       });
     }
     const warnings = blockExternalImages(pmDoc);
-    const req = buildPdfExportRequest(pmDoc, irMetaFromDocumentMeta(draft.meta), {
-      stage: draft.stage,
-      coverLayout: draft.meta.coverLayout,
-    });
+    const req = buildPdfExportRequest(
+      pmDoc,
+      irMetaFromDocumentMeta(draft.meta),
+      {
+        stage: draft.stage,
+        coverLayout: draft.meta.coverLayout,
+      },
+    );
     const bytes = await this.convertService.convertHtmlToPdf({
       html: req.html,
       toc: req.toc,
       docTitle: req.docTitle,
     });
-    const safeName = (tpl.name || '模板样稿').replace(/[\\/:*?"<>|\r\n]+/g, '_');
+    const safeName = (tpl.name || '模板样稿').replace(
+      /[\\/:*?"<>|\r\n]+/g,
+      '_',
+    );
     return { bytes, warnings, filename: `${safeName}-样稿.pdf` };
   }
 
@@ -914,7 +983,8 @@ export class TemplateService {
       const current = await manager.getRepository(DocumentEntity).findOne({
         where: { id: documentId, deletedAt: IsNull() },
       });
-      if (!current) throw new NotFoundException(`Document #${documentId} not found`);
+      if (!current)
+        throw new NotFoundException(`Document #${documentId} not found`);
       if (current.archivedAt) throw archivedConflict();
       if (current.revision !== baseRevision) {
         throw revisionConflict(current.revision, baseRevision);
@@ -929,7 +999,9 @@ export class TemplateService {
         current.content,
         current.title,
       );
-      const applied = applyTemplateToDocumentMeta(currentMeta, template, { metaMode });
+      const applied = applyTemplateToDocumentMeta(currentMeta, template, {
+        metaMode,
+      });
 
       if (applied.meta.coverLayout !== undefined) {
         const check = validateCoverLayout(
@@ -938,15 +1010,13 @@ export class TemplateService {
           'meta.coverLayout',
         );
         if (!check.valid) {
-          throw new BadRequestException(check.errors[0]!.message);
+          throw new BadRequestException(check.errors[0].message);
         }
       }
 
-      const metaForUpdate = (
-        applied.clearCoverLayout
-          ? { ...applied.meta, coverLayout: null }
-          : applied.meta
-      ) as unknown as DocumentEntity['meta'];
+      const metaForUpdate = (applied.clearCoverLayout
+        ? { ...applied.meta, coverLayout: null }
+        : applied.meta) as unknown as DocumentEntity['meta'];
 
       let nextContent: DocumentEntity['content'] | undefined;
       const content = current.content;
@@ -974,10 +1044,15 @@ export class TemplateService {
         }
       }
 
-      const updated = await this.documents.updateWithin(manager, documentId, baseRevision, {
-        meta: metaForUpdate,
-        ...(nextContent !== undefined ? { content: nextContent } : {}),
-      });
+      const updated = await this.documents.updateWithin(
+        manager,
+        documentId,
+        baseRevision,
+        {
+          meta: metaForUpdate,
+          ...(nextContent !== undefined ? { content: nextContent } : {}),
+        },
+      );
       return { updated, template, applied };
     });
 

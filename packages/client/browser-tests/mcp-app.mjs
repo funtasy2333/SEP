@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -19,7 +20,27 @@ const root = await mkdtemp(join(tmpdir(), 'ses-mcp-app-'))
 const api = 'http://127.0.0.1:13183'
 const editor = 'http://127.0.0.1:5173'
 const clientInfo = { name: 'ses-browser-test', version: '1.0' }
-let child, client, browser, html
+let child, client, browser, html, host, app
+
+// Chromium uses the response's network address space for local-network access.
+// Serve both origins on actual loopback sockets, keeping the iframe sandbox and CSP.
+const hostServer = createServer((_req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+  res.end('<body style="margin:0">')
+})
+const appServer = createServer((req, res) => {
+  const frameSrc = req.url === '/blocked' ? "'none'" : editor
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src " + frameSrc,
+  })
+  res.end(html)
+})
+async function listen(server) {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return 'http://127.0.0.1:' + server.address().port
+}
 
 async function stop() {
   const running = child
@@ -97,18 +118,18 @@ async function seed() {
   return call('open_document_view', { documentId: id, nodeId: 'p1' })
 }
 
-async function mount(view, { context = browser, width = 600, blocked = false, channel = 'serverResources', reject = false } = {}) {
+async function mount(view, { context = browser, width = 600, blocked = false, offlineOnce = false, channel = 'serverResources', reject = false } = {}) {
   const page = await context.newPage({ viewport: { width, height: 850 } })
   page.setDefaultTimeout(10000)
   const messages = []
-  const host = 'http://127.0.0.1:13184'
-  const app = 'http://127.0.0.1:13185'
+  const appUrl = app + (blocked ? '/blocked' : '/')
   await page.route('**/*', route => {
     const url = route.request().url()
-    if (url === host + '/') return route.fulfill({ contentType: 'text/html', body: '<body style="margin:0">' })
-    if (url === app + '/') return route.fulfill({ contentType: 'text/html', body: html,
-      headers: { 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src " + (blocked ? "'none'" : editor) } })
-    return url.startsWith(editor + '/') ? route.continue() : route.abort()
+    if (offlineOnce && url.startsWith(editor + '/editor/')) {
+      offlineOnce = false
+      return route.abort('blockedbyclient')
+    }
+    return url === host + '/' || url === appUrl || url.startsWith(editor + '/') ? route.continue() : route.abort()
   })
   await page.exposeFunction('proxyRequest', async (method, params) => {
     try {
@@ -125,11 +146,11 @@ async function mount(view, { context = browser, width = 600, blocked = false, ch
     }
   })
   await page.goto(host)
-  await page.evaluate(({ view, app, channel }) => {
+  await page.evaluate(({ view, app, appUrl, channel }) => {
     const frame = document.createElement('iframe')
     frame.sandbox = 'allow-scripts allow-same-origin'
     frame.style.cssText = 'width:100%;height:680px;border:none'
-    frame.src = app
+    frame.src = appUrl
     window.addEventListener('message', async e => {
       if (e.source !== frame.contentWindow || e.origin !== app || !e.data.method) return
       const { id, method, params } = e.data
@@ -148,7 +169,7 @@ async function mount(view, { context = browser, width = 600, blocked = false, ch
       } else if (id != null) post({ id, ...await window.proxyRequest(method, params) })
     })
     document.body.append(frame)
-  }, { view, app, channel })
+  }, { view, app, appUrl, channel })
   const card = page.frameLocator('iframe')
   await card.locator('main').waitFor()
   return { page, card, inner: card.frameLocator('iframe'), messages }
@@ -282,6 +303,16 @@ async function recoverDraft() {
 }
 
 async function fallback(view) {
+  const offline = await mount(view, { offlineOnce: true })
+  await offline.card.getByText('宿主允许访问本机').waitFor()
+  await offline.card.getByText('设备宜在室内使用。', { exact: true }).waitFor()
+  assert.equal(await offline.card.locator('iframe').count(), 0)
+  await offline.card.locator('#retry-editor').click()
+  await offline.inner.locator('.ProseMirror').waitFor()
+  assert.equal((await rest('documents/' + view.structuredContent.documentId)).revision, view.structuredContent.revision)
+  await offline.page.close()
+  console.log('local access unavailable, read-only fallback and retry without write OK')
+
   const { card, page, messages } = await mount(view, { blocked: true, reject: true })
   await card.getByText('宿主策略阻止嵌入编辑器').waitFor()
   const paragraph = card.getByText('设备宜在室内使用。', { exact: true })
@@ -345,6 +376,8 @@ async function switchDatabase(original) {
 }
 
 try {
+  host = await listen(hostServer)
+  app = await listen(appServer)
   await start('one')
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const original = await seed()
@@ -359,6 +392,8 @@ try {
     try {
       await stop()
     } finally {
+      hostServer.close()
+      appServer.close()
       await rm(root, { recursive: true, force: true, maxRetries: 3 })
     }
   }

@@ -23,7 +23,12 @@ import { replaceEditorDocument } from '../utils/editorDocument'
 import { exportSemanticJson } from '../serializer/jsonExporter'
 import { createWp8mIrDoc } from '../../../shared/src/ir/__tests__/wp8mFixtures'
 import { createEditorExtensions } from './editorExtensions'
-import { createWp8mFixture, WP8M_NEW_MARK_TYPES, WP8M_NEW_NODE_TYPES } from './__fixtures__/wp8m'
+import {
+  createWp8mFixture,
+  WP8M_BLOCKED_PATHS,
+  WP8M_NEW_MARK_TYPES,
+  WP8M_NEW_NODE_TYPES,
+} from './__fixtures__/wp8m'
 
 const extensions = createEditorExtensions()
 const schema = getSchema(extensions)
@@ -360,37 +365,8 @@ describe('[M-Z] 输出边界：全要素文档的 getOutputSupportProblems 与�
   const problemsOf = (format: OutputBoundaryFormat) => getOutputSupportProblems(doc, format)
   const pairs = (problems: OutputSupportProblem[]) => problems.map(problem => `${problem.nodeId ?? '-'} ${problem.path.replace(/^doc\./, '')}`)
 
-  /** §7.1 暂报 unsupported-output 的结构（HTML 与 DOCX 的全部问题只能是这些）。 */
-  const G3_BLOCKED = [
-    'g3-fig-1 body[5].children[1].legend',
-    'g3-fig-1 body[5].children[1].examples',
-    'g3-fig-2 body[5].children[2].examples',
-    'g3-fig-a1 appendices[1].children[1].legend',
-    // 行内图通过 resourceId 引用的文档级资源：doc.resources 本就不在任何格式的 doc 字段表内
-    '- resources',
-  ]
-  const G8_BLOCKED = [
-    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderBottom',
-    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderBottomStyle',
-    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderLeft',
-    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderLeftStyle',
-    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderRightStyle',
-    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderTop',
-    'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderTopStyle',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderBottom',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderBottomStyle',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderLeft',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderLeftStyle',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderRight',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderRightStyle',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderTop',
-    'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderTopStyle',
-    'g8-tbl-2col body[8].children[1].columns',
-    'g8-tbl-merged body[8].children[2].columns',
-  ]
-
   it.each(['HTML', 'DOCX'] as const)('%s：G1、G2、G5、G6、G7、figure.notes 与行内图放行；只有图例、图中示例（G3）与列宽、边框样式（G8）被阻断', format => {
-    expect(pairs(problemsOf(format)).sort()).toEqual([...G3_BLOCKED, ...G8_BLOCKED].sort())
+    expect(pairs(problemsOf(format)).sort()).toEqual(WP8M_BLOCKED_PATHS)
   })
 
   it.each(['HTML', 'DOCX'] as const)('%s：放行项逐一核对——规范性引用清单、两种 mark、自定义标题、缩略语表、术语领域、引言条、罗马列项、多块注 / 示例、图注、列项 / 缩略语引用', format => {
@@ -415,8 +391,8 @@ describe('[M-Z] 输出边界：全要素文档的 getOutputSupportProblems 与�
   })
 
   it('HTML、DOCX 仅阻断 G3、G8 的未支持结构，XML46687 全部放行', () => {
-    expect(problemsOf('HTML')).toHaveLength(G3_BLOCKED.length + G8_BLOCKED.length)
-    expect(problemsOf('DOCX')).toHaveLength(G3_BLOCKED.length + G8_BLOCKED.length)
+    expect(problemsOf('HTML')).toHaveLength(WP8M_BLOCKED_PATHS.length)
+    expect(problemsOf('DOCX')).toHaveLength(WP8M_BLOCKED_PATHS.length)
     expect(problemsOf('XML46687')).toEqual([])
   })
 })

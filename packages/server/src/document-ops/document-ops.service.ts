@@ -55,7 +55,9 @@ function collectChanges(
   // 两侧只数仍在原父级的兄弟，避免增删、移入移出或移回原位产生误报。
   const moved = new Set(effects.flatMap((effect) => effect.moved));
   function parentKey(parent: ParentRef) {
-    return 'container' in parent ? 'container:' + parent.container : 'node:' + parent.nodeId;
+    return 'container' in parent
+      ? 'container:' + parent.container
+      : 'node:' + parent.nodeId;
   }
   function positions(index: DocIndex, other: DocIndex) {
     const counts = new Map<string, number>();
@@ -416,8 +418,12 @@ export class DocumentOpsService {
         };
       } catch (error) {
         if (!(error instanceof ConflictException)) throw error;
-        if ((error.getResponse() as { code?: string }).code === 'document-archived') {
-          if (action === '修改' || attempt >= MAX_NORMALIZE_ATTEMPTS) throw error;
+        if (
+          (error.getResponse() as { code?: string }).code ===
+          'document-archived'
+        ) {
+          if (action === '修改' || attempt >= MAX_NORMALIZE_ATTEMPTS)
+            throw error;
           continue;
         }
         if (attempt >= MAX_NORMALIZE_ATTEMPTS) {

@@ -110,7 +110,13 @@ export class DocumentController {
     @Headers('x-ses-document-uid') expectedUid?: string,
   ): Promise<DocumentEntity> {
     const { baseRevision, fields } = parseDocumentUpdateRequest(body);
-    return this.documentService.update(id, baseRevision, fields, { source: 'human' }, expectedUid);
+    return this.documentService.update(
+      id,
+      baseRevision,
+      fields,
+      { source: 'human' },
+      expectedUid,
+    );
   }
 
   @Delete(':id')

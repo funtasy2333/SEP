@@ -140,3 +140,34 @@ export const WP8M_NEW_NODE_TYPES = [
 
 /** 全要素 fixture 必须出现的新 mark（设计 §3.3）。 */
 export const WP8M_NEW_MARK_TYPES = ['stdRef', 'mixedCitation'] as const
+
+/** §7.1 暂报 unsupported-output 的结构（HTML 与 DOCX 的全部问题只能是这些）。 */
+const G3_BLOCKED = [
+  'g3-fig-1 body[5].children[1].legend',
+  'g3-fig-1 body[5].children[1].examples',
+  'g3-fig-2 body[5].children[2].examples',
+  'g3-fig-a1 appendices[1].children[1].legend',
+  // 行内图通过 resourceId 引用的文档级资源：doc.resources 本就不在任何格式的 doc 字段表内
+  '- resources',
+]
+const G8_BLOCKED = [
+  'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderBottom',
+  'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderBottomStyle',
+  'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderLeft',
+  'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderLeftStyle',
+  'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderRightStyle',
+  'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderTop',
+  'g8-tbl-2col.r1c0 body[8].children[1].rows[1].cells[0].style.borderTopStyle',
+  'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderBottom',
+  'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderBottomStyle',
+  'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderLeft',
+  'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderLeftStyle',
+  'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderRight',
+  'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderRightStyle',
+  'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderTop',
+  'g8-tbl-2col.r1c1 body[8].children[1].rows[1].cells[1].style.borderTopStyle',
+  'g8-tbl-2col body[8].children[1].columns',
+  'g8-tbl-merged body[8].children[2].columns',
+]
+
+export const WP8M_BLOCKED_PATHS = [...G3_BLOCKED, ...G8_BLOCKED].sort()
