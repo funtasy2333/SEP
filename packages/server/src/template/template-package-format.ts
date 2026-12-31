@@ -168,10 +168,7 @@ export function parseTemplatePackage(
     throw badRequest('format', `必须是 ${SES_TEMPLATE_FORMAT}`);
   }
   if (parsed.formatVersion !== SES_TEMPLATE_FORMAT_VERSION) {
-    throw badRequest(
-      'formatVersion',
-      `必须是 ${SES_TEMPLATE_FORMAT_VERSION}`,
-    );
+    throw badRequest('formatVersion', `必须是 ${SES_TEMPLATE_FORMAT_VERSION}`);
   }
   if (typeof parsed.exportedAt !== 'string') {
     throw badRequest('exportedAt', '必须是有效的带时区 ISO 8601 时间');
@@ -184,7 +181,11 @@ export function parseTemplatePackage(
     throw badRequest('exportedAt', '必须是有效的带时区 ISO 8601 时间');
   }
 
-  if (!isPlainObject(parsed.generator) || typeof parsed.generator.name !== 'string' || typeof parsed.generator.version !== 'string') {
+  if (
+    !isPlainObject(parsed.generator) ||
+    typeof parsed.generator.name !== 'string' ||
+    typeof parsed.generator.version !== 'string'
+  ) {
     throw badRequest('generator', '必须包含 name 与 version 字符串');
   }
 
@@ -207,7 +208,10 @@ export function parseTemplatePackage(
             throw badRequest('template.description', '必须是字符串');
           })();
 
-  if (typeof tpl.baseType !== 'string' || !STANDARD_TYPE_SET.has(tpl.baseType)) {
+  if (
+    typeof tpl.baseType !== 'string' ||
+    !STANDARD_TYPE_SET.has(tpl.baseType)
+  ) {
     throw badRequest(
       'template.baseType',
       `必须是 ${[...STANDARD_TYPE_SET].join(' / ')} 之一`,
@@ -240,7 +244,7 @@ export function parseTemplatePackage(
       'template.coverLayout',
     );
     if (!check.valid) {
-      throw new BadRequestException(check.errors[0]!.message);
+      throw new BadRequestException(check.errors[0].message);
     }
     coverLayout = check.value;
   }
@@ -264,8 +268,12 @@ export function parseTemplatePackage(
       defaultMeta,
       ...(coverLayout ? { coverLayout } : {}),
       content,
-      ...(typeof tpl.createdAt === 'string' ? { createdAt: tpl.createdAt } : {}),
-      ...(typeof tpl.updatedAt === 'string' ? { updatedAt: tpl.updatedAt } : {}),
+      ...(typeof tpl.createdAt === 'string'
+        ? { createdAt: tpl.createdAt }
+        : {}),
+      ...(typeof tpl.updatedAt === 'string'
+        ? { updatedAt: tpl.updatedAt }
+        : {}),
     },
   };
 }

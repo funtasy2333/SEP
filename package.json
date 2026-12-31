@@ -11,6 +11,7 @@
     "build": "pnpm -r run build",
     "build:client": "pnpm --filter @ses/client build",
     "build:server": "pnpm --filter @ses/server build",
+    "test:persistence": "node scripts/test-persistence.mjs",
     "mcp:snapshot": "node -e \"process.env.SES_UPDATE_SNAPSHOT='1';require('node:child_process').execFileSync(process.execPath,[process.env.npm_execpath,'--filter','@ses/server','test','--runInBand','--runTestsByPath','src/mcp/view-snapshot.spec.ts'],{stdio:'inherit'})\"",
     "plugin:sync-refs": "node scripts/plugin/sync-authoring-refs.mjs",
     "plugin:sync-codex": "python3 scripts/package-plugin.py --sync-codex --check-only",

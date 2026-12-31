@@ -51,7 +51,12 @@ function checkIdentity(doc: DocumentEntity, expectedUid?: string): void {
 }
 
 export function archivedConflict(): ConflictException {
-  return new ConflictException({ statusCode: 409, error: 'Conflict', code: 'document-archived', message: '文档已归档，请先取消归档后再修改' });
+  return new ConflictException({
+    statusCode: 409,
+    error: 'Conflict',
+    code: 'document-archived',
+    message: '文档已归档，请先取消归档后再修改',
+  });
 }
 
 /** 文档列表摘要：不含 meta 与 content。 */
@@ -168,7 +173,7 @@ export class DocumentService {
         'meta.coverLayout',
       );
       if (!check.valid) {
-        throw new BadRequestException(check.errors[0]!.message);
+        throw new BadRequestException(check.errors[0].message);
       }
     }
     // 只接收文档内容字段：忽略 id / deletedAt / revision / timestamps / relations，避免 upsert 或复活旧行。
@@ -272,14 +277,25 @@ export class DocumentService {
       if (Boolean(current.archivedAt) === archive) {
         throw new ConflictException(archive ? '文档已归档' : '文档未归档');
       }
-      const result = await this.docRepo.createQueryBuilder().update(DocumentEntity)
-        .set({ archivedAt: archive ? new Date() : null, revision: () => 'revision + 1' } as DocumentSetValues)
-        .where(`id = :id AND revision = :revision AND deletedAt IS NULL AND archivedAt IS ${archive ? 'NULL' : 'NOT NULL'}`, { id, revision: current.revision })
+      const result = await this.docRepo
+        .createQueryBuilder()
+        .update(DocumentEntity)
+        .set({
+          archivedAt: archive ? new Date() : null,
+          revision: () => 'revision + 1',
+        } as DocumentSetValues)
+        .where(
+          `id = :id AND revision = :revision AND deletedAt IS NULL AND archivedAt IS ${archive ? 'NULL' : 'NOT NULL'}`,
+          { id, revision: current.revision },
+        )
         .execute();
       if (result.affected !== 1) throw new ConflictException('文档状态已变化');
       return this.findOneIn(this.docRepo, id);
     });
-    this.publishChange(updated, { source: 'human', lifecycle: archive ? 'archived' : 'unarchived' });
+    this.publishChange(updated, {
+      source: 'human',
+      lifecycle: archive ? 'archived' : 'unarchived',
+    });
     return updated;
   }
 
@@ -291,7 +307,11 @@ export class DocumentService {
       const result = await this.docRepo
         .createQueryBuilder()
         .update(DocumentEntity)
-        .set({ deletedAt, archivedAt: null, revision: () => 'revision + 1' } as DocumentSetValues)
+        .set({
+          deletedAt,
+          archivedAt: null,
+          revision: () => 'revision + 1',
+        } as DocumentSetValues)
         .where('id = :id AND revision = :revision AND deletedAt IS NULL', {
           id,
           revision: current.revision,
@@ -438,10 +458,7 @@ export class DocumentService {
           : typeof currentMeta.standardType === 'string'
             ? currentMeta.standardType
             : undefined;
-      const hasCoverLayoutKey = Object.prototype.hasOwnProperty.call(
-        incomingMeta,
-        'coverLayout',
-      );
+      const hasCoverLayoutKey = Object.hasOwn(incomingMeta, 'coverLayout');
       const effectiveCoverLayout = hasCoverLayoutKey
         ? incomingMeta.coverLayout
         : currentMeta.coverLayout;
@@ -453,7 +470,7 @@ export class DocumentService {
           'meta.coverLayout',
         );
         if (!check.valid) {
-          throw new BadRequestException(check.errors[0]!.message);
+          throw new BadRequestException(check.errors[0].message);
         }
       }
       if (hasCoverLayoutKey && incomingMeta.coverLayout === null) {
@@ -470,11 +487,15 @@ export class DocumentService {
       .createQueryBuilder()
       .update(DocumentEntity)
       .set({ ...payload, revision: () => 'revision + 1' } as DocumentSetValues)
-      .where('id = :id AND revision = :baseRevision AND deletedAt IS NULL AND archivedAt IS NULL', {
-        id,
-        baseRevision,
-      });
-    if (expectedUid !== undefined) update.andWhere('uid = :expectedUid', { expectedUid });
+      .where(
+        'id = :id AND revision = :baseRevision AND deletedAt IS NULL AND archivedAt IS NULL',
+        {
+          id,
+          baseRevision,
+        },
+      );
+    if (expectedUid !== undefined)
+      update.andWhere('uid = :expectedUid', { expectedUid });
     const result = await update.execute();
     if (result.affected === 1) return this.findOneIn(repo, id, expectedUid);
 

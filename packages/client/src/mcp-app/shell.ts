@@ -373,7 +373,7 @@ export async function mountShell(): Promise<void> {
       failed: reason => {
         if (reason === 'identity') return invalidateView()
         const messages = {
-          'no-hello': '编辑器未响应',
+          'no-hello': '编辑器未响应。请确认 SES 已启动且宿主允许访问本机，或从工作台链接编辑。',
           opaque: '编辑器来源无法验证',
           csp: '宿主策略阻止嵌入编辑器，请从对话中的工作台链接编辑。',
           ticket: '获取编辑授权超时',
@@ -459,7 +459,9 @@ export async function mountShell(): Promise<void> {
     open.disabled = !urlInput.value || !serverChannel() || !app.getHostCapabilities()?.openLinks
     previewButton.hidden = !currentView || !serverChannel() || !!editorPort
     previewButton.textContent = state.mode === 'preview' ? '刷新预览' : '查看只读预览'
-    previewButton.disabled = nextButton.disabled = retry.disabled = busy
+    // 鼠标按下时 iframe 获得焦点会触发预览刷新。此时禁用重试会吞掉随后的 click。
+    // 重试会切换 attempt，旧预览请求返回时已失效。
+    previewButton.disabled = nextButton.disabled = busy
     retry.hidden = state.mode !== 'preview' || !currentView || !embedTarget(currentView)
   }
 

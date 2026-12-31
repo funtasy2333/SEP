@@ -8,6 +8,7 @@ import {
   Post,
 } from '@nestjs/common';
 import type { DocumentOutline, ReadContainerInfo, ReadNodeInfo } from '@ses/io';
+import { CanWriteDocuments } from '../common/lan-access';
 import {
   DocumentOpsService,
   type OperationsResult,
@@ -18,8 +19,8 @@ import { parseDocumentOperationsRequest } from './operations-request';
  * 文档操作层的 REST 接口（设计文档 §6.3）：结构树、读取节点、批量写入。
  * 读接口返回的 `revision` 是 AI 下一次写入应使用的 `baseRevision`。
  *
- * 读接口读取前会补齐缺失或重复的 nodeId 并持久化（revision 加 1，发布 system 事件，不生成版本），
- * 所以返回的 revision 可能比此前通过 GET /documents/:id 看到的大 1；细节见 DocumentOpsService.prepare。
+ * 读接口在内存中补齐缺失或重复的 nodeId。仅有写权限且文档未归档时才会持久化修复，
+ * 此时 revision 加 1，发布 system 事件，不生成版本。详见 DocumentOpsService.prepare。
  * 文档内容为空或不符合编辑器生产 schema 时，读写都返回 422（响应体含 problems，与导出接口一致）。
  */
 @Controller('documents')
@@ -30,8 +31,9 @@ export class DocumentOpsController {
   @Get(':id/outline')
   outline(
     @Param('id', ParseIntPipe) id: number,
+    @CanWriteDocuments() canWrite: boolean,
   ): Promise<{ revision: number; outline: DocumentOutline }> {
-    return this.ops.outline(id);
+    return this.ops.outline(id, { persistRepairs: canWrite });
   }
 
   /**
@@ -43,8 +45,9 @@ export class DocumentOpsController {
   node(
     @Param('id', ParseIntPipe) id: number,
     @Param('nodeId') nodeId: string,
+    @CanWriteDocuments() canWrite: boolean,
   ): Promise<{ revision: number; node: ReadNodeInfo }> {
-    return this.ops.node(id, nodeId);
+    return this.ops.node(id, nodeId, { persistRepairs: canWrite });
   }
 
   /**
@@ -55,8 +58,9 @@ export class DocumentOpsController {
   container(
     @Param('id', ParseIntPipe) id: number,
     @Param('name') name: string,
+    @CanWriteDocuments() canWrite: boolean,
   ): Promise<{ revision: number; container: ReadContainerInfo }> {
-    return this.ops.container(id, name);
+    return this.ops.container(id, name, { persistRepairs: canWrite });
   }
 
   /**

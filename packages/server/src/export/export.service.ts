@@ -92,7 +92,10 @@ interface PreparedExport {
 }
 
 /** 参与导出前检查的格式（json 与编辑器一致不检查）。 */
-type GuardedFormat = Extract<ExportGuardFormat, 'docx' | 'pdf' | 'xml' | 'html'>;
+type GuardedFormat = Extract<
+  ExportGuardFormat,
+  'docx' | 'pdf' | 'xml' | 'html'
+>;
 /** 带 json：json 不做导出前检查，但同样要先校验结构。 */
 type ExportFormat = GuardedFormat | Extract<ExportGuardFormat, 'json'>;
 
@@ -147,11 +150,18 @@ export class ExportService {
     private readonly templateService: TemplateService,
   ) {}
 
-  private async resolveExportCoverLayout(meta: DocumentMeta): Promise<CoverLayoutConfig | undefined> {
+  private async resolveExportCoverLayout(
+    meta: DocumentMeta,
+  ): Promise<CoverLayoutConfig | undefined> {
     if (!meta.sourceTemplateUid) return meta.coverLayout;
-    const layout = await this.templateService.readExportCoverLayout(meta.sourceTemplateUid);
+    const layout = await this.templateService.readExportCoverLayout(
+      meta.sourceTemplateUid,
+    );
     if (layout === undefined) return meta.coverLayout;
-    return downgradeCoverLayoutForStandardType(layout ?? undefined, meta.standardType).coverLayout;
+    return downgradeCoverLayoutForStandardType(
+      layout ?? undefined,
+      meta.standardType,
+    ).coverLayout;
   }
 
   /**
@@ -175,7 +185,10 @@ export class ExportService {
     try {
       const { bytes, warnings } = await buildDocx({
         pmDoc,
-        documentMeta: { ...meta, coverLayout: await this.resolveExportCoverLayout(meta) },
+        documentMeta: {
+          ...meta,
+          coverLayout: await this.resolveExportCoverLayout(meta),
+        },
         stage,
         createdAt,
         imageResources: { fetcher: rejectAllFetcher },
@@ -215,9 +228,7 @@ export class ExportService {
         imageResources: { fetcher: rejectAllFetcher },
       });
     } catch (error) {
-      this.logger.error(
-        `文档 #${id} XML 导出失败（${(error as Error).name}）`,
-      );
+      this.logger.error(`文档 #${id} XML 导出失败（${(error as Error).name}）`);
       throw new InternalServerErrorException(
         `XML 导出失败：${(error as Error).message || error}`,
       );

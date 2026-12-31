@@ -1,7 +1,8 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Observable, Subject } from 'rxjs';
 
-export type TemplateChangeAction = 'created' | 'updated' | 'deleted' | 'imported';
+export type TemplateChangeAction =
+  'created' | 'updated' | 'deleted' | 'imported';
 
 export interface TemplateChangeEvent {
   templateId: number;

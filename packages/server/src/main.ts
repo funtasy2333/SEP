@@ -2,14 +2,12 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { configureApp } from './app-setup';
-import {
-  formatListenUrl,
-  NON_LOOPBACK_WARNING,
-  resolveListenAddress,
-} from './listen-host';
+import { formatListenUrl, resolveListenAddress } from './listen-host';
 import type { NextFunction, Request, Response } from 'express';
 import { mkdirSync, readFileSync, statSync } from 'fs';
-import { createServer } from 'http';
+import { createServer, type RequestListener } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import { loadLanAccess } from './common/lan-access';
 import { extname, join, resolve } from 'path';
 
 function loadEnv() {
@@ -41,19 +39,25 @@ function loadEnv() {
 async function bootstrap() {
   loadEnv();
 
+  const { host, loopback } = resolveListenAddress();
+  const lan = loopback ? undefined : loadLanAccess(process.env);
+
   // 确保数据目录存在
   mkdirSync(join(process.cwd(), 'data'), { recursive: true });
 
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    httpsOptions: lan?.httpsOptions,
+  });
 
   // JSON 请求体上限与路由前缀（/api；MCP 端点 /mcp 不带前缀）：与测试应用共用同一份配置
-  configureApp(app);
+  configureApp(app, lan);
 
   // 启用 CORS 允许前端访问
-  app.enableCors({
-    origin: ['http://localhost:5173', 'http://localhost:5174'],
-    credentials: true,
-  });
+  if (!lan)
+    app.enableCors({
+      origin: ['http://localhost:5173', 'http://localhost:5174'],
+      credentials: true,
+    });
 
   // The portable release serves the built editor through the same Express app as the API.
   const clientDist = process.env.SES_CLIENT_DIST?.trim();
@@ -76,12 +80,13 @@ async function bootstrap() {
     });
   }
 
-  // 默认只监听本机（127.0.0.1）：REST 接口没有鉴权。SES_LISTEN_HOST 可覆盖，见 listen-host.ts。
   const port = process.env.PORT ?? 3000;
-  const { host, loopback } = resolveListenAddress();
   await app.listen(port, host);
   if (clientDist) {
-    const front = createServer(app.getHttpAdapter().getInstance());
+    const handler = app.getHttpAdapter().getInstance() as RequestListener;
+    const front = lan
+      ? createSecureServer(lan.httpsOptions, handler)
+      : createServer(handler);
     try {
       await new Promise<void>((ready, reject) => {
         front.once('error', reject);
@@ -92,7 +97,11 @@ async function bootstrap() {
       throw error;
     }
   }
-  console.log(`SES Server running on ${formatListenUrl(host, port)}`);
-  if (!loopback) console.warn(`警告：${NON_LOOPBACK_WARNING}`);
+  console.log(`SES Server running on ${formatListenUrl(host, port, !!lan)}`);
 }
-bootstrap();
+bootstrap().catch(() => {
+  console.error(
+    'SES 启动失败，请检查端口、目录权限和非回环监听所需的 SES_LAN_* 双向 TLS 配置。',
+  );
+  process.exitCode = 1;
+});

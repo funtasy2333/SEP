@@ -2,7 +2,6 @@ import {
   DEFAULT_LISTEN_HOST,
   formatListenUrl,
   LISTEN_HOST_ENV,
-  NON_LOOPBACK_WARNING,
   resolveListenAddress,
 } from './listen-host';
 
@@ -118,12 +117,7 @@ describe('formatListenUrl：启动日志里的地址', () => {
     expect(formatListenUrl('::', 3000)).toBe('http://[::]:3000');
     expect(formatListenUrl('localhost', 3000)).toBe('http://localhost:3000');
   });
-});
-
-describe('非回环警告', () => {
-  it('说明没有鉴权、局域网内的设备可以读写全部文档', () => {
-    expect(NON_LOOPBACK_WARNING).toContain('已监听非本机地址');
-    expect(NON_LOOPBACK_WARNING).toContain('REST 接口没有鉴权');
-    expect(NON_LOOPBACK_WARNING).toContain('局域网内的设备可以读写全部文档');
+  it('共享监听使用 HTTPS', () => {
+    expect(formatListenUrl('::', 3000, true)).toBe('https://[::]:3000');
   });
 });

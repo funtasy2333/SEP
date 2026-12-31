@@ -42,7 +42,10 @@ import {
 import { normalizeContent } from '../editor-schema/editor-schema';
 import type { ExportWarning } from '../export/export-http';
 import { ExportService } from '../export/export.service';
-import { TemplateService, parseTemplateIdentifier } from '../template/template.service';
+import {
+  TemplateService,
+  parseTemplateIdentifier,
+} from '../template/template.service';
 import { isAllowedHost } from './mcp-access';
 import { normalizeClientName } from './mcp-client-name';
 import { documentViewResult, editorBaseUrl } from './view-result';
@@ -295,8 +298,11 @@ export class McpToolsService {
 
     if (rawTemplateId !== undefined) {
       if (
-        (typeof rawTemplateId !== 'string' || rawTemplateId.trim().length === 0) &&
-        (typeof rawTemplateId !== 'number' || !Number.isSafeInteger(rawTemplateId) || rawTemplateId < 1)
+        (typeof rawTemplateId !== 'string' ||
+          rawTemplateId.trim().length === 0) &&
+        (typeof rawTemplateId !== 'number' ||
+          !Number.isSafeInteger(rawTemplateId) ||
+          rawTemplateId < 1)
       ) {
         throw new BadRequestException('templateId 必须是正整数或非空字符串');
       }
@@ -478,9 +484,7 @@ export class McpToolsService {
         return { ...record, children: pruneItems(record.children, depth + 1) };
       });
 
-    const selected = include
-      ? new Set<OutlineSection>(include)
-      : undefined;
+    const selected = include ? new Set<OutlineSection>(include) : undefined;
     const outline: Record<string, unknown> = {};
     for (const section of OUTLINE_SECTIONS) {
       if (selected && !selected.has(section)) continue;
@@ -532,7 +536,16 @@ export class McpToolsService {
       const rec = node as Record<string, unknown>;
       if (typeof rec.text === 'string') return append(rec.text);
       if (typeof rec.latex === 'string') return append(rec.latex);
-      for (const key of ['ref', 'title', 'caption', 'term', 'content', 'definition', 'items', 'children']) {
+      for (const key of [
+        'ref',
+        'title',
+        'caption',
+        'term',
+        'content',
+        'definition',
+        'items',
+        'children',
+      ]) {
         if (key in rec) walk(rec[key]);
       }
     };
@@ -555,7 +568,8 @@ export class McpToolsService {
     const container = optionalNonEmptyString(args, 'container', '容器名');
     const view = optionalEnum(args, 'view', NODE_VIEWS) ?? 'full';
     const options = { persistRepairs: !optionalBoolean(args, 'readOnly') };
-    const includeTableLayout = optionalBoolean(args, 'includeTableLayout') ?? true;
+    const includeTableLayout =
+      optionalBoolean(args, 'includeTableLayout') ?? true;
     if ((nodeId === undefined) === (container === undefined)) {
       throw new BadRequestException(
         'nodeId 与 container 必须恰好给出一个：读取节点用 nodeId，读取前言、引言或参考文献用 container',
@@ -563,7 +577,11 @@ export class McpToolsService {
     }
 
     if (nodeId !== undefined) {
-      const { node, ...meta } = await this.ops.node(documentId, nodeId, options);
+      const { node, ...meta } = await this.ops.node(
+        documentId,
+        nodeId,
+        options,
+      );
       if (view === 'summary') {
         const { ir, tableLayout, ...rest } = node;
         const irRec = ir as unknown as Record<string, unknown>;
@@ -588,7 +606,9 @@ export class McpToolsService {
               ? {
                   childCount: rawChildren.length,
                   childrenSummary: rawChildren.slice(0, 20).map((child) => ({
-                    ...(typeof child.id === 'string' ? { nodeId: child.id } : {}),
+                    ...(typeof child.id === 'string'
+                      ? { nodeId: child.id }
+                      : {}),
                     kind: child.kind,
                     excerpt: this.extractExcerpt(child, 80),
                   })),
@@ -609,7 +629,8 @@ export class McpToolsService {
         });
       }
       if (!includeTableLayout && node.tableLayout) {
-        const { tableLayout: _omitted, ...nodeWithoutLayout } = node;
+        const nodeWithoutLayout = { ...node };
+        delete nodeWithoutLayout.tableLayout;
         return jsonResult({ ...meta, node: nodeWithoutLayout });
       }
       return jsonResult({ ...meta, node });
@@ -1057,8 +1078,8 @@ export class McpToolsService {
       'defaultMeta',
       'coverLayout',
     ]);
-    const templateId = parseDocumentId(args.templateId);
-    const { templateId: _tid, ...body } = args;
+    const { templateId: rawId, ...body } = args;
+    const templateId = parseDocumentId(rawId);
     const updated = await this.templates.update(templateId, body, 'agent');
     return jsonResult({
       templateId: updated.id,
@@ -1095,7 +1116,12 @@ export class McpToolsService {
     args: ToolArgs,
     context: McpToolContext,
   ): Promise<CallToolResult> {
-    assertOnlyKeys(args, ['documentId', 'baseRevision', 'templateId', 'metaMode']);
+    assertOnlyKeys(args, [
+      'documentId',
+      'baseRevision',
+      'templateId',
+      'metaMode',
+    ]);
     const documentId = parseDocumentId(args.documentId);
     const baseRevision = parseBaseRevision(args.baseRevision);
     const templateId = parseTemplateIdentifier(args.templateId);
